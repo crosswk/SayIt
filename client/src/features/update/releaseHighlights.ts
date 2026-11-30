@@ -24,21 +24,16 @@ export interface ReleaseHighlights {
 }
 
 export const RELEASE_HIGHLIGHTS: ReleaseHighlights = {
-  version: '0.2.6',
+  version: '0.2.7',
   // getter 防止模块加载时把语言冻结；About 已订阅 locale，重渲染后会重新读取。
   get items() {
     return [
-      t('release.0.2.6.1'),
-      t('release.0.2.6.2'),
-      t('release.0.2.6.3'),
-      // 7 是能力类（OpenCode Go / Ollama），按「先能力、再变更、再修复」排在前面
-      t('release.0.2.6.7'),
-      t('release.0.2.6.4'),
-      t('release.0.2.6.5'),
-      t('release.0.2.6.6'),
-      t('release.0.2.6.8'),
-      t('release.0.2.6.9'),
-      t('release.0.2.6.10'),
+      t('release.0.2.7.1'),
+      t('release.0.2.7.2'),
+      t('release.0.2.7.3'),
+      t('release.0.2.7.4'),
+      t('release.0.2.7.5'),
+      t('release.0.2.7.6'),
     ]
   },
 }
