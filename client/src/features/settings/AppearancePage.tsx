@@ -372,6 +372,8 @@ export default function AppearancePage() {
                     options={WIDTH_OPTIONS.map((option) => ({ value: option.value, label: t(option.labelKey) }))}
                     onChange={(value) => void handleOverlayWidthChange(value)}
                     animated={animate}
+                    // sm：这一行只有标题没有说明，默认的 md（h-8、14px 字）比上下几行的内容都高，显得突兀
+                    size="sm"
                     className="shrink-0 justify-end"
                   />
                 </div>

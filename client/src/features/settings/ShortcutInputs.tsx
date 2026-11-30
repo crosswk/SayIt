@@ -88,6 +88,37 @@ function useSuspendHotkeys(active: boolean, cancel: () => void) {
   }, [active, cancel])
 }
 
+/**
+ * 快捷键按钮的外框。固定一个最小宽度、内容居中：设置页里几行快捷键上下排着，
+ * 按内容撑开的话「右 Alt」和「Ctrl + Alt + Q」宽度不同，左边框参差不齐。
+ * 10rem 装得下「Ctrl + Shift + T」这类三键组合和「请按下按键」；更长的组合会撑宽，但很少见。
+ * 试过 12.125rem（为了和下拉框 w-56 左对齐），用户嫌太宽。
+ */
+const SHORTCUT_BOX_CLASS = 'flex min-w-[10rem] items-center justify-center gap-1 whitespace-nowrap rounded-md border px-2 py-1.5 text-sm transition-colors'
+
+/**
+ * 清空按钮。没有值、正在录制时也**占着位置**（只是看不见），
+ * 否则设了键的行多出一个按钮，快捷键框就比没设的行往左缩一截，上下对不齐。
+ * 隐藏用内联 style，不用 Tailwind 的 invisible 类（pitfalls 11：类要扫源码才产出）。
+ */
+function ClearShortcutButton({ visible, onClear }: { visible: boolean; onClear: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClear}
+      className="rounded p-1 hover:bg-accent"
+      title={t('shortcutInput.clear')}
+      aria-label={t('shortcutInput.clear')}
+      aria-hidden={!visible}
+      tabIndex={visible ? 0 : -1}
+      disabled={!visible}
+      style={visible ? undefined : { visibility: 'hidden' }}
+    >
+      <X className="h-3.5 w-3.5 text-muted-foreground" />
+    </button>
+  )
+}
+
 export function PTTShortcutInput({
   value,
   onChange,
@@ -214,7 +245,7 @@ export function PTTShortcutInput({
                 setRecording(true)
               }
             }}
-            className={`flex items-center justify-center gap-1 whitespace-nowrap rounded-md border px-2 py-1.5 text-sm transition-colors ${recording
+            className={`${SHORTCUT_BOX_CLASS} ${recording
               ? 'border-primary bg-primary/5 ring-2 ring-primary/20'
               : 'border-input bg-muted hover:bg-accent'
               }`}
@@ -233,16 +264,7 @@ export function PTTShortcutInput({
             )}
           </button>
 
-          {!recording && value && (
-            <button
-              onClick={() => onChange('')}
-              className="rounded p-1 hover:bg-accent"
-              title={t('shortcutInput.clear')}
-              aria-label={t('shortcutInput.clear')}
-            >
-              <X className="h-3.5 w-3.5 text-muted-foreground" />
-            </button>
-          )}
+          <ClearShortcutButton visible={!recording && Boolean(value)} onClear={() => onChange('')} />
         </div>
       </div>
       {validateError && (
@@ -422,7 +444,7 @@ export function ComboShortcutInput({
               setTempValue('')
               showConflict('')
             }}
-            className={`flex items-center justify-center gap-1 whitespace-nowrap rounded-md border px-2 py-1.5 text-sm transition-colors ${recording
+            className={`${SHORTCUT_BOX_CLASS} ${recording
               ? 'border-primary bg-primary/5 ring-2 ring-primary/20'
               : 'border-input bg-muted hover:bg-accent'
               }`}
@@ -439,15 +461,7 @@ export function ComboShortcutInput({
             )}
           </button>
 
-          {allowClear && !recording && (
-            <button
-              onClick={() => onChange('')}
-              className="rounded p-1 hover:bg-accent"
-              aria-label={t('shortcutInput.clear')}
-            >
-              <X className="h-3.5 w-3.5 text-muted-foreground" />
-            </button>
-          )}
+          {allowClear && <ClearShortcutButton visible={!recording && Boolean(value)} onClear={() => onChange('')} />}
         </div>
       </div>
       {conflict && (

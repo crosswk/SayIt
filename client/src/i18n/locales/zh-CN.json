@@ -1523,6 +1523,7 @@
   "voiceActions.model.missing": "选择的 AI 服务已被删除，现在按默认那一项处理。",
   "voiceActions.prompt.label": "提示词",
   "voiceActions.prompt.customized": "已修改",
+  "voiceActions.details": "更多设置",
   "voiceActions.translate.title": "语音翻译",
   "voiceActions.translate.desc": "用任何语言说话，把译文写进光标处。设一个组合键就开启，按一次开始、再按一次结束。",
   "voiceActions.translate.target": "目标语言",

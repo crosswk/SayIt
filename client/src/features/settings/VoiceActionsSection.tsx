@@ -1,5 +1,5 @@
 // 设置 → 键盘快捷键里的「语音翻译」「随便问」：开关、快捷键、模型和提示词。
-// 功能没打开时只露出标题、说明和开关，其余设置都收着。
+// 功能没打开时只露出标题、说明和快捷键；打开后其余设置也默认折叠，只显示一行摘要（ActionDetails）。
 //
 // 两个功能默认都关。功能开关和快捷键改完都要通知 Rust 重新注册（notifyShortcutsChanged）：
 // Rust 只在开关打开时注册快捷键，关掉功能而不注销的话，那个组合键会一直被占着。
@@ -227,6 +227,48 @@ function PromptEditor({
   )
 }
 
+/**
+ * 功能开启后的设置，默认收起，只露一行摘要。
+ *
+ * 两个功能都开着时，展开的设置有十几行，「键盘快捷键」整页被撑得很长；这些设置配好一次就很少再动。
+ * attention（选的 AI 服务被删了）时强制展开：那条警告藏在折叠里，用户就不知道现在用的不是他选的。
+ */
+function ActionDetails({
+  id,
+  summary,
+  attention,
+  children,
+}: {
+  id: string
+  summary: string
+  attention: boolean
+  children: ReactNode
+}) {
+  const t = useT()
+  const [open, setOpen] = useState(false)
+  const shown = open || attention
+  return (
+    <div className="mt-2">
+      <button
+        type="button"
+        onClick={() => setOpen(!shown)}
+        aria-expanded={shown}
+        aria-controls={id}
+        className="flex max-w-full items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
+      >
+        <ChevronRight className={`h-3.5 w-3.5 shrink-0 transition-transform ${shown ? 'rotate-90' : ''}`} aria-hidden />
+        <span className="shrink-0 font-medium">{t('voiceActions.details')}</span>
+        {!shown && summary && <span className="min-w-0 truncate">· {summary}</span>}
+      </button>
+      {shown && (
+        <div id={id} className="mt-3 space-y-4">
+          {children}
+        </div>
+      )}
+    </div>
+  )
+}
+
 interface LoadedSettings {
   promptLanguage: BuiltinPromptLanguage
   translateShortcut: string
@@ -351,6 +393,13 @@ export default function VoiceActionsSection() {
   const update = (patch: Partial<LoadedSettings>) => setSettings((prev) => (prev ? { ...prev, ...patch } : prev))
   const k = VOICE_ACTION_KEYS
   const noUsableAi = !profiles.some(isProfileComplete)
+  // 折叠后摘要里显示的服务名；空值或已删除的服务按默认那一项显示，与 ProfilePicker 的口径一致
+  const profileLabel = (id: string, fallback: string) => {
+    const found = profiles.find((profile) => profile.id === id)
+    return found ? profileTitle(found) : fallback
+  }
+  // 服务列表读回之前不算「已删除」，否则每次打开页面都会先强制展开一下
+  const isMissingProfile = (id: string) => Boolean(id && profiles.length > 0 && !profiles.some((profile) => profile.id === id))
 
   const saveSearchKey = async () => {
     const value = searchKeyDraft.trim()
@@ -382,7 +431,7 @@ export default function VoiceActionsSection() {
     <>
       {/* ── 语音翻译 ──
           和上面两行同一个形态（左边名称和说明，右边快捷键），右边对齐。没有单独的开关：
-          设了快捷键就是开启，下面的设置跟着展开；清空快捷键就关闭、收起。 */}
+          设了快捷键就是开启，下面出现折叠着的设置；清空快捷键就关闭、整块消失。 */}
       <div>
         <ComboShortcutInput
           value={settings.translateShortcut}
@@ -395,49 +444,54 @@ export default function VoiceActionsSection() {
           label={t('voiceActions.translate.title')}
           description={t('voiceActions.translate.desc')}
         />
-            {settings.translateShortcut && (
-              // 只往左缩进：右边的控件和上面的快捷键按钮贴着同一条边
-              <div className="mt-3 space-y-4 border-l-2 border-border pl-4">
-                {noUsableAi && <Feedback tone="warning" message={t('voiceActions.noAi')} />}
-                <SettingRow labelId="voice-translate-target" label={t('voiceActions.translate.target')} description={t('voiceActions.translate.targetDesc')}>
-                  <Select
-                    size="sm"
-                    menuAlign="end"
-                    labelledBy="voice-translate-target"
-                    value={settings.translateTarget}
-                    options={languageOptions}
-                    onChange={(value) => {
-                      update({ translateTarget: value })
-                      void persist(k.translateTarget, value)
-                    }}
-                    className="w-56 shrink-0"
-                  />
-                </SettingRow>
-                <ProfilePicker
-                  id="voice-translate-model"
-                  value={settings.translateProfile}
-                  profiles={profiles}
-                  defaultLabel={t('voiceActions.model.followCurrent')}
-                  description={t('voiceActions.model.desc')}
-                  onChange={(value) => {
-                    update({ translateProfile: value })
-                    void persist(k.translateProfile, value)
-                  }}
-                />
-                <PromptEditor
-                  id="voice-translate-prompt"
-                  settingKey={k.translatePrompt}
-                  builtin={builtinTranslatePrompt(settings.promptLanguage)}
-                  stored={settings.translatePrompt}
-                  hint={t('voiceActions.translate.promptHint', { placeholder: LANGUAGE_PLACEHOLDER })}
-                />
-              </div>
-            )}
+        {settings.translateShortcut && noUsableAi && (
+          <Feedback className="mt-3" tone="warning" message={t('voiceActions.noAi')} />
+        )}
+        {settings.translateShortcut && (
+          <ActionDetails
+            id="voice-translate-details"
+            summary={`${languageName(settings.translateTarget, locale)} · ${profileLabel(settings.translateProfile, t('voiceActions.model.followCurrent'))}`}
+            attention={isMissingProfile(settings.translateProfile)}
+          >
+            <SettingRow labelId="voice-translate-target" label={t('voiceActions.translate.target')} description={t('voiceActions.translate.targetDesc')}>
+              <Select
+                size="sm"
+                menuAlign="end"
+                labelledBy="voice-translate-target"
+                value={settings.translateTarget}
+                options={languageOptions}
+                onChange={(value) => {
+                  update({ translateTarget: value })
+                  void persist(k.translateTarget, value)
+                }}
+                className="w-56 shrink-0"
+              />
+            </SettingRow>
+            <ProfilePicker
+              id="voice-translate-model"
+              value={settings.translateProfile}
+              profiles={profiles}
+              defaultLabel={t('voiceActions.model.followCurrent')}
+              description={t('voiceActions.model.desc')}
+              onChange={(value) => {
+                update({ translateProfile: value })
+                void persist(k.translateProfile, value)
+              }}
+            />
+            <PromptEditor
+              id="voice-translate-prompt"
+              settingKey={k.translatePrompt}
+              builtin={builtinTranslatePrompt(settings.promptLanguage)}
+              stored={settings.translatePrompt}
+              hint={t('voiceActions.translate.promptHint', { placeholder: LANGUAGE_PLACEHOLDER })}
+            />
+          </ActionDetails>
+        )}
       </div>
 
       {/* ── 随便问 ──
           和上面两行同一个形态（左边名称和说明，右边快捷键），右边对齐。没有单独的开关：
-          设了快捷键就是开启，下面的设置跟着展开；清空快捷键就关闭、收起。 */}
+          设了快捷键就是开启，下面出现折叠着的设置；清空快捷键就关闭、整块消失。 */}
       <div>
         <ComboShortcutInput
           value={settings.askShortcut}
@@ -450,117 +504,122 @@ export default function VoiceActionsSection() {
           label={t('voiceActions.ask.title')}
           description={t('voiceActions.ask.desc')}
         />
-            {settings.askShortcut && (
-              // 只往左缩进：右边的控件和上面的快捷键按钮贴着同一条边
-              <div className="mt-3 space-y-4 border-l-2 border-border pl-4">
-                {noUsableAi && <Feedback tone="warning" message={t('voiceActions.noAi')} />}
-                <ProfilePicker
-                  id="voice-ask-model"
-                  value={settings.askProfile}
-                  profiles={profiles}
-                  defaultLabel={t('voiceActions.model.askAuto')}
-                  description={t('voiceActions.model.askDesc')}
-                  onChange={(value) => {
-                    update({ askProfile: value })
-                    setSearchTest(null)
-                    void persist(k.askProfile, value)
-                  }}
-                />
+        {settings.askShortcut && noUsableAi && (
+          <Feedback className="mt-3" tone="warning" message={t('voiceActions.noAi')} />
+        )}
+        {settings.askShortcut && (
+          <ActionDetails
+            id="voice-ask-details"
+            summary={profileLabel(settings.askProfile, t('voiceActions.model.askAuto'))}
+            attention={isMissingProfile(settings.askProfile)}
+          >
+            <ProfilePicker
+              id="voice-ask-model"
+              value={settings.askProfile}
+              profiles={profiles}
+              defaultLabel={t('voiceActions.model.askAuto')}
+              description={t('voiceActions.model.askDesc')}
+              onChange={(value) => {
+                update({ askProfile: value })
+                setSearchTest(null)
+                void persist(k.askProfile, value)
+              }}
+            />
 
-                <div className="space-y-3">
-                  <SettingRow labelId="voice-ask-search" label={t('voiceActions.search.label')}>
-                    <div className="flex shrink-0 items-center gap-2">
-                      <InfoTip content={t('voiceActions.search.help')} label={t('voiceActions.search.label')} />
-                      <Segmented
-                        labelledBy="voice-ask-search"
-                        size="sm"
-                        value={settings.askSearchMode}
-                        animated={animate}
-                        options={[
-                          { value: 'auto', label: t('voiceActions.search.auto') },
-                          { value: 'external', label: t('voiceActions.search.external') },
-                          { value: 'off', label: t('voiceActions.search.off') },
-                        ]}
-                        onChange={(value: AskSearchMode) => {
-                          update({ askSearchMode: value })
-                          void persist(k.askSearchMode, value)
-                        }}
+            <div className="space-y-3">
+              <SettingRow labelId="voice-ask-search" label={t('voiceActions.search.label')}>
+                <div className="flex shrink-0 items-center gap-2">
+                  <InfoTip content={t('voiceActions.search.help')} label={t('voiceActions.search.label')} />
+                  <Segmented
+                    labelledBy="voice-ask-search"
+                    size="sm"
+                    value={settings.askSearchMode}
+                    animated={animate}
+                    options={[
+                      { value: 'auto', label: t('voiceActions.search.auto') },
+                      { value: 'external', label: t('voiceActions.search.external') },
+                      { value: 'off', label: t('voiceActions.search.off') },
+                    ]}
+                    onChange={(value: AskSearchMode) => {
+                      update({ askSearchMode: value })
+                      void persist(k.askSearchMode, value)
+                    }}
+                  />
+                </div>
+              </SettingRow>
+              {searchPreview && (
+                <Feedback tone={searchPreview.tone} message={t(searchPreview.key, { model: searchPreview.model })} />
+              )}
+              {settings.askSearchMode !== 'off' && (
+                <div>
+                  <label htmlFor="voice-ask-search-key" className="mb-1.5 block text-xs font-medium">
+                    {t('voiceActions.search.keyLabel')}
+                  </label>
+                  <div className="flex items-center gap-2">
+                    {/* 失焦保存。PasswordInput 不带 onBlur，React 的 onBlur 会从里面的 input 冒泡上来 */}
+                    <div className="min-w-0 flex-1" onBlur={() => { void saveSearchKey() }}>
+                      <PasswordInput
+                        id="voice-ask-search-key"
+                        label={t('voiceActions.search.keyLabel')}
+                        value={searchKeyDraft}
+                        onChange={setSearchKeyDraft}
+                        onSubmit={() => { void saveSearchKey() }}
+                        placeholder={t('voiceActions.search.keyPlaceholder')}
+                        className={inputClass}
                       />
                     </div>
-                  </SettingRow>
-                  {searchPreview && (
-                    <Feedback tone={searchPreview.tone} message={t(searchPreview.key, { model: searchPreview.model })} />
+                    <button
+                      type="button"
+                      onClick={() => { void saveSearchKey().then(testSearchKey) }}
+                      disabled={searchTest?.state === 'running'}
+                      className="h-8 shrink-0 rounded-md border border-input bg-muted px-3 text-xs transition-colors hover:bg-accent disabled:opacity-50"
+                    >
+                      {searchTest?.state === 'running' ? t('voiceActions.search.testing') : t('voiceActions.search.test')}
+                    </button>
+                  </div>
+                  <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+                    {t('voiceActions.search.keyHint')}{' '}
+                    <button
+                      type="button"
+                      onClick={() => { void shellOpen('https://platform.deepseek.com/api_keys') }}
+                      className="font-medium text-primary underline underline-offset-2 hover:opacity-80"
+                    >
+                      {t('voiceActions.search.keyLink')}
+                    </button>
+                  </p>
+                  {searchTest?.state === 'ok' && (
+                    <Feedback className="mt-2" tone="success" message={t('voiceActions.search.testOk', { count: searchTest.count })} />
                   )}
-                  {settings.askSearchMode !== 'off' && (
-                    <div>
-                      <label htmlFor="voice-ask-search-key" className="mb-1.5 block text-xs font-medium">
-                        {t('voiceActions.search.keyLabel')}
-                      </label>
-                      <div className="flex items-center gap-2">
-                        {/* 失焦保存。PasswordInput 不带 onBlur，React 的 onBlur 会从里面的 input 冒泡上来 */}
-                        <div className="min-w-0 flex-1" onBlur={() => { void saveSearchKey() }}>
-                          <PasswordInput
-                            id="voice-ask-search-key"
-                            label={t('voiceActions.search.keyLabel')}
-                            value={searchKeyDraft}
-                            onChange={setSearchKeyDraft}
-                            onSubmit={() => { void saveSearchKey() }}
-                            placeholder={t('voiceActions.search.keyPlaceholder')}
-                            className={inputClass}
-                          />
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => { void saveSearchKey().then(testSearchKey) }}
-                          disabled={searchTest?.state === 'running'}
-                          className="h-8 shrink-0 rounded-md border border-input bg-muted px-3 text-xs transition-colors hover:bg-accent disabled:opacity-50"
-                        >
-                          {searchTest?.state === 'running' ? t('voiceActions.search.testing') : t('voiceActions.search.test')}
-                        </button>
-                      </div>
-                      <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
-                        {t('voiceActions.search.keyHint')}{' '}
-                        <button
-                          type="button"
-                          onClick={() => { void shellOpen('https://platform.deepseek.com/api_keys') }}
-                          className="font-medium text-primary underline underline-offset-2 hover:opacity-80"
-                        >
-                          {t('voiceActions.search.keyLink')}
-                        </button>
-                      </p>
-                      {searchTest?.state === 'ok' && (
-                        <Feedback className="mt-2" tone="success" message={t('voiceActions.search.testOk', { count: searchTest.count })} />
-                      )}
-                      {searchTest?.state === 'error' && (
-                        <Feedback className="mt-2" tone="error" message={searchTest.message} />
-                      )}
-                    </div>
+                  {searchTest?.state === 'error' && (
+                    <Feedback className="mt-2" tone="error" message={searchTest.message} />
                   )}
                 </div>
+              )}
+            </div>
 
-                <SettingRow labelId="voice-ask-selection" label={t('voiceActions.ask.useSelection')} description={t('voiceActions.ask.useSelectionDesc')}>
-                  <Switch
-                    checked={settings.askUseSelection}
-                    labelledBy="voice-ask-selection"
-                    noAnimation={!animate}
-                    onChange={() => {
-                      const next = !settings.askUseSelection
-                      update({ askUseSelection: next })
-                      void persist(k.askUseSelection, next)
-                    }}
-                    className="shrink-0"
-                  />
-                </SettingRow>
+            <SettingRow labelId="voice-ask-selection" label={t('voiceActions.ask.useSelection')} description={t('voiceActions.ask.useSelectionDesc')}>
+              <Switch
+                checked={settings.askUseSelection}
+                labelledBy="voice-ask-selection"
+                noAnimation={!animate}
+                onChange={() => {
+                  const next = !settings.askUseSelection
+                  update({ askUseSelection: next })
+                  void persist(k.askUseSelection, next)
+                }}
+                className="shrink-0"
+              />
+            </SettingRow>
 
-                <PromptEditor
-                  id="voice-ask-prompt"
-                  settingKey={k.askPrompt}
-                  builtin={builtinAskPrompt(settings.promptLanguage)}
-                  stored={settings.askPrompt}
-                  hint={t('voiceActions.ask.promptHint')}
-                />
-              </div>
-            )}
+            <PromptEditor
+              id="voice-ask-prompt"
+              settingKey={k.askPrompt}
+              builtin={builtinAskPrompt(settings.promptLanguage)}
+              stored={settings.askPrompt}
+              hint={t('voiceActions.ask.promptHint')}
+            />
+          </ActionDetails>
+        )}
       </div>
     </>
   )

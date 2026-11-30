@@ -1523,6 +1523,7 @@
   "voiceActions.model.missing": "The selected AI service was deleted, so the default option is used instead.",
   "voiceActions.prompt.label": "Prompt",
   "voiceActions.prompt.customized": "Customized",
+  "voiceActions.details": "More settings",
   "voiceActions.translate.title": "Voice translate",
   "voiceActions.translate.desc": "Speak in any language and the translation is typed at your cursor. Set a key combination to turn it on; press once to start and again to finish.",
   "voiceActions.translate.target": "Target language",
