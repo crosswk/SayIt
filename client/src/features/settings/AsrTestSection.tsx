@@ -106,11 +106,14 @@ export default function AsrTestSection({ workMode }: { workMode: WorkMode }) {
         // baseUrl 只有「地址自己填」那两张卡是非空的，其余一律空串（见 asrEndpointUrl）
         const baseUrl = await getSetting('cloudAsr.baseUrl', '') as string
         const protocol = await getSetting('cloudAsr.protocol', 'auto') as string
+        // 这里测的是用户自己说的话，要和真实录音走同一个语种
+        const language = await getSetting('cloudAsr.language', 'auto') as string
         const extra = buildAsrExtra(asrProvider, {
           model: asrModel,
           instructions: savedPrompt,
           baseUrl,
           protocol,
+          language,
         })
 
         const start = performance.now()

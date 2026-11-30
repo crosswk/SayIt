@@ -32,6 +32,7 @@ const SETTINGS_EXPORT_KEYS = [
   'overlayWaveTheme',
   'overlayWaveCustom',
   'selectedMic',
+  'cloudAsr.language',
   'shortcutHandsFree',
   'shortcutToggleAi',
   'shortcutTranslate',

@@ -42,6 +42,21 @@ pub struct AsrProviderConfig {
     pub extra: serde_json::Value,
 }
 
+impl AsrProviderConfig {
+    /// 用户指定的识别语种（ISO 639-1，如 `ur`）。`None` = 让服务端自动识别。
+    ///
+    /// 前端只在「云端识别语种」不是自动、且这家支持时才往 `extra.language` 里写（issue #102），
+    /// 这里仍把空串和 `auto` 当成没设：Whisper 一类接口会把字面量 "auto" 当成一个不存在的语种。
+    pub fn explicit_language(&self) -> Option<String> {
+        self.extra
+            .get("language")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "auto")
+            .map(str::to_string)
+    }
+}
+
 /// AI 供应商配置（前端传入）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AiProviderConfig {

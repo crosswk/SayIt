@@ -107,6 +107,9 @@ export const DEFAULTS: Record<string, unknown> = {
   'cloudAsr.doubao.console': 'new', // 'new' = 只要 API Key | 'legacy' = App ID + Access Token
   'cloudAsr.doubao.consoleKey': '', // 新版控制台的 API Key
   'cloudAsr.omniSystemPrompt': '', // 千问 Omni 模式的 system prompt
+  // 云端识别语种（issue #102）。'auto' 或 lib/asrModels.ts 的 CLOUD_ASR_LANGUAGE_CODES 之一；
+  // 只对 supportsCloudAsrLanguage 为真的服务生效，其余照常自动识别。不跟着服务卡走：换一家服务不用重选。
+  'cloudAsr.language': 'auto',
   // 服务列表：一张卡 = 一份完整配置（供应商 + 该平台凭据），同一家可存多份
   'cloudAsr.profiles': [],
   'cloudAsr.activeProfileId': '',

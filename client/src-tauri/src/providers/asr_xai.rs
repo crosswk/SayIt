@@ -17,8 +17,8 @@
 //   B. 热词字段叫 `keyterm`，**重复**这个字段传多条，最多 100 条、每条不超过 50 个字符。
 //      超长的那条我们直接丢掉（截断会变成一个错的词，偏置到错的地方去）。
 //   C. 默认去掉「嗯、呃」这类口头禅（`filler_words=false`），正合口述的需要，不用改。
-//   D. `format=true`（数字、金额写成书面形式）必须同时带 `language`。云端识别这条路
-//      目前不传语种，所以不开 —— 带了 format 却没 language 会直接 400。
+//   D. `format=true`（数字、金额写成书面形式）必须同时带 `language`。语种只在用户指定时才传
+//      （extra.language，issue #102），默认自动识别，所以不开 —— 带了 format 却没 language 会直接 400。
 //
 // ── 未经真实接口验证（没有 xAI key，照文档实现）──
 //   1. `transcript.partial` 三种状态的拼接方式。文档说 `speech_final=true` 那条是
@@ -139,6 +139,11 @@ async fn send_pcm(
         .text("model", resolve_model(config))
         .text("audio_format", "pcm")
         .text("sample_rate", sample_rate.to_string());
+    // 用户指定了语种才带（issue #102：乌尔都语被自动识别成印地语、输出天城文）。
+    // 文档：language 只是把识别往这个语种上偏，中途换语言仍能跟上；不带 = 自动识别。
+    if let Some(language) = config.explicit_language() {
+        form = form.text("language", language);
+    }
     for term in terms {
         form = form.text("keyterm", term.clone());
     }
@@ -218,7 +223,13 @@ pub async fn transcribe(
     diag::log(
         SCOPE,
         "start",
-        &format!("audio_sec={:.1} rate={} model={}", audio_sec, rate, resolve_model(config)),
+        &format!(
+            "audio_sec={:.1} rate={} model={} language={}",
+            audio_sec,
+            rate,
+            resolve_model(config),
+            config.explicit_language().as_deref().unwrap_or("auto(omitted)")
+        ),
     );
 
     let start = Instant::now();
@@ -335,7 +346,7 @@ impl Transcript {
 // ─────────────────────────── 流式：建连 ───────────────────────────
 
 /// 拼 WebSocket 地址。keyterm 可能含中文、空格，交给 Url 做编码，别手拼。
-fn ws_url(model: &str, terms: &[String], interim: bool) -> Result<String, String> {
+fn ws_url(model: &str, terms: &[String], interim: bool, language: Option<&str>) -> Result<String, String> {
     let mut url = reqwest::Url::parse(WS_URL).map_err(|e| e.to_string())?;
     {
         let mut query = url.query_pairs_mut();
@@ -344,6 +355,9 @@ fn ws_url(model: &str, terms: &[String], interim: bool) -> Result<String, String
             .append_pair("sample_rate", &SAMPLE_RATE.to_string())
             .append_pair("encoding", "pcm")
             .append_pair("interim_results", if interim { "true" } else { "false" });
+        if let Some(language) = language {
+            query.append_pair("language", language);
+        }
         for term in terms {
             query.append_pair("keyterm", term);
         }
@@ -367,7 +381,8 @@ async fn open_session(
     let model = resolve_model(config);
     let terms = keyterms(hotwords);
     log_keyterms(LIVE_SCOPE, hotwords, &terms);
-    let url = ws_url(&model, &terms, interim)
+    let language = config.explicit_language();
+    let url = ws_url(&model, &terms, interim, language.as_deref())
         .map_err(|e| diag::fail(LIVE_SCOPE, "build_request", format!("Failed to build request: {}", e)))?;
     let mut request = url
         .into_client_request()
@@ -411,7 +426,13 @@ async fn open_session(
     diag::log(
         LIVE_SCOPE,
         "connected",
-        &format!("status={} model={} rate={}", response.status(), model, SAMPLE_RATE),
+        &format!(
+            "status={} model={} rate={} language={}",
+            response.status(),
+            model,
+            SAMPLE_RATE,
+            language.as_deref().unwrap_or("auto(omitted)")
+        ),
     );
 
     // 文档：等 transcript.created 再发音频，服务端要先把识别后端准备好
@@ -714,7 +735,7 @@ mod tests {
     /// 热词里有中文和空格，必须编码进 query，且每条单独一个 keyterm
     #[test]
     fn ws_url_carries_config_in_query() {
-        let url = ws_url(DEFAULT_MODEL, &["Claude Code".into(), "豆包".into()], true).unwrap();
+        let url = ws_url(DEFAULT_MODEL, &["Claude Code".into(), "豆包".into()], true, None).unwrap();
         let parsed = reqwest::Url::parse(&url).unwrap();
         let pairs: Vec<(String, String)> = parsed.query_pairs().map(|(k, v)| (k.into(), v.into())).collect();
         assert!(pairs.contains(&("model".into(), DEFAULT_MODEL.into())));
@@ -724,6 +745,26 @@ mod tests {
         let terms: Vec<&String> = pairs.iter().filter(|(k, _)| k == "keyterm").map(|(_, v)| v).collect();
         assert_eq!(terms, vec!["Claude Code", "豆包"]);
         assert!(!url.contains(' '));
+        // 没指定语种时不带 language，让服务端自动识别
+        assert!(pairs.iter().all(|(k, _)| k != "language"));
+    }
+
+    /// issue #102：指定了语种就带上，REST 和 WS 都读同一个 extra.language
+    #[test]
+    fn explicit_language_goes_into_the_ws_query() {
+        let url = ws_url(DEFAULT_MODEL, &[], false, Some("ur")).unwrap();
+        let parsed = reqwest::Url::parse(&url).unwrap();
+        assert!(parsed.query_pairs().any(|(k, v)| k == "language" && v == "ur"));
+
+        let cfg = |extra: serde_json::Value| AsrProviderConfig {
+            provider: "xai_stt".into(),
+            api_key: String::new(),
+            app_id: String::new(),
+            extra,
+        };
+        assert_eq!(cfg(serde_json::json!({ "language": "ur" })).explicit_language().as_deref(), Some("ur"));
+        assert_eq!(cfg(serde_json::json!({ "language": "auto" })).explicit_language(), None);
+        assert_eq!(cfg(serde_json::json!({})).explicit_language(), None);
     }
 
     #[test]

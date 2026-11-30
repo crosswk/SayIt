@@ -184,11 +184,15 @@ fn build_keywords(hotwords: &[String]) -> Vec<String> {
 /// `turn_detection: null` 是刻意的：我们自己知道用户什么时候松开热键，由
 /// `input_audio_buffer.commit` 明确收一轮。交给服务端 VAD 断句会在说话停顿处
 /// 提前收尾，把一段话切成几轮。
-fn session_update_payload(model: &str, hotwords: &[String]) -> serde_json::Value {
+fn session_update_payload(model: &str, hotwords: &[String], language: Option<&str>) -> serde_json::Value {
     let mut transcription = serde_json::json!({
         "model": model,
         "delay": DELAY,
     });
+    // ISO-639-1，用户指定了才带（issue #102）；不带 = 自动识别
+    if let Some(language) = language {
+        transcription["language"] = serde_json::json!(language);
+    }
     let keywords = build_keywords(hotwords);
     if !keywords.is_empty() {
         diag::log(
@@ -367,7 +371,8 @@ async fn open_session(
         ),
     );
 
-    let payload = session_update_payload(&model, hotwords);
+    let language = config.explicit_language();
+    let payload = session_update_payload(&model, hotwords, language.as_deref());
     ws.send(tungstenite::Message::Text(
         serde_json::to_string(&payload).unwrap().into(),
     ))
@@ -779,7 +784,7 @@ mod tests {
     /// 尤其 turn_detection 必须是 **JSON null**，不是缺省、也不是字符串 "null"。
     #[test]
     fn session_update_matches_the_documented_shape() {
-        let payload = session_update_payload(DEFAULT_MODEL, &[]);
+        let payload = session_update_payload(DEFAULT_MODEL, &[], None);
         assert_eq!(payload["type"], "session.update");
         assert_eq!(payload["session"]["type"], "transcription");
         let input = &payload["session"]["audio"]["input"];
@@ -791,12 +796,21 @@ mod tests {
         assert!(input["turn_detection"].is_null());
         // 没有热词时不带 keywords 字段（空数组也可能被判成"限定只认这些词"）
         assert!(input["transcription"].get("keywords").is_none());
+        // 没指定语种时不带 language
+        assert!(input["transcription"].get("language").is_none());
+    }
+
+    /// issue #102：指定的语种放在 transcription 里，和 model 同一层
+    #[test]
+    fn explicit_language_goes_into_transcription() {
+        let payload = session_update_payload(DEFAULT_MODEL, &[], Some("ur"));
+        assert_eq!(payload["session"]["audio"]["input"]["transcription"]["language"], "ur");
     }
 
     #[test]
     fn hotwords_become_keywords() {
         let words = vec!["SayIt".to_string(), " Kiro ".to_string()];
-        let payload = session_update_payload(DEFAULT_MODEL, &words);
+        let payload = session_update_payload(DEFAULT_MODEL, &words, None);
         let keywords = &payload["session"]["audio"]["input"]["transcription"]["keywords"];
         assert_eq!(keywords[0], "SayIt");
         assert_eq!(keywords[1], "Kiro");

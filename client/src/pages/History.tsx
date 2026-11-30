@@ -272,11 +272,13 @@ async function reprocessViaCloudApi(
 
   const baseUrl = await getSetting('cloudAsr.baseUrl', '') as string
   const protocol = await getSetting('cloudAsr.protocol', 'auto') as string
+  const language = await getSetting('cloudAsr.language', 'auto') as string
   const extra = buildAsrExtra(asrProvider, {
     model: asrModel,
     instructions: omniInstructions,
     baseUrl,
     protocol,
+    language,
   })
   const asrConfig: Record<string, unknown> = {
     provider: isQwenOmni ? 'qwen_omni' : asrProvider,

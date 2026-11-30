@@ -127,6 +127,8 @@ export function buildAsrExtra(
     instructions?: string
     baseUrl?: string
     protocol?: string
+    /** 「云端识别语种」设置的原值。`auto` / 空 / 这家不支持时都不往下传，见 resolveCloudAsrLanguage */
+    language?: string
   } = {},
 ): AsrConfigExtra | undefined {
   const model = options.model?.trim() || resolveQwenOmniModel(provider) || ''
@@ -136,13 +138,62 @@ export function buildAsrExtra(
   // 少传一个字段就少一处两边要对齐的约定。
   const protocol = options.protocol?.trim() ?? ''
   const explicitProtocol = protocol === 'auto' ? '' : protocol
-  if (!model && !instructions && !baseUrl && !explicitProtocol) return undefined
+  const language = resolveCloudAsrLanguage(provider, options.language)
+  if (!model && !instructions && !baseUrl && !explicitProtocol && !language) return undefined
   return {
     ...(model ? { model } : {}),
     ...(instructions ? { instructions } : {}),
     ...(baseUrl ? { baseUrl } : {}),
     ...(explicitProtocol ? { protocol: explicitProtocol } : {}),
+    ...(language ? { language } : {}),
   }
+}
+
+/**
+ * 「云端识别语种」可选的语种（issue #102）。ISO 639-1，`yue` 是粤语。
+ *
+ * 取的是 xAI 文档列出的语种（https://docs.x.ai/developers/model-capabilities/audio/speech-to-text）
+ * 去掉 Whisper 不认的 `fil` / `nb`，所以下面 CLOUD_ASR_LANGUAGE_PROVIDERS 里每一家都认得全部代码，
+ * 不会出现「选了某个语种、换一家服务就 400」。显示名用 Intl.DisplayNames 现算（voiceActions/languages.ts）。
+ */
+export const CLOUD_ASR_LANGUAGE_CODES = [
+  'zh', 'yue', 'en', 'ja', 'ko',
+  'ar', 'bg', 'bs', 'ca', 'cs', 'da', 'de', 'el', 'es', 'fa', 'fi', 'fr',
+  'hi', 'hr', 'hu', 'id', 'it', 'mk', 'ms', 'nl', 'pl', 'pt', 'ro', 'ru',
+  'sk', 'sv', 'th', 'tr', 'uk', 'ur', 'vi',
+] as const
+
+/**
+ * 会把指定语种交给服务端的运行时 provider。
+ *
+ * 只列**一次性和流式两条路都接上了**的：
+ *   · Whisper 风格的 /audio/transcriptions（asr_groq.rs：Groq、OpenAI、自填地址）与 OpenAI 实时转写；
+ *   · 「OpenAI 兼容」那张卡（探测后走 transcriptions 或 chat，两边都认 extra.language）；
+ *   · xAI 的 REST 与 WebSocket；OpenRouter；Gemini 文件转写（写进提示词）。
+ * 没列的：豆包、千问几路、MiMo、DeepSeek 没核实过能收哪些代码，传一个它不认的会直接 400；
+ * Gemini Live 的 inputAudioTranscription 没有语种字段。它们照常自动识别。
+ */
+const CLOUD_ASR_LANGUAGE_PROVIDERS = new Set([
+  'groq_whisper',
+  'openai_transcribe',
+  'openai_live_transcribe',
+  'openai_compat_transcribe',
+  'openai_compat',
+  'xai_stt',
+  'openrouter_transcribe',
+  'gemini_transcribe',
+])
+
+export function supportsCloudAsrLanguage(provider: string): boolean {
+  return CLOUD_ASR_LANGUAGE_PROVIDERS.has(provider)
+}
+
+/** 这次请求该带的语种代码；`undefined` = 不带，让服务端自动识别。 */
+export function resolveCloudAsrLanguage(provider: string, setting: unknown): string | undefined {
+  const code = typeof setting === 'string' ? setting.trim() : ''
+  if (!code || code === 'auto') return undefined
+  if (!(CLOUD_ASR_LANGUAGE_CODES as readonly string[]).includes(code)) return undefined
+  return supportsCloudAsrLanguage(provider) ? code : undefined
 }
 
 /**

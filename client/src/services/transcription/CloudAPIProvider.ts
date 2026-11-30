@@ -10,6 +10,7 @@ import {
   isIntegratedAsrProvider,
   isQwenOmniProvider,
   isStreamingDisplayReady,
+  resolveCloudAsrLanguage,
   resolveQwenOmniModel,
 } from '@/lib/asrModels'
 import { uint8ArrayToBase64 } from '@/lib/encoding'
@@ -406,15 +407,21 @@ export class CloudAPIProvider implements TranscriptionProvider {
       const asrModel = commands.needsModel
         ? await getSetting('cloudAsr.model', '') as string
         : ''
+      // 流式和录完再发要带同一个语种，否则开着实时字幕的人选了语种也不生效
+      const asrLanguage = resolveCloudAsrLanguage(asrProvider, await getSetting('cloudAsr.language', 'auto'))
       if (!this.isRunCurrent(runId)) return
 
+      const streamExtra = {
+        ...(asrModel ? { model: asrModel } : {}),
+        ...(asrLanguage ? { language: asrLanguage } : {}),
+      }
       // 参数按各家 Rust open 的签名给，多给的会被忽略但少给的会让 open 失败
       const openArgs: Record<string, unknown> = {
         config: {
           provider: asrProvider,
           api_key: asrApiKey,
           app_id: asrAppId,
-          ...(asrModel && { extra: { model: asrModel } }),
+          ...(Object.keys(streamExtra).length > 0 && { extra: streamExtra }),
         },
         hotwords: startOpts.hotwords ?? [],
         realtime,
@@ -426,6 +433,7 @@ export class CloudAPIProvider implements TranscriptionProvider {
         asrProvider,
         realtime,
         model: asrModel || '(provider default)',
+        language: asrLanguage ?? 'auto',
         hasWorkspace: Boolean(qwenWorkspaceId),
       })
       const opened = await this.invokeNativeOpen(runId, commands.open, openArgs)
@@ -581,6 +589,7 @@ export class CloudAPIProvider implements TranscriptionProvider {
         // 地址自己填的那两张卡才有值；其余卡片这个键是空串（见 asrEndpointUrl）
         const asrBaseUrl = await getSetting('cloudAsr.baseUrl', '') as string
         const asrProtocol = await getSetting('cloudAsr.protocol', 'auto') as string
+        const asrLanguage = await getSetting('cloudAsr.language', 'auto') as string
         if (!this.isRunCurrent(runId)) return
 
         const extra = buildAsrExtra(asrProvider, {
@@ -588,6 +597,7 @@ export class CloudAPIProvider implements TranscriptionProvider {
           instructions: omniInstructions,
           baseUrl: asrBaseUrl,
           protocol: asrProtocol,
+          language: asrLanguage,
         })
         const asrConfig: AsrProviderConfig = {
           provider: isQwenOmni ? 'qwen_omni' : asrProvider,
@@ -599,6 +609,7 @@ export class CloudAPIProvider implements TranscriptionProvider {
         addRuntimeEvent('info', 'cloud_api', 'ASR started', {
           provider: asrProvider,
           model: extra?.model ?? '(provider default)',
+          language: extra?.language ?? 'auto',
           durationSec,
           // 只记长度。0 = 没填 System Prompt，Rust 侧会用默认的转写指令
           ...(integratedAsr && { omniPromptChars: omniInstructions?.length ?? 0 }),

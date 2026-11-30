@@ -9,6 +9,7 @@ import { refreshModeStatus } from '@/stores/modeStatus'
 import { setEngineDraftDirty } from '@/stores/engineDraft'
 import WorkModeSection from './WorkModeSection'
 import CloudAPISection from './CloudAPISection'
+import CloudAsrLanguageSection from './CloudAsrLanguageSection'
 import LocalModeSection, { LocalModeAdvancedSection } from './LocalModeSection'
 import ServerSection from './ServerSection'
 import AsrTestSection from './AsrTestSection'
@@ -53,6 +54,7 @@ export default function VoiceEnginePage() {
           {workMode === 'local' && <LocalModeSection />}
           {workMode === 'server' && <ServerSection />}
           {workMode === 'cloud_api' && <CloudAPISection />}
+          {workMode === 'cloud_api' && <CloudAsrLanguageSection />}
         </div>
 
         <AsrTestSection workMode={workMode} />

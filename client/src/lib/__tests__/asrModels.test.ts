@@ -5,8 +5,10 @@ import {
   isQwenOmniProvider,
   isStreamingDisplayCapable,
   isStreamingDisplayReady,
+  resolveCloudAsrLanguage,
   resolveQwenOmniModel,
   resolveAsrDisplayModel,
+  supportsCloudAsrLanguage,
 } from '../asrModels'
 
 describe('isQwenOmniProvider', () => {
@@ -193,5 +195,20 @@ describe('buildAsrExtra', () => {
     // 空地址不进 extra，让后端用它内置的默认值
     expect(buildAsrExtra('groq_whisper', { model: 'whisper-large-v3', baseUrl: '  ' }))
       .toEqual({ model: 'whisper-large-v3' })
+  })
+
+  /** issue #102：指定语种只发给认得它的服务，auto 和不认识的代码一律不带 */
+  it('识别语种：支持的服务才带，auto 不带', () => {
+    expect(buildAsrExtra('xai_stt', { language: 'ur' })).toEqual({ language: 'ur' })
+    expect(buildAsrExtra('groq_whisper', { model: 'whisper-large-v3', language: 'ja' }))
+      .toEqual({ model: 'whisper-large-v3', language: 'ja' })
+    expect(buildAsrExtra('xai_stt', { language: 'auto' })).toBeUndefined()
+    // 豆包没核实过能收哪些代码，传了不认的会 400，所以不发
+    expect(buildAsrExtra('doubao_v2', { language: 'ur' })).toBeUndefined()
+    // 不在清单里的值（手改过的数据库）不发
+    expect(resolveCloudAsrLanguage('xai_stt', 'klingon')).toBeUndefined()
+    expect(resolveCloudAsrLanguage('xai_stt', undefined)).toBeUndefined()
+    expect(supportsCloudAsrLanguage('openai_live_transcribe')).toBe(true)
+    expect(supportsCloudAsrLanguage('gemini_live_transcribe')).toBe(false)
   })
 })
