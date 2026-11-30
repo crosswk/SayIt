@@ -571,16 +571,10 @@ fn main() {
     // Clean up expired log files on startup
     cleanup_expired_logs(&storage);
 
-    // 「按住说话」已下线：存量值一律清掉（老用户默认存着右 Ctrl），运行时也不再读它，
-    // 见 defaults::SHORTCUT_PTT。清空是为了让诊断报告、配置导出里看到的和实际行为一致。
+    // 「按住说话」0.2.6 下线时启动会把存量值清成空串，现在恢复为独立快捷键：照常读用户的设置，
+    // 空串 = 不监听（默认值也是空串，见 defaults::SHORTCUT_PTT）。
     let ptt_setting_val = storage.get("shortcutPTT", None);
-    if ptt_setting_val.as_str().is_some_and(|s| !s.is_empty()) {
-        match storage.set("shortcutPTT", &serde_json::json!("")) {
-            Ok(()) => log::info!("Push-to-talk retired: cleared stored shortcut {:?}", ptt_setting_val),
-            Err(e) => log::warn!("Push-to-talk retired: could not clear stored shortcut: {}", e),
-        }
-    }
-    let ptt_str = defaults::SHORTCUT_PTT.to_string();
+    let ptt_str = ptt_setting_val.as_str().unwrap_or(defaults::SHORTCUT_PTT).to_string();
     let hf_setting_val = storage.get("shortcutHandsFree", None);
     let hf_str = hf_setting_val.as_str().unwrap_or(defaults::SHORTCUT_HANDS_FREE).to_string();
     let ai_toggle_setting_val = storage.get("shortcutToggleAi", None);

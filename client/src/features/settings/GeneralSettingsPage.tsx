@@ -18,7 +18,8 @@ import BackupSection from './BackupSection'
 import WebDavSection from './WebDavSection'
 import MicrophoneSection from './MicrophoneSection'
 import type { MicVolumeLevel } from './MicrophoneSection'
-import { ComboShortcutInput } from './ShortcutInputs'
+import { ComboShortcutInput, PTTShortcutInput } from './ShortcutInputs'
+import { pttShortcutConflictsWithAccelerator } from '@/lib/shortcutKeys'
 import VoiceActionsSection from './VoiceActionsSection'
 import { voiceActionShortcutConflict } from '@/services/voiceActions/shortcutConflicts'
 import { t, type LanguagePreference, type TranslationKey } from '@/i18n'
@@ -63,6 +64,8 @@ export default function GeneralSettingsPage() {
   const [muteSystemAudio, setMuteSystemAudio] = useState(false)
   const [protectClipboard, setProtectClipboard] = useState(true)
   const [handsFreeKey, setHandsFreeKey] = useState('AltRight')
+  // 按住说话默认不绑（空串），和语音翻译 / 随便问一样设了才开启
+  const [pttKey, setPttKey] = useState('')
   const [aiToggleKey, setAiToggleKey] = useState('')
   const [historyEnabled, setHistoryEnabled] = useState(true)
   const [audioRetentionEnabled, setAudioRetentionEnabled] = useState(true)
@@ -127,6 +130,7 @@ export default function GeneralSettingsPage() {
       }
     }).catch(() => { })
     getSetting('shortcutHandsFree', 'AltRight').then((value) => setHandsFreeKey(value as string))
+    getSetting<string>('shortcutPTT', '').then((value) => setPttKey(String(value ?? '')))
     getSetting('shortcutToggleAi', '').then((value) => setAiToggleKey(value as string))
     listMicrophones().then(setMics).catch(() => { })
     return () => { cancelled = true }
@@ -166,17 +170,29 @@ export default function GeneralSettingsPage() {
   const handleAudioRetentionDaysChange = async (value: number) => { setAudioRetentionDays(value); await setSetting('audioRetentionDays', value) }
   const handleLogRetentionDaysChange = async (value: number) => { setLogRetentionDays(value); await setSetting('logRetentionDays', value) }
   const handleHandsFreeChange = async (value: string) => { setHandsFreeKey(value); await setSetting('shortcutHandsFree', value); bridge.notifyShortcutsChanged(); refreshPTTSetting() }
+  const handlePTTChange = async (value: string) => { setPttKey(value); await setSetting('shortcutPTT', value); bridge.notifyShortcutsChanged(); refreshPTTSetting() }
 
-  // 应用内部快捷键互斥：免提和预设切换、AI 整理开关、翻译 / 随便问绑同一个键，
+  // 应用内部快捷键互斥：免提、按住说话、预设切换、AI 整理开关、翻译 / 随便问绑同一个键，
   // 两个功能会同时被触发。提交前拦下来，而不是等用户按了才发现行为诡异。
-  // （「按住说话」2026-11 下线，这里不再有它。）
+  // 按住说话的格式和组合键不同（物理键成员），要用 pttShortcutConflictsWithAccelerator 比。
+  const validatePTT = useCallback(async (value: string) => {
+    if (!value) return null
+    if (pttShortcutConflictsWithAccelerator(value, handsFreeKey)) return t('settings.shortcuts.conflictHandsFree')
+    if (aiToggleKey && pttShortcutConflictsWithAccelerator(value, aiToggleKey)) return t('settings.shortcuts.conflictAiToggle')
+    const presetShortcuts = await getPresetShortcuts()
+    if (Object.values(presetShortcuts).some((shortcut) => pttShortcutConflictsWithAccelerator(value, shortcut))) {
+      return t('settings.shortcuts.conflictPreset')
+    }
+    return voiceActionShortcutConflict((existing) => pttShortcutConflictsWithAccelerator(value, existing))
+  }, [handsFreeKey, aiToggleKey])
   const validateHandsFree = useCallback(async (value: string) => {
     if (!value) return null
+    if (pttKey && pttShortcutConflictsWithAccelerator(pttKey, value)) return t('settings.shortcuts.conflictPtt')
     if (value === aiToggleKey) return t('settings.shortcuts.conflictAiToggle')
     const presetShortcuts = await getPresetShortcuts()
     if (Object.values(presetShortcuts).includes(value)) return t('settings.shortcuts.conflictPreset')
     return voiceActionShortcutConflict((existing) => existing === value)
-  }, [aiToggleKey])
+  }, [pttKey, aiToggleKey])
 
   const drawWaveform = useCallback((analyser: AnalyserNode) => {
     const canvas = canvasRef.current; if (!canvas) return
@@ -287,6 +303,14 @@ export default function GeneralSettingsPage() {
                 validate={validateHandsFree}
                 label={<ShortcutLabel label={t('settings.shortcuts.handsFree')} help={t(IS_MAC ? 'settings.shortcuts.handsFreeHelpMac' : 'settings.shortcuts.handsFreeHelp')} />}
                 description={t('settings.shortcuts.handsFreeDesc')}
+              />
+              {/* 按住说话：独立快捷键，与免提并存（issue #100）。默认不绑，设了才监听 */}
+              <PTTShortcutInput
+                value={pttKey}
+                onChange={handlePTTChange}
+                validate={validatePTT}
+                label={<ShortcutLabel label={t('settings.shortcuts.ptt')} help={t(IS_MAC ? 'settings.shortcuts.pttHelpMac' : 'settings.shortcuts.pttHelp')} />}
+                description={t('settings.shortcuts.pttDesc')}
               />
               {/* 语音翻译 / 随便问：默认关，关着时只有一行开关 */}
               <VoiceActionsSection />

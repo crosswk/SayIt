@@ -24,8 +24,8 @@ pub fn shortcuts_changed(
     hook: State<KeyboardHookManager>,
 ) {
     // Read settings
-    // 「按住说话」已下线：不读存量设置（导入旧配置会把右 Ctrl 带回来），见 defaults::SHORTCUT_PTT
-    let ptt_str = crate::defaults::SHORTCUT_PTT;
+    let ptt_val = storage.get("shortcutPTT", None);
+    let ptt_str = ptt_val.as_str().unwrap_or(crate::defaults::SHORTCUT_PTT);
     let hf_val = storage.get("shortcutHandsFree", None);
     let hf_key = hf_val.as_str().unwrap_or(crate::defaults::SHORTCUT_HANDS_FREE);
     let ai_toggle_val = storage.get("shortcutToggleAi", None);

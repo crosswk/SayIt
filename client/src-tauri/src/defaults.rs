@@ -11,7 +11,8 @@
 // Windows：免提 = 右 Alt。macOS：免提 = 右 ⌘（MetaRight）。
 // 前端对应 services/defaults.ts 的 DEFAULTS 与 MAC_DEFAULT_OVERRIDES，下面的测试会对账。
 //
-// 「按住说话」已下线（2026-11）：默认键是空串、两个平台一样，所以不再需要按平台分的宏。
+// 「按住说话」默认键是空串、两个平台一样，所以不需要按平台分的宏。0.2.6 下线过一版，
+// 之后作为独立快捷键加回来：默认不绑，用户自己设了才监听（和语音翻译 / 随便问一个口径）。
 #[macro_export]
 macro_rules! default_shortcut_ptt {
     () => {
@@ -33,10 +34,10 @@ macro_rules! default_shortcut_hands_free {
     };
 }
 
-/// 按住说话的键。功能已下线，恒为空串 = 不监听（keyboard::ptt_key_config 把空串解析成 disabled）。
+/// 按住说话的默认键：空串 = 不监听（keyboard::ptt_key_config 把空串解析成 disabled）。
 ///
-/// 运行时**不读**存量的 shortcutPTT：老用户库里存着右 Ctrl，导入旧配置 / 恢复备份也会把它带回来，
-/// 读了就是一个界面上看不见、改不了的全局热键。启动时还会把存量值清成空串（main.rs）。
+/// 不给默认键：0.2.6 下线时已把所有人的存量值清空，加回来后再默认占用右 Ctrl，
+/// 等于升级后突然多出一个用户没设过的全局热键。
 pub const SHORTCUT_PTT: &str = crate::default_shortcut_ptt!();
 /// 免提模式的默认键。
 pub const SHORTCUT_HANDS_FREE: &str = crate::default_shortcut_hands_free!();
