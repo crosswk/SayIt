@@ -682,6 +682,24 @@ describe('parseAsrProfiles 容错', () => {
     expect(out[0].model).toBe('gemini-3.5-transcribe')
   })
 
+  /** issue #101：OpenAI 兼容服务的模型名是用户填的，读回来不能被换成示例值 whisper-1 */
+  it('自定义端点的卡保留用户填的模型名（含合并前的旧 id）', () => {
+    const out = parseAsrProfiles([
+      { id: 'a', provider: 'openai_compat', model: 'qwen3-asr', apiUrl: 'http://127.0.0.1:8000/v1' },
+      { id: 'b', provider: 'openai_compat_transcribe', model: 'large-v3', apiUrl: 'http://x/v1' },
+      { id: 'c', provider: 'openai_chat_audio', model: 'qwen3-asr-flash-2026', apiUrl: 'http://x/v1' },
+      // 没填才用示例值
+      { id: 'd', provider: 'openai_compat', model: '', apiUrl: 'http://x/v1' },
+    ])
+    expect(out.map((p) => [p.provider, p.model])).toEqual([
+      ['openai_compat', 'qwen3-asr'],
+      ['openai_compat', 'large-v3'],
+      ['openai_compat', 'qwen3-asr-flash-2026'],
+      ['openai_compat', 'whisper-1'],
+    ])
+    expect(resolveAsrApiModel(out[0])).toBe('qwen3-asr')
+  })
+
   it('console 只认 new / legacy，其它值回落到 new', () => {
     expect(parseAsrProfiles([{ id: 'a', provider: 'doubao_v2', console: 'legacy' }])[0].console).toBe('legacy')
     expect(parseAsrProfiles([{ id: 'a', provider: 'doubao_v2', console: 'garbage' }])[0].console).toBe('new')

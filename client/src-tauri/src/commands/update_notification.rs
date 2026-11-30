@@ -60,7 +60,7 @@ pub async fn sync_update_notification(
 
     if snapshot.data.is_none() {
         if let Some(notification) = app.get_webview_window(LABEL) {
-            notification.hide().map_err(|e| e.to_string())?;
+            hide_notification(&app, &notification).await?;
             notification.emit(STATE_EVENT, &snapshot).map_err(|e| e.to_string())?;
         }
         return Ok(());
@@ -217,6 +217,35 @@ fn notification_bounds(work: (i32, i32, u32, u32), scale: f64, design: (f64, f64
     let max_y = (work_height as i64 - height as i64 - gap as i64).max(min_y);
     let y = top as i64 + (work_height as i64 - height as i64 - bottom_gap as i64).clamp(min_y, max_y);
     (x as i32, y as i32, width, height)
+}
+
+/// 关卡片时把窗口藏起来。
+///
+/// Windows 上不能用 `window.hide()`（issue #104）：窗口是 show_without_activation 用原生
+/// SetWindowPos 显示的，tao 记的可见状态还停在建窗时的「隐藏」，`hide()` 比对新旧状态没变化
+/// 就直接返回，SW_HIDE 根本没发出去。结果卡片内容被清空、窗口却留着：屏幕底部正中一块
+/// 透明的置顶窗口，把那里的鼠标点击全吃掉。显示和隐藏必须走同一条路，所以这里也用原生调用。
+#[cfg(windows)]
+async fn hide_notification(app: &AppHandle, window: &WebviewWindow) -> Result<(), String> {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
+    let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+    // 与 fit_update_notification 一样在 UI 线程上动窗口，并等它真的执行完再发清空事件
+    let (sender, mut receiver) = tauri::async_runtime::channel(1);
+    app.run_on_main_thread(move || {
+        unsafe {
+            let _ = ShowWindow(HWND(hwnd as _), SW_HIDE);
+        }
+        let _ = sender.try_send(());
+    }).map_err(|e| e.to_string())?;
+    receiver.recv().await.ok_or("Notification hide was cancelled")?;
+    Ok(())
+}
+
+#[cfg(not(windows))]
+async fn hide_notification(_app: &AppHandle, window: &WebviewWindow) -> Result<(), String> {
+    // macOS 的 tao 每次都直接 orderOut，没有 Windows 上那种状态比对，hide() 可靠
+    window.hide().map_err(|e| e.to_string())
 }
 
 #[cfg(windows)]

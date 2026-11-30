@@ -682,8 +682,11 @@ function migrateLegacyProvider(
   // 再自己查一遍：替代要是也没了，会照常回落，不会返回一个不存在的模型名。
   const trimmed = RETIRED_MODELS[model.trim()] ?? model.trim()
   const direct = findAsrProvider(provider)
+  // 自定义端点的卡（OpenAI 兼容服务）模型名是用户自己敲的，清单里只有一个示例值。
+  // 不认这一条的话，每次读配置都会把用户填的 qwen3-asr 改回 whisper-1（issue #101），
+  // 口径与 resolveAsrModelOption 对自定义端点的豁免一致。
   const belongsTo = (entry: AsrProviderEntry) =>
-    trimmed !== '' && asrModelsOf(entry).some((m) => m.id === trimmed)
+    trimmed !== '' && (entry.customEndpoint === true || asrModelsOf(entry).some((m) => m.id === trimmed))
 
   if (direct && belongsTo(direct)) return { provider, model: trimmed }
 

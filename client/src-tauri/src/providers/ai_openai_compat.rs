@@ -283,7 +283,8 @@ fn apply_param_fixes(body: &serde_json::Value, fixes: ParamFixes) -> serde_json:
 /// 反方向也要认：老网关（Azure 旧 api-version、一些中转）不认 `max_completion_tokens`。
 fn param_fix_for_error(error_body: &str, sent: &serde_json::Value, fixes: ParamFixes) -> Option<ParamFixes> {
     let lower = error_body.to_ascii_lowercase();
-    let rejects = ["unsupported", "not supported", "unrecognized", "unknown parameter", "not allowed", "extra inputs"]
+    // Anthropic 的 OpenAI 兼容层对新模型的 temperature 报的是 "deprecated"（issue #103）
+    let rejects = ["unsupported", "not supported", "unrecognized", "unknown parameter", "not allowed", "extra inputs", "deprecated"]
         .iter()
         .any(|word| lower.contains(word));
     if !rejects {
@@ -889,6 +890,19 @@ mod tests {
             param_fix_for_error(old_gateway, &sent1, step1),
             Some(ParamFixes { max_completion_tokens: false, drop_temperature: false })
         );
+    }
+
+    /// issue #103：Anthropic 的 OpenAI 兼容端点对 claude-haiku-5-5 等新模型说 temperature "deprecated"
+    #[test]
+    fn anthropic_deprecated_temperature_is_dropped() {
+        let body = serde_json::json!({ "model": "claude-haiku-5-5", "temperature": 0.2, "max_tokens": 1024 });
+        let none = ParamFixes::default();
+        let err = r#"{"error":{"code":"invalid_request_error","message":"`temperature` is deprecated for this model.","type":"invalid_request_error"}}"#;
+        let fixes = param_fix_for_error(err, &body, none).unwrap();
+        assert_eq!(fixes, ParamFixes { max_completion_tokens: false, drop_temperature: true });
+        let sent = apply_param_fixes(&body, fixes);
+        assert!(sent.get("temperature").is_none());
+        assert_eq!(sent["max_tokens"], 1024);
     }
 
     /// 与参数无关的 400 不能触发重试，否则密钥错、模型不存在都要白发几遍
