@@ -31,7 +31,8 @@ Typing is often the slowest part of working with AI. SayIt turns speech into tex
 - **Voice typing anywhere** — dictate into editors, chat apps, browsers, and other apps on Windows and macOS.
 - **Editable AI cleanup** — remove filler words, repair recognition errors, format ideas, or keep a faithful transcript. Every prompt is yours to change.
 - **Context-aware writing** (off by default) — reads the text around your cursor so new dictation matches its tone and terminology. Select text first and your speech becomes an editing instruction—translate, tighten, rewrite, or ask a question—replacing the selection directly. Selection edits use your current AI model by default; choose a separate saved model in AI cleanup → Context awareness. Password fields are skipped.
-- **Flexible speech recognition** — use a cloud ASR provider, run a local GGUF model on your own GPU, connect to the public trial server, or host your own backend.
+- **Hands-free or push-to-talk** — press once to start and again to stop, or hold a key while you talk. Each has its own shortcut.
+- **Flexible speech recognition** — use a cloud ASR provider, run a local GGUF model on your own GPU, connect to the public trial server, or host your own backend. Cloud providers that accept it can be pinned to one recognition language.
 - **English and Chinese interface** — the UI follows your system language and can be switched at any time.
 - **Hotwords and per-app rules** — improve names and technical terms, then change cleanup behavior automatically for different apps.
 - **Voice translate** — give it a shortcut, speak, and the translation is typed at your cursor. More than fifty target languages.
@@ -94,7 +95,7 @@ Local recognition ships seven GGUF models, with GPU acceleration when available:
 
 1. Download the latest release: `SayIt_<version>_x64-setup.exe` for Windows 10 and 11, or `SayIt_<version>_arm64.dmg` for Macs with Apple silicon on macOS 14 or later.
 2. Open SayIt and choose a voice engine. The default public server is enough for a quick trial.
-3. Press the configured shortcut in any app and speak. You press once to start and again to finish; the default is Right Alt.
+3. Press the configured shortcut in any app and speak. You press once to start and again to finish; the default is Right Alt. If you prefer holding a key while you talk, set a push-to-talk key in Settings → Keyboard shortcuts.
 
 For regular use, choose Local mode or add your own cloud provider keys from the in-app settings. The provider console links are available beside each key field.
 
@@ -191,7 +192,7 @@ SayIt/
 The app is free and open source, with no account. The default server mode uses the public trial server for speech recognition, also free. Server-side AI cleanup ends on November 30, 2026; for cleanup after that, add your own model under AI providers (DeepSeek, Qwen, OpenAI, Gemini, or a local Ollama) and turn on "Run AI cleanup locally" on the same page.
 
 **Does it replace my keyboard or input method?**
-No. SayIt runs on a global shortcut alongside whatever keyboard or IME you already use. Press Right Alt (Right ⌘ on a Mac) once to start and again to finish.
+No. SayIt runs on a global shortcut alongside whatever keyboard or IME you already use. Press Right Alt (Right ⌘ on a Mac) once to start and again to finish, or set a push-to-talk key that records while you hold it.
 
 **Does it work in Claude Code, Cursor, or a terminal?**
 Yes. Text is typed at the cursor, so IDEs, terminals, browsers, and chat apps all work. Dictating prompts to AI tools is the most common use.

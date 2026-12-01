@@ -326,6 +326,7 @@ export default {
           esc: 'Press Esc while recording or processing to cancel. Nothing is inserted, and the recording isn’t kept.',
           items: [
             ['Hands-free', 'Best for talking at length: press once to start, press again to stop. Nothing to hold down.', 'Right Alt'],
+            ['Push-to-talk', 'Best for short bursts: recording starts once the whole combination is held down, and stops as soon as you release any key.', 'Right Ctrl'],
             ['Voice translate', 'Press once to start, press again to stop, and the translation is typed at your cursor.', 'Alt + Q'],
             ['Ask anything', 'Press once to ask, press again to stop, and the answer appears in a card at the bottom of the screen.', 'Alt + A'],
           ],
@@ -465,7 +466,7 @@ export default {
       },
       {
         q: 'How does the shortcut work?',
-        a: 'Press Right Alt once to start and again to finish, and the cleaned-up text is typed for you. The shortcut can be another key or a mouse side button. Voice translate and Ask anything each work once you give them a key combination. On a Mac the default is Right ⌘ to start and finish.',
+        a: 'Press Right Alt once to start and again to finish, and the cleaned-up text is typed for you. The shortcut can be another key or a mouse side button. If you would rather hold a key while you talk, set a push-to-talk key as well. Voice translate and Ask anything each work once you give them a key combination. On a Mac the default is Right ⌘ to start and finish.',
       },
       {
         q: 'Do I need a powerful PC?',
