@@ -60,6 +60,8 @@ const INSERTION_EVENT = /(Paste decision|External text insertion|fallback|Target
  * 量：正常跳过每次录音 1 条；真的调了自配 AI 是 2 条。
  */
 export const AI_LOG_SOURCE = 'ai'
+/** 服务器 AI 整理可用性与自动切换（serverAiAvailability.ts），整类落盘 */
+export const SERVER_AI_LOG_SOURCE = 'server_ai'
 export const AI_EVENT_REQUEST = 'ai.request'
 export const AI_EVENT_OUTCOME = 'ai.outcome'
 /** 「随便问」的请求与结论（只有长度、模型、联网方式）。量：每次提问 2 条。 */
@@ -100,6 +102,9 @@ function shouldMirrorPayload(payload: unknown): boolean {
       // 出问题时日志是唯一线索。量也极小：启动一次 + 每 6 小时一次。
       // 少了这条，"没有新版本"和"更新服务压根没跑起来"在日志里长得一模一样。
       || source === 'update'
+      // 服务器有没有 AI 整理、是否自动改用了用户的 AI：后者会改用户设置，必须留痕。
+      // 只在状态变化时各记一条，量很小（transcription/serverAiAvailability.ts）。
+      || source === SERVER_AI_LOG_SOURCE
   }
 
   if (value.kind === 'ws_message') {
@@ -119,6 +124,7 @@ function shouldKeepRuntimeEvent(event: RuntimeEvent): boolean {
   if (event.source === 'settings') return SETTINGS_KEY_EVENTS.has(event.message)
   // 见 shouldMirrorPayload 里的同名分支：更新链路用户看不见，诊断只能靠日志
   if (event.source === 'update') return true
+  if (event.source === SERVER_AI_LOG_SOURCE) return true
   if (event.source === 'websocket') {
     return WEBSOCKET_KEY_EVENT.test(event.message)
   }

@@ -6,7 +6,7 @@ vi.mock('../../store', () => ({
   getSetting: vi.fn(async (key: string, fallback: unknown) => (key in stored.values ? stored.values[key] : fallback)),
   setSetting: vi.fn(async (key: string, value: unknown) => { stored.values[key] = value }),
 }))
-vi.mock('../../debugLog', () => ({ addRuntimeEvent: vi.fn() }))
+vi.mock('../../debugLog', () => ({ addRuntimeEvent: vi.fn(), SERVER_AI_LOG_SOURCE: 'server_ai' }))
 
 import {
   getServerAiAvailability,

@@ -11,7 +11,7 @@
 // 为什么不靠首页公告：公告对所有版本、所有模式都弹，配好了自己 AI 的人也天天看见；
 // 应用内提示只给真正受影响的人（服务器模式 + AI 开着 + 来源是 SayIt 服务器）。
 
-import { addRuntimeEvent } from '../debugLog'
+import { addRuntimeEvent, SERVER_AI_LOG_SOURCE } from '../debugLog'
 import { setSetting } from '../store'
 import { SERVER_AI_SOURCE_KEY, setRuntimeServerAiSource } from './serverAiSource'
 
@@ -49,7 +49,7 @@ export function subscribeServerAiAvailability(listener: Listener): () => void {
 
 export function noteServerLlm(llm: boolean) {
   if (state.serverLlm === llm) return
-  addRuntimeEvent('info', 'server', 'Server AI cleanup availability', { llm })
+  addRuntimeEvent('info', SERVER_AI_LOG_SOURCE, 'Server AI cleanup availability', { llm })
   update({ serverLlm: llm })
 }
 
@@ -68,12 +68,12 @@ export async function switchToCustomAi(model: string): Promise<boolean> {
   try {
     await setSetting(SERVER_AI_SOURCE_KEY, 'custom')
   } catch (error) {
-    addRuntimeEvent('warn', 'server', 'Could not switch AI cleanup to the custom provider', { error: String(error) })
+    addRuntimeEvent('warn', SERVER_AI_LOG_SOURCE, 'Could not switch AI cleanup to the custom provider', { error: String(error) })
     return false
   }
   setRuntimeServerAiSource('custom')
   switchToastPending = true
-  addRuntimeEvent('info', 'server', 'Server has no AI cleanup; switched to the custom AI provider', { model })
+  addRuntimeEvent('info', SERVER_AI_LOG_SOURCE, 'Server has no AI cleanup; switched to the custom AI provider', { model })
   update({ switchedTo: model || '' })
   return true
 }
