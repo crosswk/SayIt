@@ -498,6 +498,10 @@ def _load_llm_profile(
 
 def _auto_infer_llm(profile: LLMProfile) -> LLMProfile:
     """Auto-infer provider from API keys; disable LLM if no keys are set."""
+    # 配置里明确关掉的（新格式 desktop 留空、旧格式 enabled: false）不再按密钥「猜」回来。
+    # 以前 .env 里只要有一把 OpenAI key，留空就会被推断成 openai 重新打开。
+    if not profile.enabled:
+        return profile
     provider = profile.provider.lower().strip()
     has_key = {
         "openai": bool(profile.openai_api_key),
@@ -744,7 +748,10 @@ def load_config(config_path: str | None = None, env_path: str | None = None) -> 
             groq = providers_raw.get("groq") or {}
             ollama = providers_raw.get("ollama") or {}
             base = LLMProfile(prompt_dir=prompt_dir, debug_llm=debug_llm)
-            resolved_provider = _env_str(_env_name(env_prefix, "LLM_PROVIDER"), provider_name or base.provider)
+            # 新格式里 desktop / web_demo 留空 = 关掉 AI 整理（config.example.yaml 就是这么写的）。
+            # 以前这里回落到 LLMProfile 的默认 provider（azure），留空反而开着一个没配密钥的引擎：
+            # ready 照报 llm=true，每次整理都失败，客户端也就认不出「服务器不提供 AI 整理」。
+            resolved_provider = _env_str(_env_name(env_prefix, "LLM_PROVIDER"), provider_name)
             return LLMProfile(
                 enabled=bool(resolved_provider),
                 provider=resolved_provider,
