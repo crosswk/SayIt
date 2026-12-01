@@ -5,6 +5,7 @@ import { getStats, type Stats, getSetting } from '@/services/store'
 import { SHORTCUTS_CHANGED_EVENT, listen } from '@/services/bridge'
 import FeedbackSection from '@/components/FeedbackSection'
 import NoticeBanner from '@/components/NoticeBanner'
+import ServerAiBanner from '@/components/ServerAiBanner'
 import { displayShortcut } from '@/lib/shortcutKeys'
 import { getLocale } from '@/i18n'
 import { useT } from '@/i18n/useT'
@@ -119,8 +120,10 @@ export default function Home() {
         />
       </p>
 
-      {/* 服务器 AI 整理停止的通知走服务器公告（dev-notes/notice-server-ai-retired.json），
-          不在客户端内置：文案要能随时改、能撤，内置一份又会和公告重复出现两条。 */}
+      {/* 服务器不提供 AI 整理时的提示由客户端按服务端 ready 里的 llm 判断（ServerAiBanner），
+          只给受影响的人看；服务器公告那条（dev-notes/notice-server-ai-retired.json）只留给 ≤0.2.6 的旧版本，
+          设 maxVersion，否则新版本会同时出现两条。 */}
+      <ServerAiBanner />
       <NoticeBanner />
 
       {isNewUser && (

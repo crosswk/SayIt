@@ -30,6 +30,8 @@ export const RELEASE_HIGHLIGHTS: ReleaseHighlights = {
     return [
       t('release.0.2.7.1'),
       t('release.0.2.7.2'),
+      // 7 是后加的，按重要性排在第三：公共服务器停掉 AI 整理后，受影响的人最多
+      t('release.0.2.7.7'),
       t('release.0.2.7.3'),
       t('release.0.2.7.4'),
       t('release.0.2.7.5'),

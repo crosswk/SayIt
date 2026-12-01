@@ -37,6 +37,7 @@ export type AiReason
   | 'call_timeout' // 调用超时
   | 'empty_output' // 调用成功但返回空文本
   | 'no_evidence' // 旧响应缺少执行证据，无法确认跑没跑
+  | 'server_ai_unavailable' // 服务端 ready 时就报了不提供 AI 整理（llm=false）
 
 export interface AiConfigSnapshot {
   workMode: WorkMode
@@ -130,6 +131,11 @@ export interface AiEvidence {
    * 按耗时判会把「失败」误归成「不可用」）。
    */
   serverProvider?: string
+  /**
+   * 服务端 ready 消息里的 llm。false = 服务器根本不提供 AI 整理（公共服务器 2026-11-30 起，
+   * 或没配 LLM 的自建服务器）。有了它，「没整理」就不再是含糊的 no_evidence。
+   */
+  serverLlmAvailable?: boolean
   /** 自配 AI 的失败种类。 */
   clientFailure?: 'timeout' | 'error'
   /** 自配 AI 调用成功但返回空文本。 */
@@ -188,6 +194,16 @@ export function resolveAiOutcome(policy: AiPolicy, evidence: AiEvidence = {}): A
         llmMs: evidence.llmMs ?? 0,
         provider: 'server',
         model: evidence.model,
+      }
+    }
+    if (evidence.serverLlmAvailable === false) {
+      return {
+        source: 'server',
+        status: 'unavailable',
+        reason: 'server_ai_unavailable',
+        attempted: false,
+        llmMs: 0,
+        provider: 'server',
       }
     }
     // 旧版服务器不带 llm_debug.provider，只有 llm_ms=0 这一个信号，而它既可能是

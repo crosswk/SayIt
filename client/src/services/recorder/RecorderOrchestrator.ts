@@ -4,6 +4,7 @@ import { isVirtualLabel, rememberWorkingMic, resolveMicPlan, type CaptureEndpoin
 import { getProvider, MID_SESSION_DISCONNECT_ERROR, type TranscriptionProvider, type TranscriptionCallbacks, type FinalResult } from '../transcription'
 import { resolveAiPolicy, serverShouldPolish, type AiConfigSnapshot } from '../transcription/aiPolicy'
 import { getRuntimeServerAiSource } from '../transcription/serverAiSource'
+import { getServerAiAvailability, takeServerAiToast } from '../transcription/serverAiAvailability'
 import { loadSelectionAiConfig } from '../transcription/selectionAi'
 import { open as shellOpen } from '@tauri-apps/plugin-shell'
 import {
@@ -215,6 +216,8 @@ export class RecorderOrchestrator {
 
   private handsFreeMode = false
   private pttSuppressed = false
+  /** 这一代录音因服务器不提供 AI 整理而插了原文（0 = 没有）。插字后据此提示一次 */
+  private serverAiUnavailableRunId = 0
   private lastToggleTime = 0
   private lastPTTUpAt = 0
   private lastPTTUpUsedModifier = false
@@ -1210,6 +1213,12 @@ export class RecorderOrchestrator {
           return
         }
         this.run.finalHandledInCurrentRun = true
+        // 服务器内置 AI 路线、AI 开着，却因为服务器不提供 AI 整理插了原文：插字后要提示一次
+        this.serverAiUnavailableRunId = result.aiSource === 'server'
+          && result.aiStatus === 'unavailable'
+          && getServerAiAvailability().serverLlm === false
+          ? this.activeRunId
+          : 0
         // 首个 processing final 在同步回调路径立即撤销 timeout，避免二者双收尾。
         this.clearProcessingTimeout()
         this.run.finalReceivedAt = Date.now()
@@ -1408,7 +1417,7 @@ export class RecorderOrchestrator {
       case 'fallback':
         this.showFallbackAndReset(text, outcome.reason, runId)
         return
-      case 'inserted':
+      case 'inserted': {
         this.finishRun(runId)
         if (this.state === 'processing') {
           this.resetToIdle()
@@ -1417,7 +1426,13 @@ export class RecorderOrchestrator {
           // 那条提示还挂在屏幕上。文字都插进去了，提示必须跟着收起来。
           this.overlayService.hide()
         }
+        // 放在插字之后：提示的是「刚插进去的是原文 / 已经改用你的 AI」，插之前说没有意义，
+        // 也不能挡在用户和结果之间。每种提示每次运行最多一次（serverAiAvailability.ts）。
+        const serverAiToast = takeServerAiToast(runId === this.serverAiUnavailableRunId)
+        this.serverAiUnavailableRunId = 0
+        if (serverAiToast && this.state === 'idle') this.overlayService.showServerAiNotice(serverAiToast)
         return
+      }
     }
   }
 

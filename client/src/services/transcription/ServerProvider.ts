@@ -15,6 +15,7 @@ import {
   loadServerAiSource,
   type ServerAiSource,
 } from './serverAiSource'
+import { getServerAiAvailability, noteServerLlm, switchToCustomAi } from './serverAiAvailability'
 import { MID_SESSION_DISCONNECT_ERROR } from './types'
 import type {
   FinalResult,
@@ -42,6 +43,8 @@ export class ServerProvider implements TranscriptionProvider {
   private activeStartOpts: Readonly<StartOptions> | undefined
   private aiSource: ServerAiSource = 'managed'
   private customAiReady = false
+  /** 自动改用自配 AI 时提示里显示的模型名 */
+  private customAiModel = ''
   private customFinalPending = false
   private serverDonePending = false
   /** 松键时随 stop 传入的本次策略；与线上那个 disable_ai 布尔同出一源。 */
@@ -60,6 +63,7 @@ export class ServerProvider implements TranscriptionProvider {
       getSetting('cloudAi.model', '') as Promise<string>,
     ])
     this.aiSource = storedSource === 'custom' ? 'custom' : 'managed'
+    this.customAiModel = customModel.trim()
     this.customAiReady = Boolean(
       customUrl.trim()
       && customModel.trim()
@@ -88,6 +92,15 @@ export class ServerProvider implements TranscriptionProvider {
         // 留着服务端连接标识：ai.outcome 带上它，才能把客户端日志和服务器日志
         // （每行有 cid=/sid=）直接对起来，不必再靠时间戳手工对齐。
         this.activeConnectionId = data.connectionId
+        noteServerLlm(data.llm)
+        // 服务器不提供 AI 整理、本机又有一份完整的 AI 配置：直接改用它（见 serverAiAvailability.ts）。
+        // AI 整理关着时不动设置：那种情况下来源是哪个都不影响结果，没理由替用户改。
+        if (!data.llm && this.aiSource === 'managed' && this.customAiReady) {
+          void getSetting('aiEnabled', true).then(async (aiEnabled) => {
+            if (!aiEnabled || getRuntimeServerAiSource() !== 'managed') return
+            if (await switchToCustomAi(this.customAiModel)) this.aiSource = 'custom'
+          })
+        }
         callbacks.onReady?.({
           connectionId: data.connectionId,
           asr: data.asr,
@@ -124,6 +137,7 @@ export class ServerProvider implements TranscriptionProvider {
           asrTextEmpty: !result.asrText.trim(),
           serverError: result.serverAi?.error,
           serverProvider: result.serverAi?.provider,
+          serverLlmAvailable: getServerAiAvailability().serverLlm ?? undefined,
           llmMs: result.llmMs,
         })
         callbacks.onFinal?.({

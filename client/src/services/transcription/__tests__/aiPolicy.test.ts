@@ -145,6 +145,13 @@ describe('resolveAiOutcome：结果与原因', () => {
     expect(o.status).not.toBe('failed')
   })
 
+  it('managed：服务端 ready 报了 llm=false → server_ai_unavailable，而不是含糊的 no_evidence', () => {
+    const o = resolveAiOutcome(policy(), { llmMs: 0, serverLlmAvailable: false })
+    expect(o).toMatchObject({ source: 'server', status: 'unavailable', reason: 'server_ai_unavailable', attempted: false })
+    // 服务端真的调过（有 provider 证据）时以证据为准
+    expect(resolveAiOutcome(policy(), { serverProvider: 'openai', serverLlmAvailable: false }).status).toBe('applied')
+  })
+
   it('custom：配置不完整 → unavailable / config_incomplete，未尝试', () => {
     const o = resolveAiOutcome(policy({ serverAiSource: 'custom' }), {
       configComplete: false,

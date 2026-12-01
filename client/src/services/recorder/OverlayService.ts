@@ -17,6 +17,7 @@ import {
   type OverlayWidthPreset,
 } from './types'
 import type { MicSourceMode } from './micSourceReminder'
+import type { ServerAiToast } from '../transcription/serverAiAvailability'
 
 type OverlayVisualState =
   | 'waiting'
@@ -774,6 +775,24 @@ export class OverlayService {
     })
     this.clearFallbackHideTimer()
     this.fallbackHideId = setTimeout(() => this.hide(), 1500)
+  }
+
+  /**
+   * 插字之后关于服务器 AI 整理的一次性提示（见 transcription/serverAiAvailability.ts）。
+   * 文案压得很短：toast 不换行，胶囊最短一档也要放得下。怎么配置交给主窗口首页的横幅。
+   */
+  showServerAiNotice(toast: ServerAiToast) {
+    this.currentState = 'toast'
+    this.clearMicSourceHint()
+    this.enterTransientState('off', 0)
+    void bridge.presentOverlay({
+      state: 'toast',
+      toastText: t(toast.kind === 'switched' ? 'overlay.toastServerAiSwitched' : 'overlay.toastServerAiUnavailable'),
+      toastTone: toast.kind === 'switched' ? 'info' : 'warn',
+      ...this.getCommonPayload(),
+    })
+    this.clearFallbackHideTimer()
+    this.fallbackHideId = setTimeout(() => this.hide(), 3500)
   }
 
   /** 用户主动取消处理后的短提示。 */
