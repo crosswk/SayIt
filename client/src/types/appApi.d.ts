@@ -85,7 +85,7 @@ export interface AppAPI {
   showOverlay: () => void
   hideOverlay: () => void
   updateOverlay: (data: unknown) => void
-  pasteText: (text: string, hwnd?: string, focusHwnd?: string) => Promise<{
+  pasteText: (text: string, hwnd?: string, focusHwnd?: string, restoreClipboard?: boolean, force?: boolean) => Promise<{
     ok: boolean
     strategy?: 'renderer_dom' | 'value_pattern' | 'wm_paste' | 'send_unicode' | 'send_input'
     reason?: string

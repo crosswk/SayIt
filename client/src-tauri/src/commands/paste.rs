@@ -19,16 +19,21 @@ pub struct PasteResult {
 /// paste_text accepts optional pre-probed hwnd/focusHwnd from the frontend.
 /// When provided, it uses inject_text_to_hwnd which skips re-capturing context
 /// (avoids the stale-foreground-window problem after PTT release).
+///
+/// `force`: 强制发送。跳过「目标是不是可输入文本框」的判据，一律把文本送过去。
+/// 判据会漏判（第三方应用换 UI 框架 → caret / UIA / 原生类名全部落空），明明能打字却退化成兜底卡片。
 #[tauri::command]
 pub fn paste_text(
     text: String,
     hwnd: Option<String>,
     focus_hwnd: Option<String>,
     restore_clipboard: Option<bool>,
+    force: Option<bool>,
     app: AppHandle,
     window_state: State<WindowState>,
 ) -> Result<PasteResult, String> {
     let restore_clipboard = restore_clipboard.unwrap_or(false);
+    let force = force.unwrap_or(false);
     let result = match hwnd.as_deref() {
         Some(h) if !h.is_empty() && h != "0" => {
             let target_val = h.parse::<isize>().unwrap_or(0);
@@ -37,16 +42,17 @@ pub fn paste_text(
                 .and_then(|f| f.parse::<isize>().ok())
                 .unwrap_or(0);
             crate::commands::system::write_log_line(&format!(
-                "[RUST] [paste] pre-probed hwnd target={} focus={}",
-                target_val, focus_val
+                "[RUST] [paste] pre-probed hwnd target={} focus={} force={}",
+                target_val, focus_val, force
             ));
             inject::inject_text_to_hwnd(&text, target_val, focus_val, restore_clipboard)
         }
         _ => {
-            crate::commands::system::write_log_line(
-                "[RUST] [paste] no pre-probed hwnd, fallback to inject_text",
-            );
-            inject::inject_text(&text, restore_clipboard)
+            crate::commands::system::write_log_line(&format!(
+                "[RUST] [paste] no pre-probed hwnd, fallback to inject_text force={}",
+                force
+            ));
+            inject::inject_text(&text, restore_clipboard, force)
         }
     };
 

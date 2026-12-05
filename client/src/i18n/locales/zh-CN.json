@@ -244,6 +244,8 @@
   "settings.prefs.muteSystemAudioDesc": "录音期间临时静音外放，避免被麦克风录入",
   "settings.prefs.protectClipboard": "插入文本后保护剪贴板",
   "settings.prefs.protectClipboardDesc": "插入完成后自动还原为插入前的剪贴板内容，避免占用剪贴板",
+  "settings.prefs.forceSendToWindow": "强制发送到窗口",
+  "settings.prefs.forceSendToWindowDesc": "不检查目标窗口能不能输入文字，直接把识别结果发过去。可能插进只读区域，请按需开启",
   "settings.contextAware.title": "上下文感知",
   "settings.contextAware.descContinue": "开启后，AI 会参考光标附近的文本，让新输入的语气、术语和格式自然衔接。",
   "settings.contextAware.descSelection": "当用鼠标选中一段文字后，可以直接说出翻译、精简或改写要求，SayIt 会用处理后的结果替换原文。",

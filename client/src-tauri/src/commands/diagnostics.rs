@@ -15,6 +15,8 @@ pub fn collect_settings(storage: State<Storage>) -> Result<Value, String> {
         "aiEnabled", "aiMinDurationSec",
         "autoLaunch", "selectedMic", "hotwords", "builtinHotwordSets",
         "stats", "activePresetId", "audioRetentionDays",
+        // 强制发送开关：用户报「文本插进了不该进的地方」时，要先知道这个开关是不是开着。
+        "forceSendToWindow",
         "serverUrl", "language",
     ];
 

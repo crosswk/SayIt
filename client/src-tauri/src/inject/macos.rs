@@ -217,7 +217,7 @@ pub fn inject_text_to_hwnd(text: &str, target_hwnd_val: isize, _focus_hwnd_val: 
     do_inject(text, target_hwnd_val as i32, restore_clipboard)
 }
 
-pub fn inject_text(text: &str, restore_clipboard: bool) -> InjectResult {
+pub fn inject_text(text: &str, restore_clipboard: bool, force: bool) -> InjectResult {
     let ctx = crate::context::capture_context("inject");
     if ctx.pid == 0 {
         write_log_line("[RUST] [inject] no frontmost application");
@@ -230,7 +230,7 @@ pub fn inject_text(text: &str, restore_clipboard: bool) -> InjectResult {
         };
     }
     let gate = super::editability_gate(&ctx);
-    if !gate.is_editable() {
+    if !gate.is_editable() && !force {
         return InjectResult {
             ok: false,
             strategy: Some("overlay_fallback".to_string()),
@@ -238,6 +238,14 @@ pub fn inject_text(text: &str, restore_clipboard: bool) -> InjectResult {
             detail: Some(super::describe_editability(&ctx, gate)),
             uncertain: false,
         };
+    }
+    // 强制发送：判据说不可编辑也照样送过去（与 Windows 侧同一口径）。
+    if force && !gate.is_editable() {
+        write_log_line(&format!(
+            "[RUST] [inject] force send bypasses editability gate pid={} {}",
+            ctx.pid,
+            super::describe_editability(&ctx, gate)
+        ));
     }
     do_inject(text, ctx.pid as i32, restore_clipboard)
 }

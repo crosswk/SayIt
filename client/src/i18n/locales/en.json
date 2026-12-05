@@ -244,6 +244,8 @@
   "settings.prefs.muteSystemAudioDesc": "Temporarily mutes playback so your speakers aren't picked up by the mic",
   "settings.prefs.protectClipboard": "Restore the clipboard after inserting",
   "settings.prefs.protectClipboardDesc": "Puts your previous clipboard content back once the text is inserted",
+  "settings.prefs.forceSendToWindow": "Force send to window",
+  "settings.prefs.forceSendToWindowDesc": "Sends the recognized text to the target window without checking whether it accepts text input. It may land in a read-only area, so turn it on only when needed",
   "settings.contextAware.title": "Context awareness",
   "settings.contextAware.descContinue": "When enabled, AI refers to text near the cursor so new dictation naturally matches its tone, terminology, and formatting.",
   "settings.contextAware.descSelection": "After selecting text with the mouse, you can ask to translate, shorten, or rewrite it. SayIt replaces the original with the result.",
