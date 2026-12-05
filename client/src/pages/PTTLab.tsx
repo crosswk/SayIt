@@ -12,6 +12,7 @@ import {
   clearCapturedInsertionTarget,
 } from '@/services/textInsertion'
 import { elapsedSecFromPerf } from '@/services/timeModel'
+import { getSetting } from '@/services/store'
 import { setLabEnabled } from '@/services/webviewKeyboardFallback'
 
 type LabState = 'armed' | 'holding' | 'resolving'
@@ -103,7 +104,10 @@ export default function PTTLab() {
       // Fall through to normal editable / not_editable flow
     }
 
-    if (!probe.editable) {
+    // 与正式录音链路同一口径：开了「强制发送」就跳过判据——实验台要能复现真实行为。
+    const forceSend = Boolean(await getSetting('forceSendToWindow', false).catch(() => false))
+
+    if (!probe.editable && !forceSend) {
       await copyFallbackText('not_editable')
       overlayServiceRef.current.showFallback(text, 'not_editable')
       setLastPaste({ ok: false, reason: 'not_editable', detail: probe.detail })
@@ -114,7 +118,7 @@ export default function PTTLab() {
     }
 
     // Pass probe so Rust uses pre-probed hwnd (same as real PTT flow)
-    const result = await pasteServiceRef.current.pasteText(text, probe)
+    const result = await pasteServiceRef.current.pasteText(text, probe, undefined, forceSend)
     setLastPaste(result)
     if (result.ok) {
       overlayServiceRef.current.hide()

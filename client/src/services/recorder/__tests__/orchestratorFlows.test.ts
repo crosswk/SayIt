@@ -382,6 +382,25 @@ describe('RecorderOrchestrator 失败与边界路径', () => {
     expect(store.history[0]).toMatchObject({ asrText: '请帮我复制' })
   })
 
+  it('目标不可编辑但开了强制发送：照样插字，不弹兜底卡片', async () => {
+    // 判据会漏判（第三方应用换 UI 框架），漏了就退化成兜底卡片。开了强制发送就赌它收得下。
+    h.state.settings.forceSendToWindow = true
+    h.state.probe = { ...h.state.probe, editable: false, verdict: 'not_editable' }
+    await startedOrchestrator()
+    await recordAndRelease(2)
+
+    provider.callbacks!.onFinal(finalResult('强制发送'))
+    await flush(60)
+
+    expect(bridge.pasteText).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(bridge.pasteText).mock.calls[0][0]).toBe('强制发送')
+    // 第 5 个参数是 force：Rust 侧没有预探测 hwnd 的老兜底路径也得放行，
+    // 否则前端放行了、底层又拦下来，用户看到的是「开了强制发送还是弹兜底卡片」。
+    expect(vi.mocked(bridge.pasteText).mock.calls[0][4]).toBe(true)
+    expect(overlayStates()).not.toContain('fallback')
+    expect(store.history).toHaveLength(1)
+  })
+
   it('重复的 final 只处理一次', async () => {
     await startedOrchestrator()
     await recordAndRelease(2)

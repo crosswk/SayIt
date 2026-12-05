@@ -7,6 +7,8 @@
 //! Two entry points:
 //! - `inject_text_to_hwnd(text, hwnd, focus_hwnd)` — uses pre-probed hwnd (preferred)
 //! - `inject_text(text)` — re-captures context (legacy fallback)
+//!
+//! `inject_text` 还带 `force` 标志：强制发送，跳过「目标能不能打字」的判据（判据会漏判）。
 
 use serde::Serialize;
 
@@ -199,7 +201,7 @@ pub fn inject_text_to_hwnd(text: &str, target_hwnd_val: isize, focus_hwnd_val: i
 }
 
 #[cfg(windows)]
-pub fn inject_text(text: &str, restore_clipboard: bool) -> InjectResult {
+pub fn inject_text(text: &str, restore_clipboard: bool, force: bool) -> InjectResult {
     let ctx = context::capture_context("inject");
 
     if ctx.hwnd.is_empty() || ctx.hwnd == "0" {
@@ -218,7 +220,7 @@ pub fn inject_text(text: &str, restore_clipboard: bool) -> InjectResult {
     }
 
     let gate = editability_gate(&ctx);
-    if !gate.is_editable() {
+    if !gate.is_editable() && !force {
         return InjectResult {
             ok: false,
             strategy: Some("overlay_fallback".to_string()),
@@ -231,6 +233,15 @@ pub fn inject_text(text: &str, restore_clipboard: bool) -> InjectResult {
         };
     }
 
+    // 强制发送：判据漏判时也照样送过去，赌输了仍然是兜底卡片，不会更糟。
+    if force && !gate.is_editable() {
+        crate::commands::system::write_log_line(&format!(
+            "[RUST] [inject] force send bypasses editability gate hwnd={} {}",
+            ctx.hwnd,
+            describe_editability(&ctx, gate)
+        ));
+    }
+
     let target_hwnd = ctx.hwnd.parse::<isize>().unwrap_or(0);
     let focus_hwnd = ctx.focus_hwnd.parse::<isize>().unwrap_or(0);
     inject_text_to_hwnd(text, target_hwnd, focus_hwnd, restore_clipboard)
@@ -241,7 +252,7 @@ pub fn inject_text_to_hwnd(_text: &str, _target: isize, _focus: isize, _restore_
     InjectResult { ok: false, strategy: None, reason: Some("not_windows".to_string()), detail: None, uncertain: false }
 }
 #[cfg(not(any(windows, target_os = "macos")))]
-pub fn inject_text(_text: &str, _restore_clipboard: bool) -> InjectResult {
+pub fn inject_text(_text: &str, _restore_clipboard: bool, _force: bool) -> InjectResult {
     InjectResult { ok: false, strategy: None, reason: Some("not_windows".to_string()), detail: None, uncertain: false }
 }
 

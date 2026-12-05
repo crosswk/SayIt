@@ -53,14 +53,24 @@ export class PasteService {
    * Paste text using pre-probed hwnd/focusHwnd.
    * Passing the hwnd avoids re-capturing context after PTT release
    * (which may return the wrong foreground window).
+   *
+   * `force`: 跳过「目标能不能打字」的判据，识别结果一律发过去。Rust 侧的老兜底路径
+   * （没有预探测 hwnd 时）也认这个标志，两边口径必须一致，否则前端放行了、底层
+   * 又拦下来，用户看到的是「明明开了强制发送，却还是弹兜底卡片」。
    */
-  async pasteText(text: string, probe?: ProbeResult, restoreClipboard?: boolean): Promise<PasteResult> {
+  async pasteText(
+    text: string,
+    probe?: ProbeResult,
+    restoreClipboard?: boolean,
+    force?: boolean,
+  ): Promise<PasteResult> {
     try {
       const result = await bridge.pasteText(
         text,
         probe?.hwnd,
         probe?.focusHwnd,
         restoreClipboard,
+        force,
       )
       if (!result) return { ok: false, reason: 'no_result' }
       return result as PasteResult

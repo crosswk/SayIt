@@ -144,14 +144,32 @@ export function setCardHotkeys(actions: CardHotkeyAction[], token = 0) {
 
 // ─── Paste / Context ───
 
-export function pasteText(text: string, hwnd?: string, focusHwnd?: string, restoreClipboard?: boolean) {
+/**
+ * 把文本写进目标窗口。
+ *
+ * `force`: 强制发送。跳过「目标窗口是不是可输入文本框」的判据，识别结果一律发过去。
+ * 默认关闭 —— 判不准时宁可退化成兜底卡片让用户手动粘贴，也不要往只读控件里硬塞文本。
+ */
+export function pasteText(
+  text: string,
+  hwnd?: string,
+  focusHwnd?: string,
+  restoreClipboard?: boolean,
+  force?: boolean,
+) {
   return invoke<{
     ok: boolean
     strategy?: string
     reason?: string
     detail?: string
     attempts?: Array<{ strategy: string; ok: boolean; reason?: string; detail?: string }>
-  }>('paste_text', { text, hwnd: hwnd || null, focusHwnd: focusHwnd || null, restoreClipboard: restoreClipboard ?? false })
+  }>('paste_text', {
+    text,
+    hwnd: hwnd || null,
+    focusHwnd: focusHwnd || null,
+    restoreClipboard: restoreClipboard ?? false,
+    force: force ?? false,
+  })
 }
 
 export function getProbeResult() {

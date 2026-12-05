@@ -16,6 +16,8 @@ export interface InsertionOptions {
   probeResult: ProbeResult | null
   finalReceivedAt: number
   protectClipboard: boolean
+  /** 强制发送：跳过「目标是不是可输入文本框」的判据，识别结果一律发过去。判据会漏判，开了就赌目标收得下。 */
+  forceSendToWindow?: boolean
   /** 每次 await 之后都要验：这一代还是不是当前代。 */
   isCurrent: () => boolean
   waitForModifierRelease: () => Promise<void>
@@ -80,7 +82,7 @@ export class InsertionController {
       })
     }
 
-    if (!probe.editable) {
+    if (!probe.editable && !opts.forceSendToWindow) {
       // 目标不可编辑时只展示主动操作卡片，不提前改写用户剪贴板。
       addRuntimeEvent('info', 'recorder', 'Target is not editable; showing fallback card', {
         probeId: probe.probeId,
@@ -95,6 +97,21 @@ export class InsertionController {
       return { kind: 'fallback', reason: 'not_editable' }
     }
 
+    // 强制发送：判据漏判时照样发，赌输了仍然是兜底卡片，不会更糟。
+    const forced = Boolean(opts.forceSendToWindow) && !probe.editable
+    if (forced) {
+      addRuntimeEvent('info', 'recorder', 'Force send enabled; sending to target regardless of editability', {
+        probeId: probe.probeId,
+        pid: probe.pid,
+        process: probe.process,
+        verdict: probe.verdict,
+        gate: probe.gate,
+        hwnd: probe.hwnd,
+        focusHwnd: probe.focusHwnd,
+        detail: probe.detail,
+      })
+    }
+
     await opts.waitForModifierRelease()
     if (!opts.isCurrent()) return STALE
 
@@ -103,7 +120,7 @@ export class InsertionController {
 
     // Target was editable → paste (pass the captured probe so Rust uses the original hwnd)
     const pasteStartedAt = Date.now()
-    const result = await this.paste.pasteText(text, probe, opts.protectClipboard)
+    const result = await this.paste.pasteText(text, probe, opts.protectClipboard, opts.forceSendToWindow)
     if (!opts.isCurrent()) return STALE
     const pasteExecMs = Date.now() - pasteStartedAt
 

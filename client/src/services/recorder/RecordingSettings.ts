@@ -17,6 +17,8 @@ export interface RecordingSettings {
   muteSystemAudio: boolean
   /** 插入文本后是否自动还原剪贴板为插入前内容。默认开启。 */
   protectClipboard: boolean
+  /** 强制发送：跳过「目标窗口能不能打字」的判据，识别结果一律发过去。判据会漏判，默认关闭。 */
+  forceSendToWindow: boolean
   presets: PromptPreset[]
   activePresetId: string
   aiEnabled: boolean
@@ -43,6 +45,7 @@ export function defaultRecordingSettings(): RecordingSettings {
     noiseSuppression: true,
     muteSystemAudio: false,
     protectClipboard: true,
+    forceSendToWindow: false,
     presets: [],
     activePresetId: 'intent',
     aiEnabled: true,

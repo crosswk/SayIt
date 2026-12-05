@@ -64,6 +64,9 @@ export const DEFAULTS: Record<string, unknown> = {
 
   // ── 文本插入 ──
   protectClipboard: true, // 插入文本后自动还原剪贴板为插入前内容，避免占用用户剪贴板。默认开启
+  // 强制发送：判据（caret / 类名 / UIA / 进程白名单）会漏判——第三方应用换 UI 框架就判
+  // 不出来，明明能打字却退化成兜底卡片。默认关闭：判不准时宁可兜底，也不往只读控件里硬塞文本。
+  forceSendToWindow: false,
 
   // ── AI 校对 ──
   aiEnabled: true, // 是否开启 AI 校对。可选: true | false
