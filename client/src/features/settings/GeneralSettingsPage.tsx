@@ -1,22 +1,22 @@
-// 通用设置页面 — 主题、快捷键、麦克风、悬浮窗、开机启动、音频保留、数据导出
+// 设置 →「常规」：录音、快捷键、文字插入、通用四组。
+// 历史记录、音频 / 日志保留和备份在「数据与备份」页（DataBackupPage.tsx）。
 
 import * as bridge from '@/services/bridge'
 import { refreshPTTSetting } from '@/services/webviewKeyboardFallback'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Info } from 'lucide-react'
-import { Card, CardContent } from '@/components/ui/card'
+import { ClipboardPaste, Info, Keyboard, Languages, Mic, Settings2, ShieldCheck } from 'lucide-react'
+import LanguageVariantRow from './LanguageVariantRow'
 import { Tooltip } from '@/components/ui/tooltip'
+import { Select } from '@/components/ui/select'
 import { listMicrophones, normalizeSelectedMicId } from '@/services/audio'
 import { resolveMicPlan, type MicPlan } from '@/services/micRouting'
 import { refreshRecorderSettings } from '@/services/recorder'
 import { getPresetShortcuts, getSetting, setSetting } from '@/services/store'
 import { drawBars, resetWaveform } from '@/services/waveform'
 import { Switch } from '@/components/ui/switch'
-import { Segmented } from '@/components/ui/segmented'
 import AppSection from './AppSection'
 import DirectInsertAppsRow from './DirectInsertAppsRow'
-import BackupSection from './BackupSection'
-import WebDavSection from './WebDavSection'
+import { SettingsGroup, SettingsPage, SettingsRow } from './SettingsLayout'
 import MicrophoneSection from './MicrophoneSection'
 import type { MicVolumeLevel } from './MicrophoneSection'
 import { ComboShortcutInput } from './ShortcutInputs'
@@ -64,11 +64,6 @@ export default function GeneralSettingsPage() {
   const [muteSystemAudio, setMuteSystemAudio] = useState(false)
   const [protectClipboard, setProtectClipboard] = useState(true)
   const [handsFreeKey, setHandsFreeKey] = useState('AltRight')
-  const [aiToggleKey, setAiToggleKey] = useState('')
-  const [historyEnabled, setHistoryEnabled] = useState(true)
-  const [audioRetentionEnabled, setAudioRetentionEnabled] = useState(true)
-  const [audioRetentionDays, setAudioRetentionDays] = useState(30)
-  const [logRetentionDays, setLogRetentionDays] = useState(30)
   const [readySoundEnabled, setReadySoundEnabled] = useState(true)
   // 读到已保存值之前，开关先隐藏、不放动画：避免「默认值 → 已保存值」闪一下
   const [ready, setReady] = useState(false)
@@ -88,33 +83,24 @@ export default function GeneralSettingsPage() {
     // 每项自带 catch 兜底：Promise.all 是 fail-fast，只要一项 reject 就会在其余项
     // 还没回来时提前放行 ready。也不用 rAF，避免 setReady 与赋值分到不同批次。
     void (async () => {
-      const [launch, mute, clip, history, retention, readySound, audioDays, logDays] = await Promise.all([
+      const [launch, mute, clip, readySound, language] = await Promise.all([
         bridge.getAutoLaunch().catch(() => false),
         getSetting('muteSystemAudioWhileRecording', false).catch(() => false),
         getSetting('protectClipboard', true).catch(() => true),
-        getSetting('historyEnabled', true).catch(() => true),
-        getSetting('audioRetentionEnabled', true).catch(() => true),
         getSetting('readySoundEnabled', true).catch(() => true),
-        getSetting('audioRetentionDays', -1).catch(() => -1),
-        getSetting('logRetentionDays', 30).catch(() => 30),
+        getLanguagePreference().catch(() => 'auto' as LanguagePreference),
       ])
       if (cancelled) return
       setAutoLaunch(Boolean(launch))
       setMuteSystemAudio(Boolean(mute))
       setProtectClipboard(Boolean(clip))
-      setHistoryEnabled(Boolean(history))
-      setAudioRetentionEnabled(Boolean(retention))
       setReadySoundEnabled(Boolean(readySound))
-      const ad = Number(audioDays)
-      if (ad === 7 || ad === 30 || ad === 90 || ad === -1) setAudioRetentionDays(ad)
-      const ld = Number(logDays)
-      if (ld === 7 || ld === 15 || ld === 30 || ld === 90) setLogRetentionDays(ld)
+      setLanguagePreference(language)
       setReady(true)
       requestAnimationFrame(() => requestAnimationFrame(() => {
         if (!cancelled) setAnimate(true)
       }))
     })()
-    getLanguagePreference().then(setLanguagePreference).catch(() => { })
     // 存量数据里有 `selectedMic = "default"`（老版本的下拉把 Chromium 的伪设备也列
     // 出来，用户点了它）。伪设备已经不在设备列表里，不折成空串的话下拉找不到选中项、
     // 显示成"没有选择麦克风"。折完写回一次，否则录音那侧读到的仍是旧值。
@@ -128,7 +114,6 @@ export default function GeneralSettingsPage() {
       }
     }).catch(() => { })
     getSetting('shortcutHandsFree', 'AltRight').then((value) => setHandsFreeKey(value as string))
-    getSetting('shortcutToggleAi', '').then((value) => setAiToggleKey(value as string))
     listMicrophones().then(setMics).catch(() => { })
     return () => { cancelled = true }
   }, [])
@@ -161,23 +146,19 @@ export default function GeneralSettingsPage() {
   const handleMicChange = async (deviceId: string) => { setSelectedMic(deviceId); await setSetting('selectedMic', deviceId); await refreshRecorderSettings() }
   const toggleMuteSystemAudio = async () => { const next = !muteSystemAudio; setMuteSystemAudio(next); await setSetting('muteSystemAudioWhileRecording', next); await refreshRecorderSettings() }
   const toggleProtectClipboard = async () => { const next = !protectClipboard; setProtectClipboard(next); await setSetting('protectClipboard', next); await refreshRecorderSettings() }
-  const toggleHistoryEnabled = async () => { const next = !historyEnabled; setHistoryEnabled(next); await setSetting('historyEnabled', next) }
-  const toggleAudioRetention = async () => { const next = !audioRetentionEnabled; setAudioRetentionEnabled(next); await setSetting('audioRetentionEnabled', next) }
   const toggleReadySound = async () => { const next = !readySoundEnabled; setReadySoundEnabled(next); await setSetting('readySoundEnabled', next); await refreshRecorderSettings() }
-  const handleAudioRetentionDaysChange = async (value: number) => { setAudioRetentionDays(value); await setSetting('audioRetentionDays', value) }
-  const handleLogRetentionDaysChange = async (value: number) => { setLogRetentionDays(value); await setSetting('logRetentionDays', value) }
   const handleHandsFreeChange = async (value: string) => { setHandsFreeKey(value); await setSetting('shortcutHandsFree', value); bridge.notifyShortcutsChanged(); refreshPTTSetting() }
+
 
   // 应用内部快捷键互斥：免提、预设切换、AI 整理开关、翻译 / 随便问绑同一个键，
   // 两个功能会同时被触发。提交前拦下来，而不是等用户按了才发现行为诡异。
   // 独立的「按住说话」键 0.2.8 起并入免提键（按住免提键说话），这里不再有它。
   const validateHandsFree = useCallback(async (value: string) => {
     if (!value) return null
-    if (value === aiToggleKey) return t('settings.shortcuts.conflictAiToggle')
     const presetShortcuts = await getPresetShortcuts()
     if (Object.values(presetShortcuts).includes(value)) return t('settings.shortcuts.conflictPreset')
     return voiceActionShortcutConflict((existing) => existing === value)
-  }, [aiToggleKey])
+  }, [])
 
   const drawWaveform = useCallback((analyser: AnalyserNode) => {
     const canvas = canvasRef.current; if (!canvas) return
@@ -233,171 +214,98 @@ export default function GeneralSettingsPage() {
   }
 
   return (
-    <div className="mx-auto max-w-4xl p-8">
-      <h1 className="mb-6 text-2xl font-bold">{t('settings.title')}</h1>
-      <div className="space-y-6">
-        {/* 麦克风排在最前（用户 2026-12 定）：它是录音链路的入口，选错设备什么都录不到。
-            界面语言挪到「偏好设置」下面：语言一般只设一次，不必占着第一屏。 */}
+    <SettingsPage title={t('settingsNav.general')}>
+      {/* 麦克风排在最前（用户 2026-12 定）：它是录音链路的入口，选错设备什么都录不到。 */}
+      <SettingsGroup icon={Mic} title={t('settings.groups.recording')}>
         <MicrophoneSection mics={mics} selectedMic={selectedMic} testing={testing} volumeLevel={volumeLevel}
           virtualDefaultNote={!selectedMic && micPlan?.reason === 'virtual_avoided'
             ? t('mic.virtualDefaultNote', { virtual: micPlan.avoidedName, device: micPlan.chosenName })
             : ''}
+          autoDeviceName={!selectedMic && micPlan?.reason === 'virtual_avoided' ? micPlan.chosenName : ''}
           onCanvasRef={(node) => { canvasRef.current = node }} onMicChange={handleMicChange} onTestMic={testMic} errorMessage={micError} />
+        <SettingsRow
+          titleId="ready-sound-label"
+          title={t('settings.prefs.readySound')}
+          description={t('settings.prefs.readySoundDesc')}
+          control={<Switch checked={readySoundEnabled} onChange={() => void toggleReadySound()} labelledBy="ready-sound-label" noAnimation={!animate} hidden={!ready} />}
+        />
+        <SettingsRow
+          titleId="mute-system-audio-label"
+          title={t('settings.prefs.muteSystemAudio')}
+          description={t('settings.prefs.muteSystemAudioDesc')}
+          control={<Switch checked={muteSystemAudio} onChange={() => void toggleMuteSystemAudio()} labelledBy="mute-system-audio-label" noAnimation={!animate} hidden={!ready} />}
+        />
+      </SettingsGroup>
 
-        {/* macOS：辅助功能 / 麦克风授权。没有它们热键和插字都用不了，所以排在前面 */}
-        {IS_MAC && (
-          <Card>
-            <CardContent className="space-y-4 p-6">
-              <h2 className="text-lg font-semibold">{t('settings.macPermissions.title')}</h2>
-              <MacPermissionsPanel compact />
-            </CardContent>
-          </Card>
-        )}
+      {/* macOS：辅助功能 / 麦克风授权。没有它们热键和插字都用不了，所以排在前面 */}
+      {IS_MAC && (
+        <SettingsGroup icon={ShieldCheck} title={t('settings.macPermissions.title')}>
+          <div className="py-3">
+            <MacPermissionsPanel compact />
+          </div>
+        </SettingsGroup>
+      )}
 
-        <Card>
-          <CardContent className="p-6">
-            <h2 className="text-lg font-semibold">{t('settings.shortcuts.title')}</h2>
-            {/* ⚠ 这是「按 Esc 能取消」在整个界面上的**唯一**出处 —— 悬浮窗上那行提示已经
-                去掉了（见 overlay/Overlay.tsx 的 thinking 分支）。删掉这句，这个能力就没有
-                任何地方告诉用户了。
-                录音上限不在这里讲 —— 最后一分钟悬浮窗会显示剩余时间、到点自动结束，界面自己会说。
-                「录音也不会保留」要写明：取消和「录了但没出字」在用户眼里很容易混。
-                「录音或识别处理」是两个阶段，别连写 —— Esc 在两个阶段都能按。 */}
-            <p className="mb-4 mt-1 text-xs text-muted-foreground">
-              {t('settings.shortcuts.escHint')}
-            </p>
-            <div className="space-y-4">
-              <ComboShortcutInput
-                value={handsFreeKey}
-                onChange={handleHandsFreeChange}
-                validate={validateHandsFree}
-                label={<ShortcutLabel label={t('settings.shortcuts.handsFree')} help={t(IS_MAC ? 'settings.shortcuts.handsFreeHelpMac' : 'settings.shortcuts.handsFreeHelp')} />}
-                description={t('settings.shortcuts.handsFreeDesc')}
-              />
-              {/* 独立的「按住说话」键 0.2.8 起并入免提键：按一下开关，按住说、松开即停（issue #110）。
-                  这个行为固定开着、没有设置项（用户 2026-12 定），用法写在上面的说明和 ⓘ 里。 */}
-              {/* 语音翻译 / 随便问：默认关，关着时只有一行开关 */}
-              <VoiceActionsSection />
-            </div>
-          </CardContent>
-        </Card>
+      {/* ⚠ 组说明是「按 Esc 能取消」在整个界面上的**唯一**出处 —— 悬浮窗上那行提示已经
+          去掉了（见 overlay/Overlay.tsx 的 thinking 分支）。删掉这句，这个能力就没有
+          任何地方告诉用户了。
+          录音上限不在这里讲 —— 最后一分钟悬浮窗会显示剩余时间、到点自动结束，界面自己会说。
+          「录音也不会保留」要写明：取消和「录了但没出字」在用户眼里很容易混。
+          「录音或识别处理」是两个阶段，别连写 —— Esc 在两个阶段都能按。 */}
+      <SettingsGroup icon={Keyboard} title={t('settings.groups.shortcuts')} description={t('settings.shortcuts.escHint')}>
+        {/* 独立的「按住说话」键 0.2.8 起并入这个键：短按开关，按住说、松开即停（issue #110）。
+            这个行为固定开着、没有设置项（用户 2026-12 定），用法写在说明和 ⓘ 里。 */}
+        <ComboShortcutInput
+          layout="row"
+          value={handsFreeKey}
+          onChange={handleHandsFreeChange}
+          validate={validateHandsFree}
+          label={<ShortcutLabel label={t('settings.shortcuts.handsFree')} help={t(IS_MAC ? 'settings.shortcuts.handsFreeHelpMac' : 'settings.shortcuts.handsFreeHelp')} />}
+          description={t('settings.shortcuts.handsFreeDesc')}
+        />
+        {/* 语音翻译 / 随便问：设了快捷键就是开启，没设时是「添加快捷键」的空位。
+            「AI 整理快捷键」0.2.8 去掉了（用户 2026-12 定）：标题栏和托盘里都有开关，Rust 启动时清掉存量值（main.rs） */}
+        <VoiceActionsSection />
+      </SettingsGroup>
 
-        <Card>
-          <CardContent className="space-y-4 p-6">
-            <h2 className="text-lg font-semibold">{t('settings.prefs.title')}</h2>
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium">{t('settings.prefs.readySound')}</p>
-                <p className="text-xs text-muted-foreground">{t('settings.prefs.readySoundDesc')}</p>
-              </div>
-              <Switch checked={readySoundEnabled} onChange={() => void toggleReadySound()} noAnimation={!animate} hidden={!ready} />
-            </div>
-            <div className="flex items-center justify-between border-t border-border pt-4">
-              <div>
-                <p className="text-sm font-medium">{t('settings.prefs.muteSystemAudio')}</p>
-                <p className="text-xs text-muted-foreground">{t('settings.prefs.muteSystemAudioDesc')}</p>
-              </div>
-              <Switch checked={muteSystemAudio} onChange={() => void toggleMuteSystemAudio()} noAnimation={!animate} hidden={!ready} />
-            </div>
-            <div className="flex items-center justify-between border-t border-border pt-4">
-              <div>
-                <p className="text-sm font-medium">{t('settings.prefs.protectClipboard')}</p>
-                <p className="text-xs text-muted-foreground">{t('settings.prefs.protectClipboardDesc')}</p>
-              </div>
-              <Switch checked={protectClipboard} onChange={() => void toggleProtectClipboard()} noAnimation={!animate} hidden={!ready} />
-            </div>
-            <DirectInsertAppsRow />
-          </CardContent>
-        </Card>
+      <SettingsGroup icon={ClipboardPaste} title={t('settings.groups.insert')}>
+        <SettingsRow
+          titleId="protect-clipboard-label"
+          title={t('settings.prefs.protectClipboard')}
+          description={t('settings.prefs.protectClipboardDesc')}
+          control={<Switch checked={protectClipboard} onChange={() => void toggleProtectClipboard()} labelledBy="protect-clipboard-label" noAnimation={!animate} hidden={!ready} />}
+        />
+        <DirectInsertAppsRow />
+      </SettingsGroup>
 
-        {/* 界面语言。这张卡自己走 t()，所以切换后它连自己的标题一起变，用户能立刻确认生效了。 */}
-        <Card>
-          <CardContent className="p-6">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="min-w-0">
-                <h2 className="text-lg font-semibold">{t('settings.general.language.title')}</h2>
-                <p className="mt-1 text-sm text-muted-foreground">{t('settings.general.language.hint')}</p>
-              </div>
-              <div className="shrink-0" style={ready ? undefined : { visibility: 'hidden' }}>
-                <Segmented
-                  label={t('settings.general.language.title')}
-                  value={languagePreference}
-                  options={LANGUAGE_OPTIONS.map((opt) => ({ value: opt.value, label: t(opt.labelKey) }))}
-                  onChange={(value) => void handleLanguageChange(value)}
-                  animated={animate}
-                  className="justify-end"
-                />
-              </div>
-            </div>
-          </CardContent>
-        </Card>
+      {/* 语言放在后面（用户 2026-12 定）：一般只设一次，不必占着第一屏。分组照 Typeless：界面语言 + 语言变体。
+          这一行自己走 t()，切换后标题跟着变，用户能立刻确认生效了。 */}
+      <SettingsGroup icon={Languages} title={t('settings.groups.language')}>
+        <SettingsRow
+          titleId="ui-language-label"
+          title={t('settings.general.language.title')}
+          description={t('settings.general.language.hint')}
+          wideControl
+          hideControl={!ready}
+          control={(
+            <Select
+              size="sm"
+              value={languagePreference}
+              onChange={(value) => void handleLanguageChange(value as LanguagePreference)}
+              options={LANGUAGE_OPTIONS.map((opt) => ({ value: opt.value, label: t(opt.labelKey) }))}
+              labelledBy="ui-language-label"
+              menuAlign="end"
+              className="w-full"
+            />
+          )}
+        />
+        {/* 原来是热词页「文本处理」里的「输出繁体中文」卡片 */}
+        <LanguageVariantRow />
+      </SettingsGroup>
 
+      <SettingsGroup icon={Settings2} title={t('settings.groups.general')}>
         <AppSection autoLaunch={autoLaunch} onToggleAutoLaunch={toggleAutoLaunch} ready={ready} animate={animate} />
-
-        <Card>
-          <CardContent className="p-6">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <h2 className="text-lg font-semibold">{t('settings.history.title')}</h2>
-                <p className="mt-1 text-sm text-muted-foreground">{t('settings.history.desc')}</p>
-              </div>
-              <Switch checked={historyEnabled} onChange={() => void toggleHistoryEnabled()} noAnimation={!animate} hidden={!ready} />
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent className="p-6">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <h2 className="text-lg font-semibold">{t('settings.audio.title')}</h2>
-                <p className="mt-1 text-sm text-muted-foreground">{t('settings.audio.desc')}</p>
-              </div>
-              <Switch checked={audioRetentionEnabled} onChange={() => void toggleAudioRetention()} noAnimation={!animate} hidden={!ready} />
-            </div>
-            {audioRetentionEnabled && (
-              <div className="mt-4 flex flex-col gap-2 border-t border-border pt-4 sm:flex-row sm:items-center sm:justify-between">
-                <label className="text-sm text-muted-foreground">{t('settings.audio.retentionLabel')}</label>
-                <div className="shrink-0" style={ready ? undefined : { visibility: 'hidden' }}>
-                  <Segmented
-                    label={t('settings.audio.retentionLabel')}
-                    value={audioRetentionDays}
-                    options={([{ value: 7, labelKey: 'settings.retention.7d' }, { value: 30, labelKey: 'settings.retention.1m' }, { value: 90, labelKey: 'settings.retention.3m' }, { value: -1, labelKey: 'settings.retention.forever' }] as const satisfies readonly { value: number; labelKey: TranslationKey }[]).map((opt) => ({ value: opt.value, label: t(opt.labelKey) }))}
-                    onChange={(value) => void handleAudioRetentionDaysChange(value)}
-                    animated={animate}
-                    className="justify-end"
-                  />
-                </div>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent className="p-6">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="min-w-0">
-                <h2 className="text-lg font-semibold">{t('settings.log.title')}</h2>
-                <p className="mt-1 text-sm text-muted-foreground">{t('settings.log.desc')}</p>
-              </div>
-              <div className="shrink-0" style={ready ? undefined : { visibility: 'hidden' }}>
-                <Segmented
-                  label={t('settings.log.title')}
-                  value={logRetentionDays}
-                  options={([{ value: 7, labelKey: 'settings.retention.7d' }, { value: 15, labelKey: 'settings.retention.15d' }, { value: 30, labelKey: 'settings.retention.1m' }, { value: 90, labelKey: 'settings.retention.3m' }] as const satisfies readonly { value: number; labelKey: TranslationKey }[]).map((opt) => ({ value: opt.value, label: t(opt.labelKey) }))}
-                  onChange={(value) => void handleLogRetentionDaysChange(value)}
-                  animated={animate}
-                  className="justify-end"
-                />
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        <BackupSection />
-
-        <WebDavSection />
-      </div>
-    </div>
+      </SettingsGroup>
+    </SettingsPage>
   )
 }

@@ -1,11 +1,11 @@
 // 文本替换规则管理组件
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Plus, X, List } from 'lucide-react'
+import { Replace, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
-import { Card, CardContent } from '@/components/ui/card'
 import { InfoTip } from '@/components/ui/info-tip'
+import { SettingsGroup } from '@/features/settings/SettingsLayout'
 import { useSortable, DragHandle, moveItem } from '@/components/ui/sortable'
 import { t } from '@/i18n'
 import { useT } from '@/i18n/useT'
@@ -116,19 +116,34 @@ export default function TextReplacementSection() {
 
   const enabledCount = rules.filter((r) => r.enabled).length
 
+  // 和设置页同一套分组（SettingsLayout），不再是卡片（用户 2026-12）。执行顺序的说明收进 ⓘ，「批量」放到标题右侧。
   return (
-    // 卡片样式与其他页统一；执行顺序的说明收进 ⓘ
-    <Card>
-      <CardContent className="p-6">
-        <div className="flex items-center gap-1.5">
-          <h2 className="text-lg font-semibold">{t('textReplace.title')}</h2>
-          <InfoTip content={t('textReplace.orderHint')} label={t('textReplace.title')} />
-        </div>
-        <p className="mt-1 text-xs text-muted-foreground">
+    <SettingsGroup
+      icon={Replace}
+      title={t('textReplace.title')}
+      description={(
+        <>
           {t('textReplace.desc')}
           {rules.length > 0 && t('textReplace.counts', { enabled: enabledCount, total: rules.length })}
-        </p>
-      <div className="mt-4">
+        </>
+      )}
+      action={(
+        <div className="flex items-center gap-1">
+          <InfoTip content={t('textReplace.orderHint')} label={t('textReplace.title')} />
+          {!batchMode && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+              onClick={() => { setBatchMode(true); setBatchHint('') }}
+            >
+              {t('textReplace.batch')}
+            </Button>
+          )}
+        </div>
+      )}
+    >
+      <div className="pt-3">
         {/* 添加新规则 — 两列对齐 */}
         {!batchMode && (
           <div className="flex items-center gap-2">
@@ -142,7 +157,7 @@ export default function TextReplacementSection() {
                 }
               }}
               placeholder={t('textReplace.from')}
-              className="w-0 flex-1 rounded-md border border-input-border bg-input-bg px-3 py-1.5 text-sm"
+              className="h-8 w-0 flex-1 rounded-md border border-input-border bg-input-bg px-3 text-sm"
             />
             <input
               value={toInput}
@@ -154,33 +169,23 @@ export default function TextReplacementSection() {
                 }
               }}
               placeholder={t('textReplace.to')}
-              className="w-0 flex-1 rounded-md border border-input-border bg-input-bg px-3 py-1.5 text-sm"
+              className="h-8 w-0 flex-1 rounded-md border border-input-border bg-input-bg px-3 text-sm"
             />
             <Button
               onClick={() => void addRule()}
               size="sm"
               variant="outline"
               disabled={!fromInput.trim()}
-              className="shrink-0 gap-1.5"
+              className="h-8 shrink-0 px-3 text-xs"
             >
-              <Plus className="h-3.5 w-3.5" />
               {t('textReplace.add')}
-            </Button>
-            <Button
-              onClick={() => { setBatchMode(true); setBatchHint('') }}
-              size="sm"
-              variant="outline"
-              className="shrink-0 gap-1.5"
-            >
-              <List className="h-3.5 w-3.5" />
-              {t('textReplace.batch')}
             </Button>
           </div>
         )}
 
         {/* 批量添加 */}
         {batchMode && (
-          <div className="rounded-lg border border-border p-3">
+          <div className="rounded-lg bg-muted/40 p-3">
             <p className="mb-2 text-xs text-muted-foreground">
               {/* 按 {arrow} 占位切分，让 <code>=&gt;</code> 落在译文决定的位置上 */}
               {t('textReplace.batchHelp').split('{arrow}').map((part, i) => (
@@ -206,7 +211,8 @@ export default function TextReplacementSection() {
                 <Button
                   onClick={() => { setBatchMode(false); setBatchText(''); setBatchHint('') }}
                   size="sm"
-                  variant="outline"
+                  variant="ghost"
+                  className="h-7 px-2.5 text-xs"
                 >
                   {t('textReplace.done')}
                 </Button>
@@ -215,9 +221,8 @@ export default function TextReplacementSection() {
                   size="sm"
                   variant="outline"
                   disabled={!batchText.trim()}
-                  className="gap-1.5"
+                  className="h-7 px-2.5 text-xs"
                 >
-                  <Plus className="h-3.5 w-3.5" />
                   {t('textReplace.import')}
                 </Button>
               </div>
@@ -227,9 +232,10 @@ export default function TextReplacementSection() {
 
         {/* 规则列表 — 两列布局 */}
         {rules.length > 0 && (
-          <div className="mt-4 rounded-lg border border-border overflow-hidden">
+          // 不再套外框：列头 + 行之间一条浅线，和设置页的分隔线同色
+          <div className="mt-4">
             {/* 列头 */}
-            <div className="flex items-center border-b border-border bg-muted/30 px-3 py-1.5">
+            <div className="flex items-center px-3 pb-1.5">
               <span className="w-[22px] shrink-0" />
               <span className="flex-1 pl-2 text-xs text-muted-foreground">{t('textReplace.from')}</span>
               <span className="mx-3 h-3 w-px shrink-0 bg-border" />
@@ -241,7 +247,7 @@ export default function TextReplacementSection() {
               <div
                 key={rule.id}
                 {...sortable.rowProps(index)}
-                className={`group flex items-center border-t border-border/60 px-3 py-2 transition-colors hover:bg-accent/40 first:border-t-0 ${!rule.enabled ? 'opacity-50' : ''
+                className={`group flex items-center border-t border-border/60 px-3 py-2 transition-colors hover:bg-accent/40 ${!rule.enabled ? 'opacity-50' : ''
                   } ${sortable.rowClassName(index)}`}
               >
                 <DragHandle {...sortable.handleProps(index, t('textReplace.dragHandle', { name: rule.from }))} />
@@ -272,12 +278,9 @@ export default function TextReplacementSection() {
         )}
 
         {rules.length === 0 && (
-          <div className="mt-6 rounded-lg border border-dashed border-border py-8 text-center">
-            <p className="text-sm text-muted-foreground">{t('textReplace.empty')}</p>
-          </div>
+          <p className="py-6 text-center text-xs text-muted-foreground">{t('textReplace.empty')}</p>
         )}
       </div>
-      </CardContent>
-    </Card>
+    </SettingsGroup>
   )
 }

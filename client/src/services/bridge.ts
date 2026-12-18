@@ -599,6 +599,12 @@ export function onToggleAsk(cb: (data?: unknown) => void) {
   return () => { unlisten.then((fn) => fn()) }
 }
 
+/** 语音翻译 / 随便问的单键松开，载荷同 hands-free-up（组合键没有这个事件）。event = toggle-translate / toggle-ask */
+export function onVoiceActionUp(cb: (data: { heldMs?: number; vk?: number; source?: string; event?: string }) => void) {
+  const unlisten = listen<{ heldMs?: number; vk?: number; source?: string; event?: string }>('voice-action-up', (event) => cb(event.payload ?? {}))
+  return () => { unlisten.then((fn) => fn()) }
+}
+
 /**
  * 悬浮窗请主窗用浏览器打开一个链接（答案卡上的来源）。
  *

@@ -8,6 +8,7 @@ import { useT } from '@/i18n/useT'
 import { IS_MAC } from '@/lib/platform'
 import * as bridge from '@/services/bridge'
 import { getSetting } from '@/services/store'
+import { SettingsRow } from './SettingsLayout'
 
 export const DIRECT_INSERT_APPS_KEY = 'directInsertApps'
 
@@ -38,14 +39,13 @@ export default function DirectInsertAppsRow() {
     }
   }
 
+  // 名单为空时不画「暂无」框：说明那行改成空状态的文案，告诉用户名单从哪来
   return (
-    <div className="border-t border-border pt-4">
-      <p className="text-sm font-medium">{t('settings.prefs.directInsertApps')}</p>
-      <p className="text-xs text-muted-foreground">{t('settings.prefs.directInsertAppsDesc')}</p>
-      {apps.length === 0 && (
-        <p className="mt-2 text-xs text-muted-foreground/70">{t('settings.prefs.directInsertAppsEmpty')}</p>
-      )}
-      <div className={apps.length > 0 ? 'mt-2 flex flex-wrap gap-2' : 'hidden'}>
+    <SettingsRow
+      title={t('settings.prefs.directInsertApps')}
+      description={apps.length === 0 ? t('settings.prefs.directInsertAppsEmpty') : t('settings.prefs.directInsertAppsDesc')}
+    >
+      {apps.length > 0 && <div className="flex flex-wrap gap-2">
         {apps.map((app) => (
           <span key={app} className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/40 py-0.5 pl-2 pr-1 text-xs">
             {app}
@@ -59,7 +59,7 @@ export default function DirectInsertAppsRow() {
             </button>
           </span>
         ))}
-      </div>
-    </div>
+      </div>}
+    </SettingsRow>
   )
 }

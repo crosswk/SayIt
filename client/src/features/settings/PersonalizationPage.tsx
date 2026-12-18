@@ -256,15 +256,15 @@ export default function PersonalizationPage() {
 
   return (
     <div className="mx-auto max-w-4xl p-8">
-      <div className="mb-6">
-        <h1 className="text-2xl font-bold">{t('stats.title')}</h1>
-        <div className="mt-3 inline-flex gap-1 rounded-lg border border-border p-0.5">
+      <div className="mb-7">
+        <h1 className="text-2xl font-semibold">{t('stats.title')}</h1>
+        <div className="mt-3 inline-flex gap-0.5 rounded-lg bg-muted p-0.5">
           {RANGE_OPTIONS.map((opt) => (
             <button
               key={opt.value}
               onClick={() => setRange(opt.value)}
               className={`rounded-md px-3 py-1 text-xs transition-all ${range === opt.value
-                ? 'bg-accent text-foreground font-medium'
+                ? 'bg-background font-medium text-foreground shadow-sm'
                 : 'text-muted-foreground hover:text-foreground'
                 }`}
             >
@@ -304,7 +304,7 @@ export default function PersonalizationPage() {
               </div>
             </div>
 
-            <div className="mt-4 grid grid-cols-2 gap-x-6 gap-y-3 border-t border-border pt-4 sm:grid-cols-4">
+            <div className="mt-4 grid grid-cols-2 gap-x-6 gap-y-3 border-t border-border/60 pt-4 sm:grid-cols-4">
               <div>
                 <span className="text-xs text-muted-foreground">{t('stats.avgChars')}</span>
                 <p className="text-sm font-medium">{stats.avgCharsPerSession}</p>

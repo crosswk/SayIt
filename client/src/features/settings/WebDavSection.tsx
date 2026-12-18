@@ -29,7 +29,7 @@ import { useEffect, useState } from 'react'
 import { CloudUpload, Loader2, RotateCcw, Settings2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
+import { SettingsRow } from './SettingsLayout'
 import { Modal } from '@/components/ui/modal'
 import { PasswordInput } from '@/components/ui/password-input'
 import { Segmented } from '@/components/ui/segmented'
@@ -300,42 +300,32 @@ export default function WebDavSection() {
   if (lastResult?.ok) metaParts.push(formatBytes(lastResult.bytes))
 
   return (
-    <Card>
-      <CardContent className="p-6">
-        {/* items-center 是本页卡片头部的既有写法（音频卡、日志卡都是），右侧控件对着
-            标题+说明整块居中。用 items-start 会让 32px 高的按钮压着 28px 的标题行，
-            视觉上往下坠；而且「配置服务器」按钮和「自动备份」开关高度不同，
-            顶对齐时两个状态的右侧内容会错开。 */}
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="min-w-0">
-            <h2 className="text-lg font-semibold">{t('webdav.title')}</h2>
-            <p className="mt-1 text-sm text-muted-foreground">{t('webdav.desc')}</p>
+    // 「备份」分组面板里的一行。弹窗不走 portal，和这一行包在同一个元素里，免得被面板的分隔线当成一行。
+    <div>
+      {/* 右侧这一格是这一行的开关位：没配置时是唯一的入口，配置完就换成自动备份开关。 */}
+      <SettingsRow
+        title={t('webdav.title')}
+        description={t('webdav.desc')}
+        control={configured ? (
+          <div className="flex items-center gap-2">
+            <span className="text-sm text-muted-foreground" id="webdav-enabled-label">
+              {t('webdav.autoLabel')}
+            </span>
+            <Switch
+              checked={enabled}
+              labelledBy="webdav-enabled-label"
+              onChange={() => void patch('webdav.enabled', !enabled, setEnabled)}
+              noAnimation={!animate}
+              hidden={!ready}
+            />
           </div>
-          {/* 右上角这一格是这张卡的开关位：没配置时是唯一的入口，配置完就换成自动备份开关。
-              入口按钮单独放在说明下面会显得像一个孤立的动作，和卡片其它内容对不上。 */}
-          <div className="flex shrink-0 items-center gap-2">
-            {configured ? (
-              <>
-                <span className="text-sm text-muted-foreground" id="webdav-enabled-label">
-                  {t('webdav.autoLabel')}
-                </span>
-                <Switch
-                  checked={enabled}
-                  labelledBy="webdav-enabled-label"
-                  onChange={() => void patch('webdav.enabled', !enabled, setEnabled)}
-                  noAnimation={!animate}
-                  hidden={!ready}
-                />
-              </>
-            ) : (
-              <Button variant="outline" size="sm" className="gap-1.5" onClick={() => setServerOpen(true)}>
-                <Settings2 className="h-4 w-4" />
-                {t('webdav.configure')}
-              </Button>
-            )}
-          </div>
-        </div>
-
+        ) : (
+          <Button variant="outline" size="sm" className="h-7 gap-1.5 px-2.5 text-xs" onClick={() => setServerOpen(true)}>
+            <Settings2 className="h-3.5 w-3.5" />
+            {t('webdav.configure')}
+          </Button>
+        )}
+      >
         {configured && (
           <>
             {/* 备份目标做成一张有边框的小卡，写法沿用「AI 供应商」的服务卡：
@@ -345,8 +335,9 @@ export default function WebDavSection() {
                 「这一份正在被使用」的既有语汇，不额外增加元素。 */}
             <div
               className={cn(
-                'mt-4 rounded-lg border p-3',
-                enabled ? 'border-primary bg-primary/5' : 'border-border',
+                // 不再画边框：这一行已经有分隔线，框里再套框就是卡片套卡片（用户 2026-12）
+                'rounded-lg p-3',
+                enabled ? 'bg-primary/5' : 'bg-muted/40',
               )}
             >
               <div className="flex items-center gap-2">
@@ -445,7 +436,7 @@ export default function WebDavSection() {
             </div>
           </>
         )}
-      </CardContent>
+      </SettingsRow>
 
       {serverOpen && (
         <Modal
@@ -509,7 +500,7 @@ export default function WebDavSection() {
           {/* ── 备份内容 ──
               三项全部列出，配置那一项标「始终包含」而不是不显示：「会同步哪些文件」
               这个问题需要一个看得见的完整答案，而不是从两个开关反推。 */}
-          <div className="mt-5 border-t border-border pt-4">
+          <div className="mt-5 border-t border-border/60 pt-4">
             <p className="text-sm font-medium">{t('webdav.contentTitle')}</p>
 
             <div className="mt-3 flex items-center justify-between gap-3">
@@ -542,7 +533,7 @@ export default function WebDavSection() {
           </div>
 
           {/* ── 频率与保留 ── */}
-          <div className="mt-4 space-y-3 border-t border-border pt-4">
+          <div className="mt-4 space-y-3 border-t border-border/60 pt-4">
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
               <label className="text-sm text-muted-foreground">{t('webdav.intervalLabel')}</label>
               <Segmented
@@ -641,6 +632,6 @@ export default function WebDavSection() {
           <p className="text-sm text-muted-foreground">{t('webdav.restoreDoneBody')}</p>
         </Modal>
       )}
-    </Card>
+    </div>
   )
 }

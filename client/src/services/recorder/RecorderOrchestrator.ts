@@ -662,7 +662,8 @@ export class RecorderOrchestrator {
 
     bridge.onHandsFreeUp((payload) => this.handleHandsFreeUp(payload))
 
-    // 语音翻译 / 随便问：和免提一样按一次开始、再按一次结束。设了快捷键就是开启；
+    // 语音翻译 / 随便问：和免提一样，短按开始、再短按结束；设成单键时还能按住说、松开就停
+    // （松开走 voice-action-up，和免提键共用 handleHandsFreeUp）。设了快捷键就是开启；
     // 这里再判一次，是为了挡住快捷键刚清空、Rust 还没来得及注销的那一下。
     const onVoiceAction = (intent: Exclude<VoiceIntent, 'dictate'>, payload: unknown) => {
       if (this.pttSuppressed) {
@@ -675,10 +676,13 @@ export class RecorderOrchestrator {
         return
       }
       addRuntimeEvent('info', 'ptt', `event:${intent} accepted`, this.getPTTEventContext(payload))
+      const wasIdle = this.state === 'idle'
       this.pttToggle(true, intent)
+      this.handsFreeHoldCandidate = wasIdle && this.handsFreeMode
     }
     bridge.onToggleTranslate((payload) => onVoiceAction('translate', payload))
     bridge.onToggleAsk((payload) => onVoiceAction('ask', payload))
+    bridge.onVoiceActionUp((payload) => this.handleHandsFreeUp(payload))
 
     // 答案卡上的来源链接。只放行 http(s)：链接来自模型的回答，不能把任意协议交给系统打开。
     bridge.onOverlayOpenLink(({ url }) => {

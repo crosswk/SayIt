@@ -1,8 +1,8 @@
 // 工作模式切换卡片
 
 import { useEffect, useSyncExternalStore } from 'react'
-import { Card, CardContent } from '@/components/ui/card'
 import { Tooltip } from '@/components/ui/tooltip'
+import { SettingsGroup } from './SettingsLayout'
 import { useConnectionStatus } from '@/hooks/useConnectionStatus'
 import { getModeStatus, refreshModeStatus, subscribeModeStatus } from '@/stores/modeStatus'
 // 这三个图标是在给模式**起名**，不是报状态，所以选的是"这个模式是什么"的最短表达：
@@ -12,7 +12,7 @@ import { getModeStatus, refreshModeStatus, subscribeModeStatus } from '@/stores/
 // 左下角的引擎指示里，服务器模式用的是信号图标而不是 Server——那里报的是"此刻通不通"，
 // 有一条真在跑的连接可报；这张卡不做这种断言（连接状态由卡组右上角那枚徽标负责）。
 // 两处对本地 / 云 API 用同一个图标，对服务器模式刻意不同，因为它们说的不是同一件事。
-import { Cpu, Cloud, Server, CheckCircle2, type LucideIcon } from 'lucide-react'
+import { Cpu, Cloud, Server, CheckCircle2, Layers, type LucideIcon } from 'lucide-react'
 import type { WorkMode } from '@/services/transcription'
 import type { TranslationKey } from '@/i18n'
 import { useT } from '@/i18n/useT'
@@ -93,30 +93,27 @@ export default function WorkModeSection({ value, onChange }: Props) {
   )
   const badgeClass = `inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${badge.bg}`
 
+  const badgeNode = badge.hint ? (
+    <Tooltip variant="light" content={t('workMode.tooltipJump', { hint: badge.hint })}>
+      <button
+        type="button"
+        onClick={scrollToConfig}
+        className={`${badgeClass} transition-colors hover:bg-warning/20`}
+      >
+        {badgeBody}
+      </button>
+    </Tooltip>
+  ) : (
+    <span className={badgeClass} role="status">{badgeBody}</span>
+  )
+
+  // 和设置页同一套分组（SettingsGroup）：三张模式卡本身就是卡片，所以不再套一层面板
   return (
-    <Card>
-      <CardContent className="p-6">
-        <div className="mb-4 flex items-center justify-between gap-3">
-          <h2 id="work-mode-heading" className="text-lg font-semibold">{t('workMode.title')}</h2>
-
-          {badge.hint ? (
-            <Tooltip variant="light" content={t('workMode.tooltipJump', { hint: badge.hint })}>
-              <button
-                type="button"
-                onClick={scrollToConfig}
-                className={`${badgeClass} transition-colors hover:bg-warning/20`}
-              >
-                {badgeBody}
-              </button>
-            </Tooltip>
-          ) : (
-            <span className={badgeClass} role="status">{badgeBody}</span>
-          )}
-        </div>
-
+    <SettingsGroup icon={Layers} title={t('workMode.title')} action={badgeNode} bare>
+      <div>
         <div
           role="radiogroup"
-          aria-labelledby="work-mode-heading"
+          aria-label={t('workMode.title')}
           className="grid gap-3 sm:grid-cols-3"
         >
           {modes.map((m) => {
@@ -130,8 +127,8 @@ export default function WorkModeSection({ value, onChange }: Props) {
                 aria-checked={isActive}
                 onClick={() => onChange(m.value)}
                 className={`relative rounded-lg border p-4 text-left transition-colors ${isActive
-                  ? 'border-primary bg-primary/5'
-                  : 'border-border hover:bg-accent'
+                  ? 'border-primary/40 bg-primary/5'
+                  : 'border-border bg-card hover:border-foreground/20 hover:bg-accent/40'
                   }`}
               >
                 <Icon
@@ -158,7 +155,7 @@ export default function WorkModeSection({ value, onChange }: Props) {
         <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
           {t(modes.find((m) => m.value === value)?.privacyKey ?? 'workMode.server.privacy')}
         </p>
-      </CardContent>
-    </Card>
+      </div>
+    </SettingsGroup>
   )
 }

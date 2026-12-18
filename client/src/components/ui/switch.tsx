@@ -40,7 +40,9 @@ export function Switch({ checked, onChange, label, labelledBy, disabled, classNa
           'relative shrink-0 rounded-full',
           !noAnimation && 'transition-colors',
           sm ? 'h-4 w-7' : 'h-5 w-9',
-          checked ? 'bg-primary' : 'bg-muted',
+          // 关着时原来是 bg-muted：在白色面板上和底色几乎一样，看不出这里有个开关（2026-12 截图）。
+          // 用 muted-foreground 的淡色，深浅主题都能看出轨道。
+          checked ? 'bg-primary' : 'bg-muted-foreground/25',
         )}
       >
         <span

@@ -13,9 +13,9 @@
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { open as shellOpen } from '@tauri-apps/plugin-shell'
-import { CheckCircle2, ExternalLink, Info, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
-import { Card, CardContent } from '@/components/ui/card'
+import { CheckCircle2, Cloud, ExternalLink, Info, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { SettingsGroup } from './SettingsLayout'
 import { Feedback, FormatHint, type FeedbackTone } from '@/components/ui/feedback'
 import { Modal } from '@/components/ui/modal'
 import { PasswordInput } from '@/components/ui/password-input'
@@ -600,8 +600,8 @@ export default function CloudAPISection() {
       <div
         key={profile.id}
         className={cn(
-          'group relative rounded-lg border p-2.5 transition-colors',
-          isActive ? 'border-primary bg-primary/5' : 'border-border hover:bg-accent/50',
+          'group relative rounded-xl border p-3 transition-colors',
+          isActive ? 'border-primary/40 bg-primary/5' : 'border-border bg-card hover:border-foreground/20 hover:bg-accent/40',
         )}
       >
         {/* 铺满整卡的单选按钮：卡上还有自己的图标按钮，不能把整张卡做成 <button>
@@ -612,7 +612,7 @@ export default function CloudAPISection() {
           aria-checked={isActive}
           aria-label={t('common.cardStatusAria', { title, subtitle: model, status: status.spoken })}
           onClick={() => void handleActivate(profile.id)}
-          className="absolute inset-0 rounded-lg"
+          className="absolute inset-0 rounded-xl"
         />
         <div className="flex items-center gap-1.5">
           {isActive && (
@@ -1012,54 +1012,48 @@ export default function CloudAPISection() {
 
   const pendingDelete = profiles.find((p) => p.id === pendingDeleteId) ?? null
 
+  // 原来是一张大卡片里再排一组服务卡（卡片套卡片，用户 2026-12 指出不够优雅）。
+  // 现在服务卡直接排在分组标题下面，「测试全部 / 新建」放到标题右侧。
   return (
-    <Card>
-      <CardContent className="p-6">
-        <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0 grow basis-[18rem]">
-            <div className="flex items-center gap-2">
-              <h2 id="asr-service-heading" className="text-lg font-semibold">{t('asr.title')}</h2>
-              <Tooltip
-                variant="light"
-                content={t('asr.help')}
-              >
-                <Info aria-label={t('asr.helpAria')} className={helpIconClass} />
-              </Tooltip>
-            </div>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              {t('asr.desc')}
-            </p>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            {/* 并发跑，所以没有「停止」：invoke 发出去的请求没法撤回，
-                摆一颗停不掉任何东西的按钮比没有更糟。整批只等最慢那张，很快。 */}
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-8 shrink-0"
-              onClick={() => void handleTestAll()}
-              disabled={busy || profiles.length === 0}
-            >
-              <RefreshCw className={cn('mr-1 h-3.5 w-3.5', batch && 'animate-spin')} aria-hidden />
-              {batch ? t('asr.testingBatch', { done: batch.done, total: batch.total }) : t('asr.testAll')}
-            </Button>
-            <Button variant="outline" size="sm" className="h-8 shrink-0" onClick={handleNew} disabled={busy}>
-              <Plus className="mr-1 h-3.5 w-3.5" aria-hidden />
-              {t('common.new')}
-            </Button>
-          </div>
+    <SettingsGroup
+      icon={Cloud}
+      title={t('asr.title')}
+      description={t('asr.desc')}
+      bare
+      action={(
+        <div className="flex items-center gap-2">
+          <Tooltip variant="light" content={t('asr.help')}>
+            <Info aria-label={t('asr.helpAria')} className={helpIconClass} />
+          </Tooltip>
+          {/* 并发跑，所以没有「停止」：invoke 发出去的请求没法撤回，
+              摆一颗停不掉任何东西的按钮比没有更糟。整批只等最慢那张，很快。 */}
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 shrink-0 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+            onClick={() => void handleTestAll()}
+            disabled={busy || profiles.length === 0}
+          >
+            <RefreshCw className={cn('h-3.5 w-3.5', batch && 'animate-spin')} aria-hidden />
+            {batch ? t('asr.testingBatch', { done: batch.done, total: batch.total }) : t('asr.testAll')}
+          </Button>
+          <Button variant="ghost" size="sm" className="h-7 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground" onClick={handleNew} disabled={busy}>
+            {t('asr.newService')}
+          </Button>
         </div>
-
+      )}
+    >
+      <div>
         {!loaded ? (
           <p className="py-2 text-sm text-muted-foreground">{t('asr.loading')}</p>
         ) : profiles.length === 0 ? (
-          <p className="rounded-lg border border-dashed border-border px-4 py-4 text-center text-sm text-muted-foreground">
+          <p className="rounded-xl border border-border bg-card px-4 py-5 text-center text-sm text-muted-foreground">
             {t('asr.empty')}
           </p>
         ) : (
           <div
             role="radiogroup"
-            aria-labelledby="asr-service-heading"
+            aria-label={t('asr.title')}
             className="grid gap-2.5 sm:grid-cols-3"
           >
             {profiles.map(renderCard)}
@@ -1069,23 +1063,23 @@ export default function CloudAPISection() {
         {notice && (
           <Feedback className="mt-3" tone={notice.tone} message={notice.message} detail={notice.detail} />
         )}
-      </CardContent>
 
-      {renderEditor()}
+        {renderEditor()}
 
-      {pendingDelete && (
-        <Modal title={t('asr.deleteTitle')} onClose={() => setPendingDeleteId('')} showCloseButton panelClassName="w-[420px]">
-          <div className="mt-3 space-y-4">
-            <p className="text-sm text-muted-foreground">
-              {t('asr.deleteBody', { name: asrCardTitle(pendingDelete, profiles.filter((p) => p.provider === pendingDelete.provider).length) })}
-            </p>
-            <div className="flex items-center justify-end gap-2">
-              <Button variant="outline" size="sm" onClick={() => setPendingDeleteId('')}>{t('common.cancel')}</Button>
-              <Button size="sm" onClick={() => void handleDelete(pendingDelete.id)}>{t('common.delete')}</Button>
+        {pendingDelete && (
+          <Modal title={t('asr.deleteTitle')} onClose={() => setPendingDeleteId('')} showCloseButton panelClassName="w-[420px]">
+            <div className="mt-3 space-y-4">
+              <p className="text-sm text-muted-foreground">
+                {t('asr.deleteBody', { name: asrCardTitle(pendingDelete, profiles.filter((p) => p.provider === pendingDelete.provider).length) })}
+              </p>
+              <div className="flex items-center justify-end gap-2">
+                <Button variant="outline" size="sm" onClick={() => setPendingDeleteId('')}>{t('common.cancel')}</Button>
+                <Button size="sm" variant="destructive" onClick={() => void handleDelete(pendingDelete.id)}>{t('common.delete')}</Button>
+              </div>
             </div>
-          </div>
-        </Modal>
-      )}
-    </Card>
+          </Modal>
+        )}
+      </div>
+    </SettingsGroup>
   )
 }

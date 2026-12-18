@@ -1,16 +1,17 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Settings, User, Stethoscope, Palette, X } from 'lucide-react'
+import { BarChart3, Database, Settings, Stethoscope, Palette, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useBackdropDismiss } from '@/hooks/useBackdropDismiss'
 import GeneralSettingsPage from './GeneralSettingsPage'
 import AppearancePage from './AppearancePage'
 import PersonalizationPage from './PersonalizationPage'
 import DiagnosticsPage from './DiagnosticsPage'
+import DataBackupPage from './DataBackupPage'
 import type { TranslationKey } from '@/i18n'
 import { useT } from '@/i18n/useT'
 
-type SettingsView = 'general' | 'appearance' | 'personalization' | 'diagnostics'
+type SettingsView = 'general' | 'appearance' | 'data' | 'personalization' | 'diagnostics'
 
 interface SettingsMenuItem {
   id: SettingsView
@@ -21,7 +22,9 @@ interface SettingsMenuItem {
 const menuItems: SettingsMenuItem[] = [
   { id: 'general', icon: Settings, labelKey: 'settingsNav.general' },
   { id: 'appearance', icon: Palette, labelKey: 'settingsNav.appearance' },
-  { id: 'personalization', icon: User, labelKey: 'settingsNav.personalization' },
+  // 历史 / 音频 / 日志保留和备份 2026-12 从常规页拆出来：一般只设一次，混在常规页里反而难找
+  { id: 'data', icon: Database, labelKey: 'settingsNav.data' },
+  { id: 'personalization', icon: BarChart3, labelKey: 'settingsNav.personalization' },
   { id: 'diagnostics', icon: Stethoscope, labelKey: 'settingsNav.diagnostics' },
 ]
 
@@ -80,6 +83,7 @@ export default function SettingsDialog() {
         <div className="custom-scrollbar flex-1 overflow-y-auto">
           {activeView === 'general' && <GeneralSettingsPage />}
           {activeView === 'appearance' && <AppearancePage />}
+          {activeView === 'data' && <DataBackupPage />}
           {activeView === 'personalization' && <PersonalizationPage />}
           {activeView === 'diagnostics' && <DiagnosticsPage />}
         </div>

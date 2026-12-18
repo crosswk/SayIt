@@ -617,10 +617,10 @@ export default function History() {
     <div className="mx-auto max-w-4xl">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-4">
-          <h1 className="text-2xl font-bold">{t('history.title')}</h1>
+          <h1 className="text-2xl font-semibold">{t('history.title')}</h1>
           {/* 选中底色是滑块（useSlidingIndicator），按钮自己不画；aria-pressed 同时给读屏和滑块定位用。 */}
-          <div ref={filterGroupRef} className="relative flex gap-1 rounded-lg border border-border p-0.5">
-            <span ref={filterIndicatorRef} aria-hidden className="sliding-indicator rounded-md bg-accent" />
+          <div ref={filterGroupRef} className="relative flex gap-0.5 rounded-lg bg-muted p-0.5">
+            <span ref={filterIndicatorRef} aria-hidden className="sliding-indicator rounded-md bg-background shadow-sm" />
             <button
               type="button"
               aria-pressed={!favoriteOnly}

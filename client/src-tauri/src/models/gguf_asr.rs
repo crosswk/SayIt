@@ -197,6 +197,8 @@ pub struct GgufDevice {
     /// 是不是 GPU/IGPU（只有这两类能被显式指定）。CPU 与 BLAS 之类的 ACCEL 设备
     /// 传给 `gpu_device` 会被上游判成 INVALID_ARG，整次加载失败。
     pub is_gpu: bool,
+    /// 集显。只有集显时「自动」会先实测它和 CPU 谁快，见 `load_fastest_with_igpu`。
+    pub integrated: bool,
 }
 
 /// 把设置里存的显卡标识解析成 `ModelOptions::gpu_device`。
@@ -363,6 +365,7 @@ pub fn describe_devices() -> Vec<GgufDevice> {
                 // 回落到 enumerate 的序号只是防御，两者本来就相等。
                 index: d.index.unwrap_or(i),
                 is_gpu: matches!(d.device_type, DeviceType::Gpu | DeviceType::Igpu),
+                integrated: matches!(d.device_type, DeviceType::Igpu),
                 id: d
                     .device_id
                     .clone()
@@ -463,12 +466,66 @@ fn ensure_loaded(model_id: &str, accelerator: &str, gpu_device: &str) -> Result<
     log::info!("Loading GGUF ASR model: {} ({})", model_id, path.display());
     let start = Instant::now();
 
-    let options = ModelOptions {
-        backend: resolve_backend(accelerator),
-        // 0 = 自动/首个匹配；非 0 = 指定的 ggml registry 索引。见 resolve_gpu_device。
-        gpu_device: resolve_gpu_device(gpu_device, accelerator),
+    // 「自动」+ 只有集显：集显不一定比 CPU 快（Vulkan 在不少集显上反而更慢），
+    // 实测一次再定，见 load_fastest_with_igpu。有独显、或用户明确选了 GPU/CPU/某张卡时照旧。
+    let auto_igpu = if accelerator == "auto" && (gpu_device.is_empty() || gpu_device == "auto") {
+        only_integrated_gpu(&describe_devices()).map(|d| d.id.clone())
+    } else {
+        None
     };
-    let model = Model::load_with(&path, &options)
+
+    let (entry, arch, load_ms, warmup_ms) = match auto_igpu {
+        Some(igpu_id) => load_fastest_with_igpu(model_id, &path, accelerator, gpu_device, &igpu_id)?,
+        None => {
+            let options = ModelOptions {
+                backend: resolve_backend(accelerator),
+                // 0 = 自动/首个匹配；非 0 = 指定的 ggml registry 索引。见 resolve_gpu_device。
+                gpu_device: resolve_gpu_device(gpu_device, accelerator),
+            };
+            let (mut entry, arch) = load_entry(model_id, &path, accelerator, gpu_device, &options)?;
+            let load_ms = start.elapsed().as_millis();
+            // 预热：见 warmup() 的说明。必须在放进缓存之前做完，否则并发的第一次转写会
+            // 抢在预热之前跑，白付一次 pipeline 编译。
+            let warmup_ms = warmup(&mut entry);
+            (entry, arch, load_ms, warmup_ms)
+        }
+    };
+
+    log::info!(
+        "GGUF ASR ready in {}ms (load {}ms + warmup {}ms): {} arch={} backend={} device={} langs={} max_audio_ms={} itn={} pnc={}",
+        start.elapsed().as_millis(),
+        load_ms,
+        warmup_ms,
+        model_id,
+        arch,
+        entry.backend,
+        entry.device.as_deref().unwrap_or("unknown"),
+        entry.languages.len(),
+        entry.max_audio_ms,
+        entry.supports_itn,
+        entry.supports_pnc
+    );
+
+    mark_loaded(&entry.backend, entry.device.as_deref());
+    *cache = Some(entry);
+    // 必须在释放 CACHE 锁之前刷新；否则空闲守护线程可能在这里插入并卸载
+    // 刚加载完成、马上要用于推理的模型。
+    touch_activity();
+    Ok(())
+}
+
+/// 按给定选项建一份引擎（模型 + session），不预热。返回值第二项是模型架构名，只用于日志。
+///
+/// `accelerator` / `gpu_device` 只是抄进缓存 key 的**设置值**，真正决定后端的是 `options`
+/// —— 「自动」在集显机器上可能实际跑在 CPU 上，key 仍然得是 "auto"，否则每次都对不上、反复重载。
+fn load_entry(
+    model_id: &str,
+    path: &Path,
+    accelerator: &str,
+    gpu_device: &str,
+    options: &ModelOptions,
+) -> Result<(Loaded, String), String> {
+    let model = Model::load_with(path, options)
         .map_err(|e| format!("Failed to load model ({}): {}", model_id, e))?;
 
     let backend = model.backend();
@@ -488,7 +545,6 @@ fn ensure_loaded(model_id: &str, accelerator: &str, gpu_device: &str) -> Result<
     let caps = model.capabilities();
     let arch = model.arch();
     let languages = caps.languages.clone();
-    let n_langs = languages.len();
     let supports_itn = model.supports(Feature::Itn);
     let supports_pnc = model.supports(Feature::Pnc);
     let session = model
@@ -500,7 +556,7 @@ fn ensure_loaded(model_id: &str, accelerator: &str, gpu_device: &str) -> Result<
         .map(|l| l.effective_max_audio_ms)
         .unwrap_or(caps.max_audio_ms);
 
-    let mut entry = Loaded {
+    let entry = Loaded {
         model_id: model_id.to_string(),
         accelerator: accelerator.to_string(),
         gpu_device: gpu_device.to_string(),
@@ -512,33 +568,174 @@ fn ensure_loaded(model_id: &str, accelerator: &str, gpu_device: &str) -> Result<
         languages,
         session,
     };
-    let load_ms = start.elapsed().as_millis();
+    Ok((entry, arch))
+}
 
-    // 预热：见 warmup() 的说明。必须在放进缓存之前做完，否则并发的第一次转写会
-    // 抢在预热之前跑，白付一次 pipeline 编译。
-    let warmup_ms = warmup(&mut entry);
+/// 机器上的 GPU 是不是**全是集显**；是就返回第一张（也就是「自动」会挑中的那张）。
+/// 有任何一张独显就返回 None：独显比 CPU 快是常态，不值得每台机器都测一遍。
+fn only_integrated_gpu(devices: &[GgufDevice]) -> Option<&GgufDevice> {
+    let mut gpus = devices.iter().filter(|d| d.is_gpu).peekable();
+    gpus.peek()?;
+    let mut first = None;
+    for d in gpus {
+        if !d.integrated {
+            return None;
+        }
+        first.get_or_insert(d);
+    }
+    first
+}
 
+/// 两边都测出来时谁快用谁，打平算集显（省下 CPU 给用户手上的活）。
+/// CPU 那次没测出来就用集显（等于原来的行为）；集显没测出来就用 CPU。
+fn igpu_wins(cpu_ms: Option<u128>, gpu_ms: Option<u128>) -> bool {
+    match (cpu_ms, gpu_ms) {
+        (Some(cpu), Some(gpu)) => gpu <= cpu,
+        (None, _) => true,
+        (Some(_), None) => false,
+    }
+}
+
+/// 「自动」在集显机器上的实测结果。按 (模型, 集显, 引擎版本) 记一次，之后直接用：
+/// 测一次要把模型在 CPU 和集显上各加载一遍，1.7B 约多花十几秒，不能每次启动都付。
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct SpeedPick {
+    use_gpu: bool,
+    cpu_ms: Option<u64>,
+    gpu_ms: Option<u64>,
+}
+
+fn speed_pick_path() -> PathBuf {
+    dirs::data_local_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("com.sayit.app")
+        .join("local-asr-speed.json")
+}
+
+fn speed_pick_key(model_id: &str, igpu_id: &str) -> String {
+    format!("{}|{}|{}", model_id, igpu_id, transcribe_cpp::version())
+}
+
+fn read_speed_picks() -> std::collections::HashMap<String, SpeedPick> {
+    std::fs::read_to_string(speed_pick_path())
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save_speed_pick(key: &str, pick: &SpeedPick) {
+    let mut picks = read_speed_picks();
+    picks.insert(key.to_string(), pick.clone());
+    let path = speed_pick_path();
+    let result = path
+        .parent()
+        .map(std::fs::create_dir_all)
+        .unwrap_or(Ok(()))
+        .and_then(|_| {
+            std::fs::write(&path, serde_json::to_string_pretty(&picks).unwrap_or_default())
+        });
+    if let Err(e) = result {
+        // 存不下只是下次再测一遍，不影响识别
+        log::warn!("Could not save the local ASR speed pick: {}", e);
+    }
+}
+
+/// 「自动」+ 只有集显：用记住的结果，没有就把 CPU 和集显各跑一遍同一段音频，谁快用谁。
+///
+/// 先测 CPU 再测集显：集显赢的话手里那份已经预热好，直接用；CPU 赢才需要再加载一次
+/// （CPU 没有 pipeline 编译，重载便宜）。两份不同时驻留，集显和 CPU 共用内存。
+/// 返回 (引擎, 架构名, 加载耗时, 预热耗时)，含义与 ensure_loaded 的日志一致。
+fn load_fastest_with_igpu(
+    model_id: &str,
+    path: &Path,
+    accelerator: &str,
+    gpu_device: &str,
+    igpu_id: &str,
+) -> Result<(Loaded, String, u128, u128), String> {
+    let cpu_options = ModelOptions { backend: Backend::Cpu, gpu_device: 0 };
+    let gpu_options = ModelOptions { backend: Backend::Auto, gpu_device: 0 };
+    let load_warm = |options: &ModelOptions| -> Result<(Loaded, String, u128, u128), String> {
+        let t0 = Instant::now();
+        let (mut entry, arch) = load_entry(model_id, path, accelerator, gpu_device, options)?;
+        let load_ms = t0.elapsed().as_millis();
+        let warmup_ms = warmup(&mut entry);
+        Ok((entry, arch, load_ms, warmup_ms))
+    };
+
+    let key = speed_pick_key(model_id, igpu_id);
+    if let Some(pick) = read_speed_picks().get(&key) {
+        log::info!(
+            "[asr-speed] auto backend uses the remembered pick use_gpu={} cpu_ms={:?} gpu_ms={:?} model={}",
+            pick.use_gpu,
+            pick.cpu_ms,
+            pick.gpu_ms,
+            model_id
+        );
+        return load_warm(if pick.use_gpu { &gpu_options } else { &cpu_options });
+    }
+
+    log::info!("[asr-speed] only an integrated GPU is present; timing CPU vs GPU once model={}", model_id);
+    let cpu_ms = match load_warm(&cpu_options) {
+        Ok((mut cpu, ..)) => timed_run(&mut cpu),
+        Err(e) => {
+            log::warn!("[asr-speed] loading on the CPU failed: {}", e);
+            None
+        }
+    };
+    let mut gpu = load_warm(&gpu_options);
+    let gpu_ms = match gpu {
+        // 「自动」没绑上 GPU（驱动问题等）：这份其实就是 CPU，没得比
+        Ok((ref entry, ..)) if entry.backend.to_lowercase().contains("cpu") => None,
+        Ok((ref mut entry, ..)) => timed_run(entry),
+        Err(ref e) => {
+            log::warn!("[asr-speed] loading on the integrated GPU failed: {}", e);
+            None
+        }
+    };
+    let use_gpu = igpu_wins(cpu_ms, gpu_ms) && gpu.is_ok();
     log::info!(
-        "GGUF ASR ready in {}ms (load {}ms + warmup {}ms): {} arch={} backend={} device={} langs={} max_audio_ms={} itn={} pnc={}",
-        start.elapsed().as_millis(),
-        load_ms,
-        warmup_ms,
-        model_id,
-        arch,
-        entry.backend,
-        entry.device.as_deref().unwrap_or("unknown"),
-        n_langs,
-        max_audio_ms,
-        supports_itn,
-        supports_pnc
+        "[asr-speed] measured cpu_ms={:?} gpu_ms={:?} -> {} model={}",
+        cpu_ms,
+        gpu_ms,
+        if use_gpu { "gpu" } else { "cpu" },
+        model_id
     );
+    // 两边都失败就别记，下次再测
+    if cpu_ms.is_some() || gpu_ms.is_some() {
+        save_speed_pick(
+            &key,
+            &SpeedPick {
+                use_gpu,
+                cpu_ms: cpu_ms.map(|v| v as u64),
+                gpu_ms: gpu_ms.map(|v| v as u64),
+            },
+        );
+    }
+    match gpu {
+        Ok(loaded) if use_gpu => Ok(loaded),
+        other => {
+            drop(other);
+            load_warm(&cpu_options)
+        }
+    }
+}
 
-    mark_loaded(&entry.backend, entry.device.as_deref());
-    *cache = Some(entry);
-    // 必须在释放 CACHE 锁之前刷新；否则空闲守护线程可能在这里插入并卸载
-    // 刚加载完成、马上要用于推理的模型。
-    touch_activity();
-    Ok(())
+/// 把整段内嵌音频跑一遍计时，给「集显 vs CPU」用。失败返回 None。
+/// 必须在 warmup 之后调：Vulkan 首次推理含 pipeline 编译，不预热就是在比编译速度。
+fn timed_run(entry: &mut Loaded) -> Option<u128> {
+    let pcm = warmup_pcm(usize::MAX);
+    if pcm.is_empty() {
+        return None;
+    }
+    let opts = run_options("auto", &entry.languages, entry.supports_itn, entry.supports_pnc);
+    let t0 = Instant::now();
+    match entry.session.run(&pcm, &opts) {
+        Ok(_) => Some(t0.elapsed().as_millis()),
+        Err(e) => {
+            log::warn!("[asr-speed] timing run failed backend={}: {}", entry.backend, e);
+            None
+        }
+    }
 }
 
 /// 一小段真实中文语音，编进二进制里专门用于预热（97 KB，就是 benchmark 用的那条）。
@@ -557,13 +754,7 @@ const WARMUP_SEC: usize = 2;
 /// 返回耗时（毫秒）。失败不算错误：预热只是优化，失败了顶多第一次慢一点。
 fn warmup(entry: &mut Loaded) -> u128 {
     let t0 = Instant::now();
-    let pcm: Vec<f32> = WARMUP_WAV
-        .get(44..) // 跳过 WAV header
-        .unwrap_or(&[])
-        .chunks_exact(2)
-        .take(WARMUP_SEC * 16000)
-        .map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0)
-        .collect();
+    let pcm = warmup_pcm(WARMUP_SEC);
     if pcm.is_empty() {
         return 0;
     }
@@ -578,6 +769,17 @@ fn warmup(entry: &mut Loaded) -> u128 {
         log::warn!("Warm-up inference failed; functionality is unaffected, but the first run will be slower: {}", e);
     }
     t0.elapsed().as_millis()
+}
+
+/// 内嵌音频的前 `max_sec` 秒（16 kHz mono f32）。
+fn warmup_pcm(max_sec: usize) -> Vec<f32> {
+    WARMUP_WAV
+        .get(44..) // 跳过 WAV header
+        .unwrap_or(&[])
+        .chunks_exact(2)
+        .take(max_sec.saturating_mul(16000))
+        .map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0)
+        .collect()
 }
 
 /// 把界面上的语种设置解析成**当前模型真正接受的那个串**。
@@ -1266,6 +1468,7 @@ mod tests {
                 id: "PCI:0000:00:02.0".into(),
                 index: 0,
                 is_gpu: true,
+                integrated: true,
             },
             GgufDevice {
                 kind: "vulkan".into(),
@@ -1274,6 +1477,7 @@ mod tests {
                 id: "PCI:0000:01:00.0".into(),
                 index: 1,
                 is_gpu: true,
+                integrated: false,
             },
             GgufDevice {
                 kind: "cpu".into(),
@@ -1282,8 +1486,31 @@ mod tests {
                 id: "cpu:CPU".into(),
                 index: 2,
                 is_gpu: false,
+                integrated: false,
             },
         ]
+    }
+
+    /// 只有集显才实测；有独显、或者根本没有 GPU 时不测（独显照旧直接用，没 GPU 本来就是 CPU）。
+    #[test]
+    fn speed_test_only_runs_when_every_gpu_is_integrated() {
+        let all = fake_devices();
+        assert!(only_integrated_gpu(&all).is_none(), "有独显就不该测");
+
+        let igpu_only: Vec<GgufDevice> = all.iter().filter(|d| d.integrated || !d.is_gpu).cloned().collect();
+        assert_eq!(only_integrated_gpu(&igpu_only).map(|d| d.id.as_str()), Some("PCI:0000:00:02.0"));
+
+        let cpu_only: Vec<GgufDevice> = all.iter().filter(|d| !d.is_gpu).cloned().collect();
+        assert!(only_integrated_gpu(&cpu_only).is_none());
+    }
+
+    #[test]
+    fn faster_side_wins_and_failures_fall_back() {
+        assert!(igpu_wins(Some(900), Some(600)));
+        assert!(!igpu_wins(Some(600), Some(900)), "集显更慢就用 CPU（用户 2026-12 反馈 Arc 140T）");
+        assert!(igpu_wins(Some(700), Some(700)), "打平用集显，省 CPU");
+        assert!(!igpu_wins(Some(700), None), "集显没跑通就用 CPU");
+        assert!(igpu_wins(None, Some(700)));
     }
 
     /// 选第二张卡是这个功能的主用例（反馈里的原话：显卡 0 已经被别的模型占满，

@@ -478,6 +478,9 @@ fn process_key(vk: u32, is_kdown: bool, is_kup: bool, is_modifier: bool, flags: 
                     queue_release(state, ptt_vk, "shortcut_capture");
                 }
                 state.hf_key_down.store(false, Ordering::SeqCst);
+                for key in &state.voice_keys {
+                    key.key_down.store(false, Ordering::SeqCst);
+                }
             }
         });
         // WebKit 不给 Fn 发 DOM 事件，由这里回报（复用 mouse-shortcut-captured 通道）
@@ -628,6 +631,24 @@ fn process_key(vk: u32, is_kdown: bool, is_kup: bool, is_modifier: bool, flags: 
                 consumed = true;
             }
         }
+
+        // 语音翻译 / 随便问的单键：同免提（按下触发，松开报按了多久）
+        if !is_ptt_key && !is_hf_key && !is_ai_toggle_key {
+            if let Some(key) = voice_key_for(state, vk) {
+                if is_kdown && !modifiers_block_down {
+                    consumed = true;
+                    if let Some(action) = voice_key_press(key, vk, false) {
+                        send_action(action);
+                    }
+                }
+                if is_kup {
+                    if let Some(action) = voice_key_release(key, vk) {
+                        consumed = true;
+                        send_action(action);
+                    }
+                }
+            }
+        }
     });
 
     consumed && !is_modifier
@@ -697,6 +718,22 @@ unsafe fn handle_mouse_event(event_type: CGEventType, event: CGEventRef) -> bool
             }
             if is_up && end_hf_press(&state.ai_toggle_key_down) {
                 consumed = true;
+            }
+        }
+        if !is_ptt_key && !is_hf_key && !is_ai_toggle_key {
+            if let Some(key) = voice_key_for(state, vk) {
+                if is_down {
+                    consumed = true;
+                    if let Some(action) = voice_key_press(key, vk, false) {
+                        send_action(action);
+                    }
+                }
+                if is_up {
+                    if let Some(action) = voice_key_release(key, vk) {
+                        consumed = true;
+                        send_action(action);
+                    }
+                }
             }
         }
     });

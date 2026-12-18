@@ -54,7 +54,7 @@ export default function About() {
 
   return (
     <div className="mx-auto max-w-4xl">
-      <h1 className="mb-4 text-2xl font-bold">{t('about.title')}</h1>
+      <h1 className="mb-7 text-2xl font-semibold">{t('about.title')}</h1>
 
       <Card>
         <CardContent className="p-6">
@@ -62,7 +62,7 @@ export default function About() {
           <div className="flex items-center gap-4">
             <img src={appIcon} alt="SayIt" className="h-16 w-16 rounded-2xl" />
             <div>
-              <h2 className="text-2xl font-bold tracking-tight" style={{ fontFamily: "'Nunito', sans-serif", fontWeight: 800 }}>
+              <h2 className="text-2xl font-semibold tracking-tight" style={{ fontFamily: "'Nunito', sans-serif", fontWeight: 800 }}>
                 SayIt
               </h2>
               <p className="text-sm text-muted-foreground">{t('about.tagline')}</p>
@@ -93,12 +93,14 @@ export default function About() {
           </div>
 
           {/* 更新 */}
-          <div className="mt-5 border-t border-border pt-5">
-            <h3 className="mb-3 text-sm font-medium">{t('about.updateSection')}</h3>
-            <div className="flex items-center justify-between">
-              <div className="space-y-0.5">
+          <div className="mt-5 border-t border-border/60 pt-5">
+            {/* 标题和状态放在左列、按钮在右，和设置页的行一个结构。原来标题单独占一行、按钮在下一行靠右，
+                状态还没回来时中间空一大块（2026-12 排查时发现） */}
+            <div className="flex items-center justify-between gap-4">
+              <div className="min-w-0 space-y-0.5">
+                <h3 className="text-sm font-medium">{t('about.updateSection')}</h3>
                 {updateStatusText && (
-                  <p className={`text-sm ${hasUpdate || ready ? 'text-primary font-medium' : 'text-muted-foreground'}`}>
+                  <p className={`text-xs ${hasUpdate || ready ? 'text-primary font-medium' : 'text-muted-foreground'}`}>
                     {updateStatusText}
                   </p>
                 )}

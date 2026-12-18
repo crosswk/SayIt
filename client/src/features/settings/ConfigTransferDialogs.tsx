@@ -12,9 +12,11 @@ import {
   AlertTriangle,
   Archive,
   ArrowRightLeft,
+  AudioLines,
   Check,
   Download,
   FileJson,
+  History,
   KeyRound,
   Loader2,
   SlidersHorizontal,
@@ -271,7 +273,9 @@ function Badge({ children }: { children: ReactNode }) {
   )
 }
 
-type ExportMode = 'full' | 'selected'
+/** all = 全部数据（配置 + 历史 + 录音的 zip）。原来是设置页上单独一行、单独一对按钮，
+ *  2026-12 并进这个弹窗：设置页只留一个「导出」，用户在这里选导出什么。 */
+type ExportMode = 'full' | 'selected' | 'all'
 
 function sectionLabel(kind: string, t: ReturnType<typeof useT>): string {
   switch (kind) {
@@ -288,9 +292,12 @@ function sectionLabel(kind: string, t: ReturnType<typeof useT>): string {
 export function ConfigExportDialog({
   onClose,
   onExport,
+  onExportAll,
 }: {
   onClose: () => void
   onExport: (selection: ConfigExportSelection) => void
+  /** 选了「全部数据」时调用 */
+  onExportAll: () => void
 }) {
   const t = useT()
   const [mode, setMode] = useState<ExportMode>('full')
@@ -348,17 +355,20 @@ export function ConfigExportDialog({
   }
 
   const isFull = mode === 'full'
+  const isAll = mode === 'all'
 
   const footer = (
     <>
       <p className="min-w-0 truncate text-xs text-muted-foreground">
-        {loading
-          ? t('configTransfer.reading')
-          : isFull
-            ? t('configTransfer.singleJson')
-            : selectedCount > 0
-              ? t('configTransfer.selectedCount', { count: selectedCount })
-              : t('configTransfer.nothingSelected')}
+        {isAll
+          ? t('configTransfer.allDataZip')
+          : loading
+            ? t('configTransfer.reading')
+            : isFull
+              ? t('configTransfer.singleJson')
+              : selectedCount > 0
+                ? t('configTransfer.selectedCount', { count: selectedCount })
+                : t('configTransfer.nothingSelected')}
       </p>
       <div className="flex shrink-0 gap-2">
         <Button size="sm" variant="ghost" onClick={onClose}>
@@ -367,8 +377,8 @@ export function ConfigExportDialog({
         <Button
           size="sm"
           className="gap-1.5"
-          onClick={isFull ? () => onExport({ mode: 'full' }) : exportSelected}
-          disabled={!isFull && (loading || Boolean(loadError) || selectedCount === 0)}
+          onClick={isAll ? onExportAll : isFull ? () => onExport({ mode: 'full' }) : exportSelected}
+          disabled={!isAll && !isFull && (loading || Boolean(loadError) || selectedCount === 0)}
         >
           <Download className="h-3.5 w-3.5" />
           {t('configTransfer.export')}
@@ -395,10 +405,22 @@ export function ConfigExportDialog({
         options={[
           { value: 'full', label: t('configTransfer.fullConfig') },
           { value: 'selected', label: t('configTransfer.selectedConfig') },
+          { value: 'all', label: t('configTransfer.allData') },
         ]}
       />
 
-      {loading ? (
+      {isAll ? (
+        <div className="mt-4 space-y-3">
+          <Panel>
+            <InfoRow icon={<SlidersHorizontal className="h-4 w-4" />} title={t('configTransfer.fullConfig')} badge={<Badge>{t('configTransfer.containsKeys')}</Badge>} />
+            <InfoRow icon={<History className="h-4 w-4" />} title={t('configTransfer.allDataHistory')} />
+            <InfoRow icon={<AudioLines className="h-4 w-4" />} title={t('configTransfer.allDataAudio')} />
+          </Panel>
+          <p className="px-0.5 text-xs leading-relaxed text-muted-foreground/70">
+            {t('configTransfer.allDataHint')}
+          </p>
+        </div>
+      ) : loading ? (
         <div className="mt-4 flex items-center justify-center gap-2 py-12 text-xs text-muted-foreground">
           <Loader2 className="h-3.5 w-3.5 animate-spin" />
           {t('configTransfer.reading')}

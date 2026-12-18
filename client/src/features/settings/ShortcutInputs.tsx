@@ -1,8 +1,9 @@
 import * as bridge from '@/services/bridge'
 import { setShortcutCaptureActive } from '@/services/webviewKeyboardFallback'
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import { Children, type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { t } from '@/i18n'
+import { SettingsRow } from './SettingsLayout'
 import {
   displayAccelerator,
   getSingleKeyDisplay,
@@ -283,6 +284,78 @@ export function PTTShortcutInput({
 }
 
 /**
+ * 快捷键框的三种状态，一眼分得清（用户 2026-12 嫌原来的「未设置」看着像已经设了一个叫「未设置」的键）：
+ * - 已设置：框里是一颗颗按键；悬停或键盘聚焦时右侧出现清除按钮，点框重新录制。
+ * - 未设置：白底、灰字「添加快捷键」。不用虚线和「+」（用户 2026-12 嫌多余），靠没有按键块来区分。
+ * - 录制中：主色描边，提示按下按键；按到一半时显示已按下的键。
+ *
+ * 清除按钮叠在框里而不是排在框外：排在外面时，没设键的行少一个按钮，框就左右错开。
+ */
+function ShortcutField({
+  keys,
+  recording,
+  pending,
+  clearable,
+  onToggle,
+  onClear,
+  className,
+}: {
+  /** 要显示的按键；空数组 = 未设置 */
+  keys: string[]
+  recording: boolean
+  /** 录制中、已经按下了部分按键 */
+  pending: boolean
+  clearable: boolean
+  onToggle: () => void
+  onClear: () => void
+  className?: string
+}) {
+  const empty = keys.length === 0
+  const showClear = clearable && !recording && !empty
+  const stateClass = recording
+    ? 'border-primary bg-primary/5 ring-2 ring-primary/15'
+    : empty
+      ? 'border-input bg-card text-muted-foreground hover:border-foreground/30 hover:text-foreground'
+      : 'border-input bg-muted/40 hover:border-foreground/30'
+  return (
+    <div className={`group relative flex h-8 items-center rounded-md border text-xs transition-colors ${stateClass} ${className ?? ''}`}>
+      <button
+        type="button"
+        onClick={onToggle}
+        title={!recording && !empty ? t('shortcutInput.change') : undefined}
+        className={`flex h-full min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-md px-2.5 outline-none focus-visible:ring-2 focus-visible:ring-ring ${showClear ? 'pr-7' : ''}`}
+      >
+        {recording && !pending ? (
+          <span className="animate-pulse text-muted-foreground">{t('shortcutInput.pressKeys')}</span>
+        ) : empty ? (
+          <span>{t('shortcutInput.add')}</span>
+        ) : (
+          keys.map((key, index) => (
+            <kbd
+              key={`${key}-${index}`}
+              className="rounded border border-border bg-card px-1.5 py-px font-sans text-[11px] font-medium leading-4 text-foreground shadow-sm"
+            >
+              {key}
+            </kbd>
+          ))
+        )}
+      </button>
+      {showClear && (
+        <button
+          type="button"
+          onClick={onClear}
+          title={t('shortcutInput.clear')}
+          aria-label={t('shortcutInput.clear')}
+          className="absolute right-1 rounded p-1 text-muted-foreground opacity-0 outline-none transition-opacity hover:bg-accent hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100"
+        >
+          <X className="h-3.5 w-3.5" aria-hidden />
+        </button>
+      )}
+    </div>
+  )
+}
+
+/**
  * 提交一个「免提 / 预设切换」类快捷键前要过的全部关卡。返回错误文案，null = 可保存。
  *
  * 抽出来是为了让**向导和设置页走同一条校验路径**。向导原先一条都没走，于是它能存进
@@ -315,11 +388,13 @@ export function ComboShortcutInput({
   allowMouseShortcut = false,
   allowClear = true,
   validate,
+  layout = 'inline',
+  children,
 }: {
   value: string
   onChange: (value: string) => void
   label: ReactNode
-  description: string
+  description: ReactNode
   /** 仅接受"修饰键+主键"的组合键，拒绝单键/单修饰键（用于预设切换快捷键）。 */
   comboOnly?: boolean
   /** 组合键为主的设置也可额外允许鼠标侧键/中键（AI 整理开关）。 */
@@ -332,6 +407,13 @@ export function ComboShortcutInput({
    */
   allowClear?: boolean
   validate?: ShortcutValidate
+  /**
+   * `row`：设置页分组面板里的一行（SettingsRow），快捷键框占统一的控件列宽。
+   * `inline`（默认）：向导、润色模式编辑表单这类自带容器的地方。
+   */
+  layout?: 'inline' | 'row'
+  /** row 布局下这一行下面的附加内容（如语音翻译展开的设置） */
+  children?: ReactNode
 }) {
   const [recording, setRecording] = useState(false)
   const [tempValue, setTempValue] = useState('')
@@ -424,10 +506,46 @@ export function ComboShortcutInput({
   const isSingleKey = resolveSingleKeyShortcut(tempValue || value) !== undefined
   const displayValue = tempValue || value || ''
   const keys = !displayValue
-    ? [t('shortcut.notSet')]
+    ? []
     : isSingleKey
       ? [getSingleKeyDisplay(displayValue)]
       : displayAccelerator(displayValue)
+
+  const field = (
+    <ShortcutField
+      keys={keys}
+      recording={recording}
+      pending={Boolean(tempValue)}
+      clearable={allowClear}
+      onToggle={() => {
+        committingRef.current = false
+        setRecording(!recording)
+        setTempValue('')
+        showConflict('')
+      }}
+      onClear={() => onChange('')}
+      className={layout === 'row' ? 'w-full' : 'min-w-[10rem]'}
+    />
+  )
+  const messages = (conflict || (showMiddleHint && value === 'MButton')) ? (
+    <>
+      {conflict && <p className="text-xs text-destructive">{conflict}</p>}
+      {showMiddleHint && value === 'MButton' && (
+        <p className="text-xs text-amber-500">{t('shortcutInput.middleMouseWarning')}</p>
+      )}
+    </>
+  ) : null
+
+  if (layout === 'row') {
+    // `{cond && <X/>}` 全不成立时不该多出一段空白。Children.toArray 会丢掉 false/null，
+    // 但留着空串 —— `{shortcut && <X/>}` 在快捷键为空时就是 ''（2026-12 截图里多出一截空白）
+    const extra = Children.toArray(children).filter((child) => child !== '')
+    return (
+      <SettingsRow title={label} description={description} control={field} wideControl>
+        {(messages || extra.length > 0) ? <div className="space-y-3">{messages}{extra}</div> : null}
+      </SettingsRow>
+    )
+  }
 
   return (
     <div>
@@ -436,40 +554,9 @@ export function ComboShortcutInput({
           <p className="text-sm font-medium">{label}</p>
           <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{description}</p>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <button
-            onClick={() => {
-              committingRef.current = false
-              setRecording(!recording)
-              setTempValue('')
-              showConflict('')
-            }}
-            className={`${SHORTCUT_BOX_CLASS} ${recording
-              ? 'border-primary bg-primary/5 ring-2 ring-primary/20'
-              : 'border-input bg-muted hover:bg-accent'
-              }`}
-          >
-            {recording && !tempValue ? (
-              <span className="animate-pulse text-muted-foreground">{t('shortcutInput.pressKeys')}</span>
-            ) : (
-              keys.map((key, index) => (
-                <span key={index}>
-                  {index > 0 && <span className="mx-0.5 text-muted-foreground">+</span>}
-                  <span className="rounded border bg-card px-1.5 py-0.5 text-xs shadow-sm">{key}</span>
-                </span>
-              ))
-            )}
-          </button>
-
-          {allowClear && <ClearShortcutButton visible={!recording && Boolean(value)} onClear={() => onChange('')} />}
-        </div>
+        <div className="flex shrink-0 items-center">{field}</div>
       </div>
-      {conflict && (
-        <p className="mt-1.5 text-xs text-destructive">{conflict}</p>
-      )}
-      {showMiddleHint && value === 'MButton' && (
-        <p className="mt-1.5 text-xs text-amber-500">{t('shortcutInput.middleMouseWarning')}</p>
-      )}
+      {messages && <div className="mt-1.5 space-y-1.5">{messages}</div>}
     </div>
   )
 }

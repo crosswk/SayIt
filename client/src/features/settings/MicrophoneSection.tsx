@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
+import { Mic } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
 import { Select } from '@/components/ui/select'
 import { buildMicOptions } from './utils'
 import type { TranslationKey } from '@/i18n'
@@ -16,6 +16,13 @@ const VOLUME_CONFIG: Record<MicVolumeLevel, { labelKey: TranslationKey | null; c
   normal: { labelKey: 'mic.level.normal', color: 'text-emerald-500', descKey: 'mic.level.normalDesc' },
 }
 
+/**
+ * 「录音」组的第一行：麦克风。
+ *
+ * 和组里别的行不一样，它不挤在右侧那一列里，而是下拉框占满整行（用户 2026-12 要求「展示得宽一点」）：
+ * 设备名常常很长（`耳机 (Plantronics Blackwire 5220 Series)`），塞进 14rem 的列里只剩半截，
+ * 而这一行恰恰是用户来认设备的地方。测试时波形也铺满整行，和下拉框一样宽。
+ */
 export default function MicrophoneSection({
   mics,
   selectedMic,
@@ -26,9 +33,12 @@ export default function MicrophoneSection({
   onMicChange,
   onTestMic,
   virtualDefaultNote,
+  autoDeviceName,
 }: {
   /** 系统默认是虚拟声卡、录音会改用别的麦克风时的说明；空串不显示 */
   virtualDefaultNote?: string
+  /** 自动选择时录音实际会用的设备名（跳过了虚拟声卡时和系统默认不同）；空串 = 按系统默认显示 */
+  autoDeviceName?: string
   mics: MediaDeviceInfo[]
   selectedMic: string
   testing: boolean
@@ -39,63 +49,73 @@ export default function MicrophoneSection({
   onTestMic: () => void
 }) {
   const t = useT()
-  const micOptions = useMemo(() => buildMicOptions(mics, selectedMic, {
-    systemDefault: t('mic.systemDefault'),
-    systemDefaultWith: (deviceName) => t('mic.systemDefaultWith', { device: deviceName }),
-    unnamed: (idPrefix) => t('mic.unnamed', { id: idPrefix }),
-    unavailable: t('mic.unavailable'),
-  }), [mics, selectedMic, t])
+  const micOptions = useMemo(() => {
+    const options = buildMicOptions(mics, selectedMic, {
+      systemDefault: t('mic.systemDefault'),
+      systemDefaultWith: (deviceName) => t('mic.systemDefaultWith', { device: deviceName }),
+      unnamed: (idPrefix) => t('mic.unnamed', { id: idPrefix }),
+      unavailable: t('mic.unavailable'),
+    })
+    // 「自动选择」后面括号里写录音真正会用的那个：系统默认是虚拟声卡时，录音会换成真实麦克风，
+    // 这时还写系统默认的名字，括号里就是一个录音根本不会用的设备。
+    if (autoDeviceName && options[0]?.value === '') {
+      const label = t('mic.systemDefaultWith', { device: autoDeviceName })
+      options[0] = { ...options[0], label, title: label }
+    }
+    return options
+  }, [mics, selectedMic, autoDeviceName, t])
 
   const vol = VOLUME_CONFIG[volumeLevel]
 
   return (
-    <Card>
-      <CardContent className="p-6">
-        <h2 id="mic-section-heading" className="mb-4 text-lg font-semibold">{t('mic.title')}</h2>
-        <div className="space-y-4">
-          <div>
-            {/* 不再单独写「选择麦克风」：卡片标题就是「麦克风」，下拉框一眼就知道是干什么的（用户 2026-12 定）。
-                读屏的名字由 labelledBy 指向卡片标题。 */}
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-              <Select
-                value={selectedMic}
-                onChange={onMicChange}
-                options={micOptions}
-                labelledBy="mic-section-heading"
-                className="sm:flex-1"
-              />
-              <Button variant="outline" size="sm" onClick={onTestMic} disabled={testing} className="h-9 shrink-0 px-4">
-                {testing ? t('mic.testing') : t('mic.test')}
-              </Button>
-            </div>
-            {virtualDefaultNote && (
-              <p className="mt-2 text-xs text-muted-foreground">{virtualDefaultNote}</p>
+    <div className="py-3">
+      <div className="flex items-center gap-2">
+        <p id="mic-section-heading" className="text-sm font-medium">{t('mic.title')}</p>
+      </div>
+      <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+        {virtualDefaultNote || t('mic.desc')}
+      </p>
+      <div className="mt-3 flex items-center gap-2">
+        {/* 读屏的名字由 labelledBy 指向这一行的标题 */}
+        <Select
+          size="sm"
+          value={selectedMic}
+          onChange={onMicChange}
+          options={micOptions}
+          labelledBy="mic-section-heading"
+          className="min-w-0 flex-1"
+        />
+        <Button variant="outline" size="sm" onClick={onTestMic} disabled={testing} className="h-8 shrink-0 gap-1.5 px-3 text-xs">
+          <Mic className="h-3.5 w-3.5" aria-hidden />
+          {testing ? t('mic.testing') : t('mic.test')}
+        </Button>
+      </div>
+
+      {testing && (
+        // 波形和结果居中排在一条里（以前就是居中的；左对齐时整条右半边是空的，用户 2026-12 指出）
+        <div className="mt-3 flex flex-col items-center gap-1.5 rounded-lg bg-muted/50 px-3 py-2.5">
+          {/* 波形是固定 24 根条（waveform.ts），画布拉宽只会把条拉变形，所以保持原尺寸 */}
+          <canvas
+            ref={onCanvasRef}
+            width={160}
+            height={32}
+            style={{ width: '160px', height: '32px' }}
+          />
+          {/* 固定占一行高度：结果 0.5 秒后才出来，不占位的话这一条会跳一下 */}
+          <p className="min-h-4 text-center text-xs" aria-live="polite">
+            {volumeLevel !== 'idle' && (
+              <>
+                <span className={`font-medium ${vol.color}`}>{vol.labelKey ? t(vol.labelKey) : ''}</span>
+                <span className="ml-2 text-muted-foreground">{vol.descKey ? t(vol.descKey) : ''}</span>
+              </>
             )}
-          </div>
-
-          {testing && (
-            <div className="space-y-2">
-              <canvas
-                ref={onCanvasRef}
-                width={160}
-                height={40}
-                className="mx-auto rounded-md border border-border"
-                style={{ width: '160px', height: '40px' }}
-              />
-              {volumeLevel !== 'idle' && (
-                <div className="text-center">
-                  <span className={`text-xs font-medium ${vol.color}`}>{vol.labelKey ? t(vol.labelKey) : ''}</span>
-                  <p className="mt-0.5 text-xs text-muted-foreground">{vol.descKey ? t(vol.descKey) : ''}</p>
-                </div>
-              )}
-            </div>
-          )}
-
-          {errorMessage && !testing && (
-            <p className="text-xs text-destructive">{errorMessage}</p>
-          )}
+          </p>
         </div>
-      </CardContent>
-    </Card>
+      )}
+
+      {errorMessage && !testing && (
+        <p className="mt-2 text-xs text-destructive">{errorMessage}</p>
+      )}
+    </div>
   )
 }

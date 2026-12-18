@@ -3,11 +3,11 @@
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { IS_MAC } from '@/lib/platform'
-import { Card, CardContent } from '@/components/ui/card'
 import { getSetting } from '@/services/store'
+import { SettingsGroup } from './SettingsLayout'
 import { getRuntimeEvents, type RuntimeEvent } from '@/services/debugLog'
 import { getWorkMode } from '@/services/transcription'
-import { FolderOpen, RefreshCw, CheckCircle2, XCircle, MinusCircle, CircleSlash, Info, HelpCircle, ChevronDown } from 'lucide-react'
+import { Activity, FolderOpen, RefreshCw, CheckCircle2, XCircle, MinusCircle, CircleSlash, Info, HelpCircle, ChevronDown, ScrollText } from 'lucide-react'
 import { Tooltip } from '@/components/ui/tooltip'
 import { providerLabel } from './aiProviderCatalog'
 import { asrCardIdOfLegacyProvider, findAsrProvider } from './asrProviderCatalog'
@@ -288,122 +288,115 @@ export default function DiagnosticsPage() {
 
   return (
     <div className="mx-auto max-w-4xl p-8">
-      <h1 className="mb-6 text-2xl font-bold">{t('diagnostics.title')}</h1>
+      <h1 className="mb-7 text-2xl font-semibold">{t('diagnostics.title')}</h1>
 
-      <div className="space-y-6">
-        {/* 系统状态 */}
-        <Card>
-          <CardContent className="p-6">
-            <div className="mb-4 flex items-center justify-between">
-              <h2 className="text-lg font-semibold">{t('diagnostics.systemStatus')}</h2>
-              <Tooltip content={checking ? t('diagnostics.checking') : t('diagnostics.refreshStatus')}>
-                <button
-                  onClick={() => void handleRefresh()}
-                  disabled={checking}
-                  className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50"
-                >
-                  <RefreshCw className={`h-4 w-4 ${checking ? 'animate-spin' : ''}`} />
-                </button>
-              </Tooltip>
+      {/* 和其它设置页同一套分组：标题在面板外，面板里一行一项。
+          原来四张大卡片里各自又套了一层带边框的小格子（状态行、问答、日志行），卡片套卡片。 */}
+      <div className="space-y-9">
+        <SettingsGroup
+          icon={Activity}
+          title={t('diagnostics.systemStatus')}
+          action={(
+            <Tooltip content={checking ? t('diagnostics.checking') : t('diagnostics.refreshStatus')}>
+              <button
+                onClick={() => void handleRefresh()}
+                disabled={checking}
+                aria-label={t('diagnostics.refreshStatus')}
+                className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50"
+              >
+                <RefreshCw className={`h-4 w-4 ${checking ? 'animate-spin' : ''}`} />
+              </button>
+            </Tooltip>
+          )}
+        >
+          {health.map((item) => (
+            <div key={item.id} className="flex items-center gap-3 py-3">
+              <StatusIcon status={item.status} />
+              <span className="text-sm font-medium">{item.label}</span>
+              <span className="ml-auto text-xs text-muted-foreground">{item.detail}</span>
             </div>
-            <div className="space-y-2">
-              {health.map((item) => (
-                <div key={item.id} className="flex items-center gap-3 rounded-md border px-3 py-2">
-                  <StatusIcon status={item.status} />
-                  <span className="text-sm font-medium">{item.label}</span>
-                  <span className="ml-auto text-sm text-muted-foreground">{item.detail}</span>
-                </div>
+          ))}
+          {aiProofreadDisabled && (
+            <div className="flex items-start gap-2 py-3 text-xs leading-relaxed text-muted-foreground">
+              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>{t('diagnostics.aiDisabledHint')}</span>
+            </div>
+          )}
+        </SettingsGroup>
+
+        <SettingsGroup icon={HelpCircle} title={t('diagnostics.faqTitle')}>
+          {faqItems.map((item, i) => {
+            const open = openFaq === i
+            return (
+              <div key={i}>
+                <button
+                  type="button"
+                  aria-expanded={open}
+                  onClick={() => setOpenFaq(open ? null : i)}
+                  className="flex w-full items-center gap-2 py-3 text-left text-sm font-medium transition-colors hover:text-foreground/80"
+                >
+                  <ChevronDown className={`h-4 w-4 shrink-0 text-muted-foreground transition-transform ${open ? '' : '-rotate-90'}`} />
+                  <span className="flex-1">{item.q}</span>
+                </button>
+                {open && (
+                  <div className="pb-4 pl-6 text-xs leading-relaxed text-muted-foreground">
+                    {item.answer}
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </SettingsGroup>
+
+        <SettingsGroup
+          icon={ScrollText}
+          title={t('diagnostics.runtimeLog')}
+          action={(
+            <div className="flex items-center gap-1">
+              {filterTabs.map((tab) => (
+                <button
+                  key={tab.value}
+                  onClick={() => setLogFilter(tab.value)}
+                  className={`rounded-md px-2.5 py-1 text-xs transition-colors ${logFilter === tab.value
+                    ? 'bg-accent font-medium text-foreground'
+                    : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                >
+                  {tab.label}{tab.count > 0 ? ` (${tab.count})` : ''}
+                </button>
               ))}
             </div>
-            {aiProofreadDisabled && (
-              <div className="mt-3 flex items-start gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
-                <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                <span>{t('diagnostics.aiDisabledHint')}</span>
+          )}
+        >
+          {/* mac-selectable：mac 上界面文字默认不可选，运行日志要能选中拷贝（index.css） */}
+          <div className="mac-selectable custom-scrollbar max-h-64 min-h-[3rem] space-y-1 overflow-y-auto py-3">
+            {filteredEvents().length === 0 ? (
+              <div className="flex h-12 items-center justify-center text-sm text-muted-foreground/60">
+                {t(logFilter === 'errors' ? 'diagnostics.noErrors' : logFilter === 'warnings' ? 'diagnostics.noWarnings' : 'diagnostics.noLogs')}
               </div>
-            )}
-          </CardContent>
-        </Card>
-
-        {/* 常见问题 */}
-        <Card>
-          <CardContent className="p-6">
-            <div className="mb-4 flex items-center gap-2">
-              <HelpCircle className="h-4 w-4 text-muted-foreground" />
-              <h2 className="text-lg font-semibold">{t('diagnostics.faqTitle')}</h2>
-            </div>
-            <div className="space-y-2">
-              {faqItems.map((item, i) => {
-                const open = openFaq === i
-                return (
-                  <div key={i} className="overflow-hidden rounded-md border">
-                    <button
-                      type="button"
-                      onClick={() => setOpenFaq(open ? null : i)}
-                      className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm font-medium transition-colors hover:bg-accent"
-                    >
-                      <ChevronDown className={`h-4 w-4 shrink-0 text-muted-foreground transition-transform ${open ? '' : '-rotate-90'}`} />
-                      <span className="flex-1">{item.q}</span>
-                    </button>
-                    {open && (
-                      <div className="border-t px-4 py-3 text-xs leading-relaxed text-muted-foreground">
-                        {item.answer}
-                      </div>
-                    )}
+            ) : (
+              filteredEvents().map((event, i) => (
+                <div key={`${event.time}-${i}`} className={`rounded-md px-3 py-1.5 text-xs ${levelBg(event.level)}`}>
+                  <div className="flex items-center gap-2">
+                    <span className="shrink-0 tabular-nums text-muted-foreground/60">{formatTime(event.time)}</span>
+                    <span className={`shrink-0 font-medium uppercase ${levelColor(event.level)}`}>{event.level}</span>
+                    <span className="shrink-0 text-muted-foreground">[{event.source}]</span>
+                    <span className="min-w-0 flex-1 truncate">{event.message}</span>
                   </div>
-                )
-              })}
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* 运行日志 */}
-        <Card>
-          <CardContent className="p-6">
-            <div className="mb-3 flex items-center justify-between">
-              <h2 className="text-lg font-semibold">{t('diagnostics.runtimeLog')}</h2>
-              <div className="flex items-center gap-1.5">
-                {filterTabs.map((tab) => (
-                  <button
-                    key={tab.value}
-                    onClick={() => setLogFilter(tab.value)}
-                    className={`rounded-md px-2.5 py-1 text-xs transition-colors ${logFilter === tab.value
-                      ? 'bg-primary/10 text-primary'
-                      : 'text-muted-foreground hover:text-foreground'
-                      }`}
-                  >
-                    {tab.label}{tab.count > 0 ? ` (${tab.count})` : ''}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* mac-selectable：mac 上界面文字默认不可选，运行日志要能选中拷贝（index.css） */}
-            <div className="mac-selectable custom-scrollbar max-h-64 min-h-[3rem] space-y-1 overflow-y-auto">
-              {filteredEvents().length === 0 ? (
-                <div className="flex h-12 items-center justify-center text-sm text-muted-foreground/50">
-                  {t(logFilter === 'errors' ? 'diagnostics.noErrors' : logFilter === 'warnings' ? 'diagnostics.noWarnings' : 'diagnostics.noLogs')}
                 </div>
-              ) : (
-                filteredEvents().map((event, i) => (
-                  <div key={`${event.time}-${i}`} className={`rounded border px-3 py-1.5 text-xs ${levelBg(event.level)}`}>
-                    <div className="flex items-center gap-2">
-                      <span className="shrink-0 text-muted-foreground/60">{formatTime(event.time)}</span>
-                      <span className={`shrink-0 font-medium uppercase ${levelColor(event.level)}`}>{event.level}</span>
-                      <span className="shrink-0 text-muted-foreground">[{event.source}]</span>
-                      <span className="min-w-0 flex-1 truncate">{event.message}</span>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
+              ))
+            )}
+          </div>
 
-            {/* 底部操作栏 */}
-            <div className="mt-3 flex items-center justify-between border-t border-border pt-3">
-              <span className="text-xs text-muted-foreground/50">{t('diagnostics.recentLog')}</span>
+          {/* 底部操作栏 */}
+          <div>
+            <div className="flex items-center justify-between py-2">
+              <span className="text-xs text-muted-foreground/60">{t('diagnostics.recentLog')}</span>
               <div className="flex items-center gap-0.5">
                 <Tooltip content={t('diagnostics.refreshLog')}>
                   <button
                     onClick={() => void loadFileLog()}
+                    aria-label={t('diagnostics.refreshLog')}
                     className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                   >
                     <RefreshCw className="h-3.5 w-3.5" />
@@ -412,6 +405,7 @@ export default function DiagnosticsPage() {
                 <Tooltip content={t('diagnostics.openLogFolder')}>
                   <button
                     onClick={() => void openLogFolder()}
+                    aria-label={t('diagnostics.openLogFolder')}
                     className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                   >
                     <FolderOpen className="h-3.5 w-3.5" />
@@ -419,14 +413,13 @@ export default function DiagnosticsPage() {
                 </Tooltip>
               </div>
             </div>
-
             {showFileLog && (
-              <pre className="custom-scrollbar mt-3 max-h-48 overflow-auto rounded-md bg-muted/30 p-3 text-xs leading-5 text-muted-foreground">
+              <pre className="custom-scrollbar mb-3 max-h-48 overflow-auto rounded-lg bg-muted/40 p-3 text-xs leading-5 text-muted-foreground">
                 {logContent}
               </pre>
             )}
-          </CardContent>
-        </Card>
+          </div>
+        </SettingsGroup>
 
         {/* 诊断报告（所有模式均可用） */}
         <DiagnosticsReportPanel embedded />

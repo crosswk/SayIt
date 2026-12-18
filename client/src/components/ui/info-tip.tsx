@@ -23,8 +23,8 @@ export function InfoTip({ content, label }: { content: ReactNode; label: string 
 /** 页面大标题。原来标题下面都跟一句副标题，现在副标题收进 ⓘ。 */
 export function PageTitle({ title, info }: { title: string; info?: ReactNode }) {
   return (
-    <div className="mb-6 flex items-center gap-2">
-      <h1 className="text-2xl font-bold">{title}</h1>
+    <div className="mb-7 flex items-center gap-2">
+      <h1 className="text-2xl font-semibold">{title}</h1>
       {info && <InfoTip content={info} label={title} />}
     </div>
   )

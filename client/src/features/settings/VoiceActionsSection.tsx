@@ -181,7 +181,7 @@ function PromptEditor({
   const [open, setOpen] = useState(false)
 
   return (
-    <div className="border-t border-border pt-4">
+    <div className="border-t border-border/60 pt-4">
       <div className="flex items-center justify-between gap-3">
         <button
           type="button"
@@ -248,7 +248,7 @@ function ActionDetails({
   const [open, setOpen] = useState(false)
   const shown = open || attention
   return (
-    <div className="mt-2">
+    <div>
       <button
         type="button"
         onClick={() => setOpen(!shown)}
@@ -427,25 +427,25 @@ export default function VoiceActionsSection() {
   }
 
   return (
-    // 放在「键盘快捷键」卡片里，和上面的快捷键行排成同一列
+    // 放在「快捷键」分组面板里，两行各自是面板的直接子元素（面板靠这个画分隔线）
     <>
       {/* ── 语音翻译 ──
           和上面两行同一个形态（左边名称和说明，右边快捷键），右边对齐。没有单独的开关：
-          设了快捷键就是开启，下面出现折叠着的设置；清空快捷键就关闭、整块消失。 */}
-      <div>
-        <ComboShortcutInput
-          value={settings.translateShortcut}
-          comboOnly
-          validate={(value) => checkVoiceActionShortcut(value, 'translate')}
-          onChange={(value) => {
-            update({ translateShortcut: value })
-            void persist(k.translateShortcut, value, { shortcuts: true })
-          }}
-          label={t('voiceActions.translate.title')}
-          description={t('voiceActions.translate.desc')}
-        />
+          设了快捷键就是开启，下面出现折叠着的设置；清空快捷键就关闭、整块消失。
+          按法和语音输入一样：单键 / 鼠标键可以短按开关、也可以按住说；组合键只能短按（没有松开事件）。 */}
+      <ComboShortcutInput
+        layout="row"
+        value={settings.translateShortcut}
+        validate={(value) => checkVoiceActionShortcut(value, 'translate')}
+        onChange={(value) => {
+          update({ translateShortcut: value })
+          void persist(k.translateShortcut, value, { shortcuts: true })
+        }}
+        label={t('voiceActions.translate.title')}
+        description={t('voiceActions.translate.desc')}
+      >
         {settings.translateShortcut && noUsableAi && (
-          <Feedback className="mt-3" tone="warning" message={t('voiceActions.noAi')} />
+          <Feedback tone="warning" message={t('voiceActions.noAi')} />
         )}
         {settings.translateShortcut && (
           <ActionDetails
@@ -487,25 +487,25 @@ export default function VoiceActionsSection() {
             />
           </ActionDetails>
         )}
-      </div>
+      </ComboShortcutInput>
 
       {/* ── 随便问 ──
           和上面两行同一个形态（左边名称和说明，右边快捷键），右边对齐。没有单独的开关：
-          设了快捷键就是开启，下面出现折叠着的设置；清空快捷键就关闭、整块消失。 */}
-      <div>
-        <ComboShortcutInput
-          value={settings.askShortcut}
-          comboOnly
-          validate={(value) => checkVoiceActionShortcut(value, 'ask')}
-          onChange={(value) => {
-            update({ askShortcut: value })
-            void persist(k.askShortcut, value, { shortcuts: true })
-          }}
-          label={t('voiceActions.ask.title')}
-          description={t('voiceActions.ask.desc')}
-        />
+          设了快捷键就是开启，下面出现折叠着的设置；清空快捷键就关闭、整块消失。
+          按法和语音输入一样：单键 / 鼠标键可以短按开关、也可以按住说；组合键只能短按（没有松开事件）。 */}
+      <ComboShortcutInput
+        layout="row"
+        value={settings.askShortcut}
+        validate={(value) => checkVoiceActionShortcut(value, 'ask')}
+        onChange={(value) => {
+          update({ askShortcut: value })
+          void persist(k.askShortcut, value, { shortcuts: true })
+        }}
+        label={t('voiceActions.ask.title')}
+        description={t('voiceActions.ask.desc')}
+      >
         {settings.askShortcut && noUsableAi && (
-          <Feedback className="mt-3" tone="warning" message={t('voiceActions.noAi')} />
+          <Feedback tone="warning" message={t('voiceActions.noAi')} />
         )}
         {settings.askShortcut && (
           <ActionDetails
@@ -620,7 +620,7 @@ export default function VoiceActionsSection() {
             />
           </ActionDetails>
         )}
-      </div>
+      </ComboShortcutInput>
     </>
   )
 }

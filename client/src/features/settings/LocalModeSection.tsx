@@ -4,9 +4,12 @@ import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { open } from '@tauri-apps/plugin-dialog'
-import { FolderOpen, Copy, Check, ChevronDown, HardDrive, Loader2, Info } from 'lucide-react'
-import { Card, CardContent } from '@/components/ui/card'
+import { FolderOpen, Copy, Check, CheckCircle2, ChevronDown, Cpu, Download, HardDrive, Loader2, Info, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { SettingsGroup, SettingsRow } from './SettingsLayout'
+import alibabaCloudLogo from '@/assets/vendors/alibabacloud-color.svg'
+import nvidiaLogo from '@/assets/vendors/nvidia-color.svg'
+import qwenLogo from '@/assets/vendors/qwen-color.svg'
 import { Tooltip } from '@/components/ui/tooltip'
 import { Feedback } from '@/components/ui/feedback'
 import { Segmented } from '@/components/ui/segmented'
@@ -99,6 +102,8 @@ interface GgufDevice {
   /** ggml registry 索引。只用于排序展示，别拿它当持久化标识——驱动更新会让它变。 */
   index: number
   is_gpu: boolean
+  /** 集显。只有集显时「自动」会实测它和 CPU 谁快（Rust 侧 load_fastest_with_igpu）。旧版后端没有这个字段。 */
+  integrated?: boolean
 }
 
 interface GgufDiagnostics {
@@ -144,17 +149,39 @@ function sourceLabel(source: string): string {
   return source === 'HuggingFace Mirror' ? t('local.source.mirror') : source
 }
 
-/** 速度/准确度评级：10 分制细柱状条（无数字），与参数排同一行 */
-function MiniRating({ label, value }: { label: string; value: number }) {
+/**
+ * 速度/准确度评级：10 分制细柱状条（无数字），两条排在同一行。
+ * 两个指标各一种颜色，只为分清是哪个指标，不表示好坏，所以不按分数换色。
+ * 用低饱和的颜色：纯灰分不清（用户 2026-12 先提），亮蓝亮绿又太抢眼（随后又提）。
+ */
+function MiniRating({ label, value, tone }: { label: string; value: number; tone: 'speed' | 'accuracy' }) {
   const pct = Math.max(0, Math.min(100, (value / 10) * 100))
+  const bar = tone === 'speed' ? 'bg-sky-600/45' : 'bg-emerald-600/45'
   return (
-    <span className="inline-flex items-center gap-1.5">
-      <span>{label}</span>
-      <span className="h-1.5 w-14 overflow-hidden rounded-full bg-muted">
-        <span className="block h-full rounded-full bg-foreground/60" style={{ width: `${pct}%` }} />
+    <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[11px] text-muted-foreground">
+      <span className="shrink-0">{label}</span>
+      <span className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-muted">
+        <span className={`block h-full rounded-full ${bar}`} style={{ width: `${pct}%` }} />
       </span>
     </span>
   )
+}
+
+/**
+ * 模型卡左上角的厂商 logo（assets/vendors，来源和许可见那里的 README）。按模型 id 前缀认；
+ * 新加的模型认不出时退回灰色的名字缩写，不会空着。
+ * SenseVoice / Fun-ASR 出自阿里通义实验室（FunAudioLLM），用阿里云的标；Qwen3-ASR 用 Qwen 自己的标。
+ */
+function modelVendor(id: string): { logo: string | null; name: string; mark: string } {
+  const key = id.toLowerCase()
+  if (key.startsWith('qwen')) return { logo: qwenLogo, name: 'Qwen', mark: 'Qw' }
+  if (key.startsWith('sensevoice') || key.startsWith('funasr') || key.startsWith('fun_asr') || key.startsWith('paraformer')) {
+    return { logo: alibabaCloudLogo, name: 'Alibaba', mark: 'Ali' }
+  }
+  if (key.startsWith('parakeet') || key.startsWith('nemotron') || key.startsWith('canary')) {
+    return { logo: nvidiaLogo, name: 'NVIDIA', mark: 'NV' }
+  }
+  return { logo: null, name: id, mark: id.slice(0, 2).toUpperCase() }
 }
 
 function CopyLink({ url, label }: { url: string; label: string }) {
@@ -203,7 +230,7 @@ function OfflineGuideDialog({ models, onClose }: { models: ModelInfo[]; onClose:
         </div>
 
         {/* 源切换 */}
-        <div role="radiogroup" aria-label={t('local.downloadSourceAria')} className="mt-4 flex gap-1 rounded-lg border border-border p-0.5">
+        <div role="radiogroup" aria-label={t('local.downloadSourceAria')} className="mt-4 flex gap-0.5 rounded-lg bg-muted p-0.5">
           {sourceNames.map((name, i) => (
             <button
               key={name}
@@ -212,7 +239,7 @@ function OfflineGuideDialog({ models, onClose }: { models: ModelInfo[]; onClose:
               aria-checked={selectedSource === i}
               onClick={() => setSelectedSource(i)}
               className={`flex-1 rounded-md px-2 py-1.5 text-xs transition-colors ${selectedSource === i
-                ? 'bg-accent font-medium text-foreground'
+                ? 'bg-background font-medium text-foreground shadow-sm'
                 : 'text-muted-foreground hover:text-foreground'
                 }`}
             >
@@ -306,48 +333,45 @@ function ModelsDirSection({ onChanged }: { onChanged: () => void }) {
     }
   }
 
+  // 「高级设置」面板里的一行（原来单独一张卡）。路径占满整行，和麦克风、服务地址一个写法。
   return (
-    <Card>
-      <CardContent className="p-6">
-        <div className="mb-2 flex items-center gap-2">
-          <HardDrive className="h-4 w-4 text-muted-foreground" />
-          <h2 className="text-base font-semibold">{t('local.storageTitle')}</h2>
-          <Tooltip variant="light" content={t('local.storageHelp')}>
-            <Info className="h-3.5 w-3.5 cursor-help text-muted-foreground/50 transition-colors hover:text-muted-foreground" />
+    <div className="py-3">
+      <div className="flex items-center gap-1.5">
+        <p className="text-sm font-medium">{t('local.storageTitle')}</p>
+        <Tooltip variant="light" content={t('local.storageHelp')}>
+          <Info className="h-3.5 w-3.5 cursor-help text-muted-foreground/50 transition-colors hover:text-muted-foreground" />
+        </Tooltip>
+        {info?.is_custom && (
+          <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">{t('local.storageCustom')}</span>
+        )}
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <div className="flex h-8 min-w-[12rem] flex-1 items-center gap-1.5 rounded-md border border-input-border bg-muted/30 pl-2.5 pr-1">
+          <code className="min-w-0 flex-1 select-all truncate text-xs text-muted-foreground" title={info?.current}>
+            {info?.current || t('common.loading')}
+          </code>
+          <Tooltip content={t('local.openDir')}>
+            <button
+              type="button"
+              aria-label={t('local.openDirAria')}
+              onClick={() => void invoke<string>('open_models_folder')}
+              className="shrink-0 rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            >
+              <FolderOpen className="h-3.5 w-3.5" aria-hidden />
+            </button>
           </Tooltip>
         </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex min-w-[12rem] flex-1 items-center gap-1.5 rounded-md bg-muted/30 px-3 py-2">
-            <code className="min-w-0 flex-1 select-all truncate text-xs text-muted-foreground" title={info?.current}>
-              {info?.current || t('common.loading')}
-            </code>
-            {info?.is_custom && (
-              <span className="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">{t('local.storageCustom')}</span>
-            )}
-            <Tooltip content={t('local.openDir')}>
-              <button
-                type="button"
-                aria-label={t('local.openDirAria')}
-                onClick={() => void invoke<string>('open_models_folder')}
-                className="shrink-0 rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-              >
-                <FolderOpen className="h-3.5 w-3.5" aria-hidden />
-              </button>
-            </Tooltip>
-          </div>
-          <Button size="sm" variant="outline" onClick={() => void pickDir()} disabled={busy}>
-            {t('local.changeLocation')}
+        <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => void pickDir()} disabled={busy}>
+          {t('local.changeLocation')}
+        </Button>
+        {info?.is_custom && (
+          <Button size="sm" variant="ghost" className="h-8 text-xs" onClick={requestResetDefault} disabled={busy}>
+            {t('local.restoreDefault')}
           </Button>
-          {info?.is_custom && (
-            <Button size="sm" variant="ghost" onClick={requestResetDefault} disabled={busy}>
-              {t('local.restoreDefault')}
-            </Button>
-          )}
-        </div>
+        )}
+      </div>
 
-        {error && <Feedback className="mt-3" tone="error" message={t('local.dirOpFailed')} detail={error} />}
-      </CardContent>
+      {error && <Feedback className="mt-3" tone="error" message={t('local.dirOpFailed')} detail={error} />}
 
       {pending && (
         <Modal
@@ -372,7 +396,7 @@ function ModelsDirSection({ onChanged }: { onChanged: () => void }) {
           </>
         </Modal>
       )}
-    </Card>
+    </div>
   )
 }
 
@@ -397,6 +421,8 @@ export default function LocalModeSection() {
   // 检测到的 GPU 摘要。选模型时最该知道的就是"这台机器什么水平"，
   // 而这条信息原来只出现在两张卡片之后的「计算后端」里。
   const [gpuSummary, setGpuSummary] = useState<string | null>(null)
+  // 只有集显：不能说「会用 GPU 加速」，集显不一定比 CPU 快，「自动」会实测后选快的（用户 2026-12）
+  const [integratedOnly, setIntegratedOnly] = useState(false)
 
   useEffect(() => {
     void loadData()
@@ -437,10 +463,12 @@ export default function LocalModeSection() {
     try {
       const diag = await invoke<GgufDiagnostics>('gguf_asr_diagnostics')
       const gpus = diag.devices.filter((d) => d.kind !== 'cpu')
+      // 只要名字，不带「（N GB 显存）」：驱动报的名字里常常已经带容量（Intel Arc 140T GPU (16GB)），
+      // 再拼一个就成了「(16GB)（18 GB 显存）」（用户 2026-12 截图）。显存在高级设置里看得到。
       setGpuSummary(gpus.length > 0
-        ? formatList(gpus
-          .map((d) => gpuLabel(d)))
+        ? formatList(gpus.map((d) => cleanDeviceName(d.name)))
         : '')
+      setIntegratedOnly(gpus.length > 0 && gpus.every((d) => d.integrated))
     } catch {
       setGpuSummary(null)
     }
@@ -567,12 +595,28 @@ export default function LocalModeSection() {
     ? downloadSource
     : sourceOptions[0] ?? downloadSource
 
+  const currentModelName = selectedModelId && downloadedIds.has(selectedModelId)
+    ? (availableModels.find((m) => m.id === selectedModelId)?.name || selectedModelId)
+    : ''
+
+  // 原来是一张大卡片里再套一张张模型卡（卡片套卡片）。现在模型卡直接排在分组标题下面，
+  // 下载源和打开目录放到标题右侧，「当前使用 / 显卡」两句话做成组说明。
   return (
     <>
-      <Card>
-        <CardContent className="p-6">
-          <div className="mb-4 flex items-center justify-between gap-3">
-            <h2 className="text-lg font-semibold">{t('local.modelTitle')}</h2>
+      <SettingsGroup
+        icon={Cpu}
+        title={t('local.modelTitle')}
+        bare
+        action={(
+          <div className="flex items-center gap-2">
+            <span id="download-source-label" className="text-xs text-muted-foreground">{t('local.downloadSource')}</span>
+            <Segmented
+              labelledBy="download-source-label"
+              size="sm"
+              value={effectiveSource}
+              options={sourceOptions.map((src) => ({ value: src, label: sourceLabel(src) }))}
+              onChange={(src) => { setDownloadSource(src); void setSetting('localAsr.downloadSource', src) }}
+            />
             <Tooltip content={t('local.openModelDir')}>
               <button
                 type="button"
@@ -584,42 +628,18 @@ export default function LocalModeSection() {
               </button>
             </Tooltip>
           </div>
-
-          {selectedModelId && downloadedIds.has(selectedModelId) && (
-            <p className="mb-2 text-sm text-muted-foreground">
-              {t('local.currentModel', { name: availableModels.find((m) => m.id === selectedModelId)?.name || selectedModelId })}
-            </p>
-          )}
+        )}
+        // 只留一句硬件背景（选模型时要知道这台机器什么水平）。「当前模型」不再写：卡片上已经标了「使用中」。
+        description={gpuSummary !== null
+          ? (gpuSummary
+            ? t(IS_MAC ? 'local.gpuDetectedMac' : integratedOnly ? 'local.igpuDetected' : 'local.gpuDetected', { gpu: gpuSummary })
+            : t('local.noGpu'))
+          : undefined}
+      >
+        <div className="space-y-2.5">
           {selectedModelId && !downloadedIds.has(selectedModelId) && listState === 'ready' && (
-            <Feedback
-              className="mb-3"
-              tone="warning"
-              message={t('local.notDownloadedWarning')}
-            />
+            <Feedback tone="warning" message={t('local.notDownloadedWarning')} />
           )}
-
-          {/* 硬件背景。选模型是这一页最难的决定，而"这台机器什么水平"这条信息
-              原来要往下翻两张卡才看得到。 */}
-          {gpuSummary !== null && (
-            <p className="mb-4 text-xs text-muted-foreground">
-              {gpuSummary
-                ? t(IS_MAC ? 'local.gpuDetectedMac' : 'local.gpuDetected', { gpu: gpuSummary })
-                : t('local.noGpu')}
-            </p>
-          )}
-
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-            <span id="download-source-label" className="text-sm text-muted-foreground">{t('local.downloadSource')}</span>
-            <Segmented
-              labelledBy="download-source-label"
-              size="sm"
-              value={effectiveSource}
-              options={sourceOptions.map((src) => ({ value: src, label: sourceLabel(src) }))}
-              onChange={(src) => { setDownloadSource(src); void setSetting('localAsr.downloadSource', src) }}
-              className="shrink-0 justify-end"
-            />
-          </div>
-
           {listState === 'loading' && (
             <p className="py-4 text-sm text-muted-foreground">{t('local.loadingCatalog')}</p>
           )}
@@ -632,140 +652,174 @@ export default function LocalModeSection() {
             />
           )}
           {listState === 'ready' && availableModels.length === 0 && (
-            <Feedback
-              tone="warning"
-              message={t('local.catalogEmpty')}
-            />
+            <Feedback tone="warning" message={t('local.catalogEmpty')} />
           )}
 
-          <div className="space-y-2">
+          {/* 三列小卡片（用户 2026-12 给的参考样式）：左上角厂商标、名字、一句说明；中间两条评分；
+              底部体积 / 内存 / 语种，右下角一个圆角小按钮。比原来的整行长条信息更集中，一屏能看全。 */}
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {visibleModels.map((model) => {
               const modelName = localModelDisplayName(model)
               const modelDescription = localModelDisplayDescription(model)
               const modelLanguages = localModelDisplayLanguages(model)
               const isDownloaded = downloadedIds.has(model.id)
-              const isSelected = selectedModelId === model.id
+              const isSelected = selectedModelId === model.id && isDownloaded
               const progress = downloading[model.id]
               const isDownloading = progress?.status === 'downloading'
+              const vendor = modelVendor(model.id)
+              const meta = [
+                model.total_size_bytes > 0 ? formatSize(model.total_size_bytes) : '',
+                model.memory_mb ? t('local.memoryUsage', { size: formatMemory(model.memory_mb) }) : '',
+              ].filter(Boolean).join(' · ')
 
               return (
                 <div
                   key={model.id}
-                  className={`flex items-center justify-between rounded-lg border p-3 ${isSelected ? 'border-primary bg-primary/5' : 'border-border'
+                  className={`group flex flex-col rounded-xl border p-3.5 transition-colors ${isSelected
+                    ? 'border-primary/40 bg-primary/5'
+                    : 'border-border bg-card hover:border-foreground/20'
                     }`}
                 >
-                  <div className="flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-medium">{modelName}</span>
-                      {model.recommended && (
-                        <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">{t('local.recommended')}</span>
-                      )}
-                      {isDownloaded && (
-                        <span className="flex items-center gap-1 text-xs text-muted-foreground">
-                          <Check className="h-3 w-3" />{t('local.downloaded')}
-                        </span>
-                      )}
+                  <div className="flex items-start gap-3">
+                    <div
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border bg-background"
+                      title={vendor.name}
+                      aria-hidden
+                    >
+                      {vendor.logo
+                        ? <img src={vendor.logo} alt="" className="h-5 w-5" draggable={false} />
+                        : <span className="text-[11px] font-bold text-muted-foreground">{vendor.mark}</span>}
                     </div>
-                    <p className="mt-0.5 text-xs text-muted-foreground">{modelDescription}</p>
-                    {/* 参数行：评分柱状条 + 下载体积（硬盘图标）+ 内存占用 + 语种，一行小字。
-                        量化档（Q8_0 之类）不展示——普通用户看不懂，文件名里查得到 */}
-                    <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
-                      {model.speed ? <MiniRating label={t('local.speed')} value={model.speed} /> : null}
-                      {model.accuracy ? <MiniRating label={t('local.accuracy')} value={model.accuracy} /> : null}
-                      {model.total_size_bytes > 0 && (
-                        <span className="flex items-center gap-1">
-                          <HardDrive className="h-3 w-3" />
-                          {formatSize(model.total_size_bytes)}
-                        </span>
-                      )}
-                      {model.memory_mb ? (
-                        <><span aria-hidden>·</span><span>{t('local.memoryUsage', { size: formatMemory(model.memory_mb) })}</span></>
-                      ) : null}
-                      {modelLanguages ? (
-                        <><span aria-hidden>·</span><span>{modelLanguages}</span></>
-                      ) : null}
-                    </div>
-                    {isDownloading && progress && (
-                      <div className="mt-2">
-                        <div
-                          role="progressbar"
-                          aria-label={t('local.downloadingAria', { name: modelName })}
-                          aria-valuenow={Math.round(progress.percent)}
-                          aria-valuemin={0}
-                          aria-valuemax={100}
-                          className="h-1.5 w-full overflow-hidden rounded-full bg-muted"
-                        >
-                          <div
-                            className="h-full rounded-full bg-primary transition-all"
-                            style={{ width: `${progress.percent}%` }}
-                          />
-                        </div>
-                        {/* aria-live：下载过去对读屏用户是完全静默的 */}
-                        <p className="mt-1 text-xs text-muted-foreground" aria-live="polite">
-                          {progress.file_count > 1
-                            ? t('local.fileProgress', { index: progress.file_index, count: progress.file_count })
-                            : ''}
-                          {progress.file_name} — {progress.percent.toFixed(1)}%
-                          {progress.total_bytes > 0
-                            ? t('local.downloadProgressBytes', {
-                              downloaded: formatSize(progress.downloaded_bytes),
-                              total: formatSize(progress.total_bytes),
-                            })
-                            : t('local.downloadedBytes', { downloaded: formatSize(progress.downloaded_bytes) })}
-                        </p>
-                      </div>
-                    )}
-                    {/* 下载失败原来只有一行原始异常。而"换个源重试"和"手动下载指引"这两条
-                        降级路径就在同一张卡上，失败信息却不指向任何一个——用户会以为
-                        本地模式不能用。现在直接把两个动作放进错误块里。 */}
-                    {progress?.status === 'failed' && (() => {
-                      const friendly = describeDownloadError(progress.error ?? '')
-                      const hasOtherSource = sourceOptions.some((s) => s !== effectiveSource)
-                      return (
-                        <Feedback
-                          className="mt-2"
-                          tone="error"
-                          message={friendly.message}
-                          detail={friendly.detail}
-                          actions={[
-                            ...(friendly.action === 'switch_source' && hasOtherSource
-                              ? [{
-                                label: t('local.switchSourceRetry', { source: sourceLabel(sourceOptions.find((s) => s !== effectiveSource) ?? '') }),
-                                onClick: () => void retryWithOtherSource(model.id),
-                              }]
-                              : [{ label: t('common.retry'), onClick: () => void handleDownload(model.id) }]),
-                            { label: t('local.manualGuide'), onClick: () => setOfflineGuideOpen(true) },
-                          ]}
-                        />
-                      )
-                    })()}
-                  </div>
-                  <div className="ml-3 flex gap-2">
-                    {isDownloaded ? (
-                      <>
-                        {!isSelected && (
-                          <Button
-                            size="sm" variant="outline"
-                            disabled={preloadingModelId !== ''}
-                            onClick={() => void handleSelectModel(model.id)}
-                          >
-                            {preloadingModelId === model.id ? t('local.loadingModel') : t('local.select')}
-                          </Button>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <p className="min-w-0 truncate text-sm font-medium" title={modelName}>{modelName}</p>
+                        {model.recommended && (
+                          <span className="shrink-0 rounded-full bg-amber-500/10 px-1.5 py-px text-[10px] font-medium text-amber-700 dark:text-amber-400">{t('local.recommended')}</span>
                         )}
-                        <Button size="sm" variant="ghost" onClick={() => setConfirmDeleteId(model.id)}>
-                          {t('common.delete')}
-                        </Button>
-                      </>
-                    ) : (
-                      <Button
-                        size="sm"
-                        onClick={() => void handleDownload(model.id)}
-                        disabled={isDownloading}
-                      >
-                        {isDownloading ? t('local.downloading') : t('local.download')}
-                      </Button>
-                    )}
+                      </div>
+                      <p className="mt-0.5 line-clamp-2 text-xs leading-snug text-muted-foreground" title={modelDescription}>{modelDescription}</p>
+                    </div>
                   </div>
+
+                  {/* 速度、准确度排一行（用户 2026-12：两行太占地方） */}
+                  {(model.speed || model.accuracy) ? (
+                    <div className="mt-3 flex items-center gap-3">
+                      {model.speed ? <MiniRating label={t('local.speed')} value={model.speed} tone="speed" /> : null}
+                      {model.accuracy ? <MiniRating label={t('local.accuracy')} value={model.accuracy} tone="accuracy" /> : null}
+                    </div>
+                  ) : null}
+
+                  <div className="mt-auto flex items-end justify-between gap-2 pt-3">
+                    <div className="min-w-0 text-[11px] leading-snug text-muted-foreground">
+                      {meta && (
+                        <p className="flex items-center gap-1 truncate">
+                          <HardDrive className="h-3 w-3 shrink-0" aria-hidden />
+                          <span className="truncate">{meta}</span>
+                        </p>
+                      )}
+                      {modelLanguages && <p className="truncate" title={modelLanguages}>{modelLanguages}</p>}
+                    </div>
+
+                    {/* 动作：一个圆角小按钮（使用 / 下载），已在用的显示「使用中」、不再给按钮；
+                      删除是次要且危险的操作，收成图标，悬停才显形，点了还有确认框 */}
+                    <div className="flex shrink-0 items-center gap-1">
+                      {isDownloaded && (
+                        <Tooltip content={t('local.deleteModel')}>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(model.id)}
+                            aria-label={t('local.deleteModelAria', { name: modelName })}
+                            className="flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground opacity-0 transition-all hover:bg-destructive/10 hover:text-destructive focus-visible:opacity-100 group-hover:opacity-100"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                          </button>
+                        </Tooltip>
+                      )}
+                      {isSelected ? (
+                        // 浅绿底的小胶囊（用户 2026-12：原来只有一行绿字，不够醒目）
+                        <span className="inline-flex h-7 items-center gap-1 rounded-full bg-success/10 px-2.5 text-xs font-medium text-success-strong">
+                          <CheckCircle2 className="h-3.5 w-3.5" aria-hidden />{t('local.inUse')}
+                        </span>
+                      ) : isDownloaded ? (
+                        <button
+                          type="button"
+                          disabled={preloadingModelId !== ''}
+                          onClick={() => void handleSelectModel(model.id)}
+                          className="inline-flex h-7 items-center rounded-full bg-muted px-3 text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-50"
+                        >
+                          {preloadingModelId === model.id ? t('local.loadingModel') : t('local.select')}
+                        </button>
+                      ) : (
+                        <Tooltip content={t('local.downloadSize', { size: formatSize(model.total_size_bytes) })}>
+                          <button
+                            type="button"
+                            onClick={() => void handleDownload(model.id)}
+                            disabled={isDownloading}
+                            aria-label={t('local.downloadAria', { name: modelName })}
+                            className="flex h-7 w-7 items-center justify-center rounded-full bg-muted text-foreground transition-colors hover:bg-accent disabled:opacity-60"
+                          >
+                            {isDownloading
+                              ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                              : <Download className="h-3.5 w-3.5" aria-hidden />}
+                          </button>
+                        </Tooltip>
+                      )}
+                    </div>
+                  </div>
+
+                  {isDownloading && progress && (
+                    <div className="mt-3">
+                      <div
+                        role="progressbar"
+                        aria-label={t('local.downloadingAria', { name: modelName })}
+                        aria-valuenow={Math.round(progress.percent)}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        className="h-1 w-full overflow-hidden rounded-full bg-muted"
+                      >
+                        <div
+                          className="h-full rounded-full bg-primary transition-all"
+                          style={{ width: `${progress.percent}%` }}
+                        />
+                      </div>
+                      {/* aria-live：下载过去对读屏用户是完全静默的 */}
+                      <p className="mt-1 truncate text-[11px] text-muted-foreground" aria-live="polite">
+                        {progress.file_count > 1
+                          ? t('local.fileProgress', { index: progress.file_index, count: progress.file_count })
+                          : ''}
+                        {progress.percent.toFixed(1)}%
+                        {progress.total_bytes > 0
+                          ? t('local.downloadProgressBytes', {
+                            downloaded: formatSize(progress.downloaded_bytes),
+                            total: formatSize(progress.total_bytes),
+                          })
+                          : t('local.downloadedBytes', { downloaded: formatSize(progress.downloaded_bytes) })}
+                      </p>
+                    </div>
+                  )}
+                  {/* 下载失败直接把「换个源重试」和「手动下载指引」两条降级路径放进错误块里，
+                    否则用户会以为本地模式不能用。 */}
+                  {progress?.status === 'failed' && (() => {
+                    const friendly = describeDownloadError(progress.error ?? '')
+                    const hasOtherSource = sourceOptions.some((s) => s !== effectiveSource)
+                    return (
+                      <Feedback
+                        className="mt-3"
+                        tone="error"
+                        message={friendly.message}
+                        detail={friendly.detail}
+                        actions={[
+                          ...(friendly.action === 'switch_source' && hasOtherSource
+                            ? [{
+                              label: t('local.switchSourceRetry', { source: sourceLabel(sourceOptions.find((s) => s !== effectiveSource) ?? '') }),
+                              onClick: () => void retryWithOtherSource(model.id),
+                            }]
+                            : [{ label: t('common.retry'), onClick: () => void handleDownload(model.id) }]),
+                          { label: t('local.manualGuide'), onClick: () => setOfflineGuideOpen(true) },
+                        ]}
+                      />
+                    )
+                  })()}
                 </div>
               )
             })}
@@ -773,21 +827,17 @@ export default function LocalModeSection() {
 
           {/* 加载一个模型要读完整个权重文件再预热一次推理，大模型几十秒也正常。
               原来这段只让按钮变灰，界面看起来就是卡死了 —— 0.1.4 有用户因此强杀了进程。
-              所以这条必须显眼：配色沿用 Feedback 的 warning/error 写法（5% 底 + 25% 描边
-              + strong 图标色），但**用不停转的图标承担"还在动"的信息** —— 静态色块
-              说不出"没卡住"，转圈能。不用绿色：绿在这套配色里代表"成功/已完成"，
-              加载中打绿灯会让人以为已经好了。
-              role=status + aria-live：这条状态对读屏用户否则完全静默。 */}
+              所以这条必须显眼，并且**用不停转的图标承担"还在动"的信息**。不用绿色：
+              绿在这套配色里代表"成功/已完成"。role=status + aria-live：否则对读屏用户完全静默。 */}
           {preloadingModelId && (
             <div
               role="status"
               aria-live="polite"
-              className="mt-3 flex items-start gap-2 rounded-md border border-info/25 bg-info/5 px-3 py-2.5"
+              className="flex items-start gap-2 rounded-xl border border-info/25 bg-info/5 px-3.5 py-2.5"
             >
               <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-info-strong" aria-hidden />
               <p className="text-sm leading-relaxed text-foreground">
-                {/* 显式 {' '}：两个表达式之间的换行会被 JSX 整个吃掉，
-                    英文下就会粘成 "…Loading" 这种没有空格的样子 */}
+                {/* 显式 {' '}：两个表达式之间的换行会被 JSX 整个吃掉 */}
                 {t('local.preloading', { name: availableModels.find((m) => m.id === preloadingModelId)?.name || preloadingModelId })}
                 {' '}
                 {t('local.preloadingNote')}
@@ -796,29 +846,32 @@ export default function LocalModeSection() {
           )}
 
           {/* 更多模型：小众需求（更多语种 / 中间量化档）折叠收纳 */}
-          {moreModels.length > 0 && (
-            <button
-              type="button"
-              aria-expanded={showMore}
-              onClick={() => setShowMore(!showMore)}
-              className="mt-3 flex w-full items-center justify-center gap-1 rounded-md border border-dashed border-border py-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-            >
-              {showMore ? t('common.collapse') : t('local.moreModels', { count: moreModels.length })}
-              <ChevronDown className={`h-3.5 w-3.5 transition-transform ${showMore ? 'rotate-180' : ''}`} aria-hidden />
-            </button>
+          {(moreModels.length > 0 || availableModels.length > 0) && (
+            <div className="flex flex-wrap items-center justify-between gap-3 px-1 pt-1">
+              {moreModels.length > 0 ? (
+                <button
+                  type="button"
+                  aria-expanded={showMore}
+                  onClick={() => setShowMore(!showMore)}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+                >
+                  {showMore ? t('common.collapse') : t('local.moreModels', { count: moreModels.length })}
+                  <ChevronDown className={`h-3.5 w-3.5 transition-transform ${showMore ? 'rotate-180' : ''}`} aria-hidden />
+                </button>
+              ) : <span />}
+              {availableModels.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setOfflineGuideOpen(true)}
+                  className="text-xs text-muted-foreground underline decoration-muted-foreground/40 underline-offset-2 transition-colors hover:text-foreground hover:decoration-foreground/60"
+                >
+                  {t('local.slowDownloadHint')}
+                </button>
+              )}
+            </div>
           )}
-
-          {availableModels.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setOfflineGuideOpen(true)}
-              className="mt-3 text-xs text-muted-foreground underline decoration-muted-foreground/40 underline-offset-2 transition-colors hover:text-foreground hover:decoration-foreground/60"
-            >
-              {t('local.slowDownloadHint')}
-            </button>
-          )}
-        </CardContent>
-      </Card>
+        </div>
+      </SettingsGroup>
 
       {offlineGuideOpen && (
         <OfflineGuideDialog models={availableModels} onClose={() => setOfflineGuideOpen(false)} />
@@ -888,8 +941,10 @@ export function LocalModeAdvancedSection() {
 
   const gpuDevices = devices.filter((d) => d.is_gpu)
   const hasGpu = gpuDevices.length > 0
+  const integratedOnly = hasGpu && gpuDevices.every((d) => d.integrated)
+  // 只要名字：驱动报的名字常常已带容量，再拼显存就成了「(16GB)（18 GB 显存）」。显存留给多卡时的下拉框（gpuLabel）
   const gpuSummary = formatList(gpuDevices
-    .map((d) => gpuLabel(d)))
+    .map((d) => cleanDeviceName(d.name)))
 
   /** 只有真的有多张显卡才给这个选择器。单卡机器上它永远只有一个有意义的值，
    *  摆在设置里只是多一个要读懂的东西。CPU 后端下也藏起来——那时它不起作用。 */
@@ -938,137 +993,140 @@ export function LocalModeAdvancedSection() {
     } catch { /* 重启后仍会从持久化设置读取；即时更新失败不影响识别 */ }
   }
 
+  // 四项原来各占一张卡，现在是「高级设置」面板里的四行（VoiceEnginePage 用 SettingsCollapsibleGroup 包着）。
+  // 控件统一成右侧一列的下拉框（SETTINGS_CONTROL_CLASS），不再一行一种分段按钮。
+  const backendReady = diagnosticsState === 'ready' && hasGpu
   return (
     <>
-      <Card>
-        <CardContent className="p-6">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="min-w-0">
-              <h2 id="local-language-heading" className="text-lg font-semibold">{t('local.languageTitle')}</h2>
-              <p className="mt-2 text-xs text-muted-foreground">{t('local.languageNote')}</p>
-            </div>
-            <Segmented
-              labelledBy="local-language-heading"
-              value={asrLanguage}
-              options={[
-                { value: 'auto', label: t('common.auto') },
-                { value: 'zh', label: t('local.lang.zh') },
-                { value: 'en', label: t('local.lang.en') },
-              ]}
-              onChange={(value) => { setAsrLanguage(value); void setSetting('localAsr.language', value) }}
-              className="shrink-0 justify-end"
-            />
-          </div>
-        </CardContent>
-      </Card>
+      <SettingsRow
+        titleId="local-language-heading"
+        title={t('local.languageTitle')}
+        description={t('local.languageNote')}
+        wideControl
+        control={(
+          <Select
+            size="sm"
+            menuAlign="end"
+            labelledBy="local-language-heading"
+            value={asrLanguage}
+            options={[
+              { value: 'auto', label: t('common.auto') },
+              { value: 'zh', label: t('local.lang.zh') },
+              { value: 'en', label: t('local.lang.en') },
+            ]}
+            onChange={(value) => { setAsrLanguage(value); void setSetting('localAsr.language', value) }}
+            className="w-full"
+          />
+        )}
+      />
 
-      <Card>
-        <CardContent className="p-6">
-          <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex min-w-0 items-center gap-3">
-              <h2 id="accelerator-heading" className="text-lg font-semibold">{t('local.backendTitle')}</h2>
-              <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-1 text-xs ${diagnosticsState === 'ready' && hasGpu
-                ? 'border-success/30 bg-success/10 text-success-strong'
-                : 'border-border bg-muted/40 text-muted-foreground'
-                }`}>
-                <span className={`h-1.5 w-1.5 rounded-full ${diagnosticsState === 'ready' && hasGpu ? 'bg-success' : 'bg-muted-foreground'}`} aria-hidden />
-                {diagnosticsState === 'loading' ? t('local.backendChecking') : diagnosticsState === 'error' ? t('local.backendCheckFailed') : hasGpu ? t('local.backendGpuReady') : t('local.backendCpuOnly')}
+      <SettingsRow
+        titleId="accelerator-heading"
+        // 原来标题旁有个绿色「GPU 已检测」胶囊，用户 2026-12 嫌太醒目；状态已经写在说明里了
+        title={t('local.backendTitle')}
+        // 只显示一行：GPU 就绪时说「用的是哪张卡 / 哪个后端」，否则说该怎么选。原来两行都显示，用户 2026-12 嫌说明太多
+        description={(
+          <>
+            {backendReady && (
+              <span className="block">
+                {gpuSummary}
+                {/* 加载中就说加载中：后端是在模型加载时才绑定的，这期间 currentBackend
+                    一定是空，原来这里会什么都不显示，看着像检测失败。
+                    多显卡机器上报设备名而不是后端名——那时用户真正想确认的是
+                    "用的是哪张卡"，而 currentDevice 是实际绑定结果（可能与所选不同）。 */}
+                {loadingModel
+                  ? t('local.backendLoadingModel')
+                  : showGpuPicker && currentDevice
+                    ? t('local.backendCurrentDevice', { device: cleanDeviceName(currentDevice) })
+                    // 只有集显 + 自动：说清是实测后选的，不然用户看到「当前用 CPU」会以为没检测到显卡
+                    : integratedOnly && accelerator === 'auto' && currentBackend
+                      ? t(currentBackend.toLowerCase().includes('cpu') ? 'local.backendIgpuPickedCpu' : 'local.backendIgpuPickedGpu')
+                      : currentBackend
+                        ? t('local.backendCurrent', { backend: currentBackend.toUpperCase() })
+                        : ''}
               </span>
-            </div>
-            <Segmented
-              labelledBy="accelerator-heading"
-              value={accelerator}
+            )}
+            {!backendReady && (
+              <span className="block">
+                {diagnosticsState === 'loading'
+                  ? t('local.backendHintLoading')
+                  : diagnosticsState === 'error'
+                    ? t('local.backendHintError')
+                    : t('local.backendHintCpu')}
+              </span>
+            )}
+          </>
+        )}
+        wideControl
+        control={(
+          <Select
+            size="sm"
+            menuAlign="end"
+            labelledBy="accelerator-heading"
+            value={accelerator}
+            disabled={rebinding}
+            options={[
+              { value: 'auto', label: t('common.auto') },
+              { value: 'gpu', label: 'GPU' },
+              { value: 'cpu', label: 'CPU' },
+            ]}
+            onChange={(value) => void handleSelectAccelerator(value)}
+            className="w-full"
+          />
+        )}
+      />
+
+      {/* 多显卡才出现。单卡机器上这个下拉只有一个有意义的值，摆出来纯属噪音。 */}
+      {showGpuPicker && (
+        <SettingsRow
+          titleId="gpu-device-heading"
+          title={t('local.gpuDeviceTitle')}
+          description={t('local.gpuDeviceHint')}
+          wideControl
+          control={(
+            <Select
+              size="sm"
+              menuAlign="end"
+              labelledBy="gpu-device-heading"
+              value={gpuDevice}
               disabled={rebinding}
+              onChange={(value) => void handleSelectGpuDevice(value)}
               options={[
-                { value: 'auto', label: t('common.auto') },
-                { value: 'gpu', label: 'GPU' },
-                { value: 'cpu', label: 'CPU' },
+                { value: '', label: t('local.gpuDeviceAuto') },
+                ...gpuDevices.map((d) => ({
+                  value: d.id,
+                  label: gpuLabel(d),
+                })),
               ]}
-              onChange={(value) => void handleSelectAccelerator(value)}
-              className="shrink-0 justify-end"
+              className="w-full"
             />
-          </div>
-          {diagnosticsState === 'ready' && hasGpu && (
-            <p className="mt-2 text-xs text-muted-foreground">
-              {gpuSummary}
-              {/* 加载中就说加载中：后端是在模型加载时才绑定的，这期间 currentBackend
-                  一定是空，原来这里会什么都不显示，看着像检测失败。
-                  多显卡机器上报设备名而不是后端名——那时用户真正想确认的是
-                  "用的是哪张卡"，而 currentDevice 是实际绑定结果（可能与所选不同）。 */}
-              {loadingModel
-                ? t('local.backendLoadingModel')
-                : showGpuPicker && currentDevice
-                  ? t('local.backendCurrentDevice', { device: cleanDeviceName(currentDevice) })
-                  : currentBackend
-                    ? t('local.backendCurrent', { backend: currentBackend.toUpperCase() })
-                    : ''}
-            </p>
           )}
-          <p className="mt-1.5 text-xs text-muted-foreground">
-            {diagnosticsState === 'loading'
-              ? t('local.backendHintLoading')
-              : diagnosticsState === 'error'
-                ? t('local.backendHintError')
-                : hasGpu
-                  ? t('local.backendHintGpu')
-                  : t('local.backendHintCpu')}
-          </p>
+        />
+      )}
 
-          {/* 多显卡才出现。单卡机器上这个下拉只有一个有意义的值，摆出来纯属噪音。 */}
-          {showGpuPicker && (
-            <div className="mt-4 border-t border-border pt-4">
-              <label id="gpu-device-heading" className="mb-2 block text-sm text-foreground">
-                {t('local.gpuDeviceTitle')}
-              </label>
-              <Select
-                labelledBy="gpu-device-heading"
-                value={gpuDevice}
-                disabled={rebinding}
-                onChange={(value) => void handleSelectGpuDevice(value)}
-                options={[
-                  { value: '', label: t('local.gpuDeviceAuto') },
-                  ...gpuDevices.map((d) => ({
-                    value: d.id,
-                    label: gpuLabel(d),
-                  })),
-                ]}
-                className="sm:max-w-md"
-              />
-              <p className="mt-2 text-xs text-muted-foreground">{t('local.gpuDeviceHint')}</p>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardContent className="p-6">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="min-w-0">
-              <h2 id="unload-idle-heading" className="text-lg font-semibold">{t('local.unloadTitle')}</h2>
-              <p className="mt-1 text-xs text-muted-foreground">{t('local.unloadDesc')}</p>
-              <p className="mt-2 text-xs text-muted-foreground">
-                {unloadIdleMinutes === 0
-                  ? t('local.unloadNever')
-                  : t('local.unloadAfter', {
-                    duration: unloadIdleMinutes === 60 ? t('local.unload.1h') : t('local.minutes', { count: unloadIdleMinutes }),
-                  })}
-              </p>
-            </div>
-            <Segmented
-              labelledBy="unload-idle-heading"
-              value={unloadIdleMinutes}
-              options={[
-                { value: 0, label: t('local.unload.never') },
-                { value: 10, label: t('local.unload.10m') },
-                { value: 30, label: t('local.unload.30m') },
-                { value: 60, label: t('local.unload.1h') },
-              ]}
-              onChange={(value) => void handleSelectUnloadIdle(value)}
-              className="shrink-0 justify-end"
-            />
-          </div>
-        </CardContent>
-      </Card>
+      <SettingsRow
+        titleId="unload-idle-heading"
+        title={t('local.unloadTitle')}
+        // 原来下面还有一行「当前：……」复述下拉框里选的值，删了：右边的下拉框已经写着
+        description={t('local.unloadDesc')}
+        wideControl
+        control={(
+          <Select
+            size="sm"
+            menuAlign="end"
+            labelledBy="unload-idle-heading"
+            value={String(unloadIdleMinutes)}
+            options={[
+              { value: '0', label: t('local.unload.never') },
+              { value: '10', label: t('local.unload.10m') },
+              { value: '30', label: t('local.unload.30m') },
+              { value: '60', label: t('local.unload.1h') },
+            ]}
+            onChange={(value) => void handleSelectUnloadIdle(Number(value))}
+            className="w-full"
+          />
+        )}
+      />
 
       <ModelsDirSection onChanged={() => window.dispatchEvent(new Event(MODELS_DIR_CHANGED_EVENT))} />
     </>

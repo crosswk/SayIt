@@ -1,10 +1,10 @@
 // 文本格式规范开关 — 不依赖 AI 的客户端文本处理
 
 import { useEffect, useRef, useState } from 'react'
+import { AlignLeft } from 'lucide-react'
 import { Switch } from '@/components/ui/switch'
-import { Card, CardContent } from '@/components/ui/card'
 import { InfoTip } from '@/components/ui/info-tip'
-import { cn } from '@/lib/utils'
+import { SettingsGroup, SettingsRow } from '@/features/settings/SettingsLayout'
 import {
   getTextPostProcessOptions,
   saveTextPostProcessOptions,
@@ -101,53 +101,50 @@ export default function TextFormatSection() {
   const isInert = (key: keyof TextPostProcessOptions) =>
     aiReady && aiEnabled && !APPLIES_WITH_AI[key]
 
+  // 和设置页同一套分组 + 行（SettingsLayout），不再是卡片（用户 2026-12：热词页还都是卡片）。
+  // 组说明讲清生效条件：这几项是"没有 AI 时我们自己做的排版兜底"。开了 AI 整理，
+  // 排版就归 AI 管，置灰的项不生效——两边都做会互相打架。文本替换不在此列。
   return (
-    // 卡片样式与其他页统一（原来是小一号标题 + 分隔线头部，边距也不同）；开关放在右侧，和全软件一致
-    <Card className="mb-6">
-      <CardContent className="p-6">
-        <h2 className="text-lg font-semibold">{t('textFormat.title')}</h2>
-        {/* 说清生效条件：这几项是"没有 AI 时我们自己做的排版兜底"。开了 AI 整理，
-            排版就归 AI 管，置灰的项不生效——两边都做会互相打架。文本替换不在此列，见热词页的「文本替换」。
-            AI 开着时换成一句更直接的话，并指出去哪表达同样的诉求（输出约束在 AI 整理页）。 */}
-        <p className="mt-1 text-xs text-muted-foreground">
-          {aiReady && aiEnabled ? t('textFormat.descAiOn') : t('textFormat.desc')}
-        </p>
-      <div className="mt-2 divide-y divide-border">
-        {/* 变量名从 t 改成 def：t 现在是翻译函数，同名会被遮蔽掉 */}
-        {TOGGLES.map((def) => {
-          const inert = isInert(def.key)
-          return (
-            <div key={def.key} className="flex items-center justify-between gap-4 py-3">
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <span className={cn('text-sm font-medium', inert && 'text-muted-foreground')}>
-                    {t(def.titleKey)}
-                  </span>
-                  {/* aiNote 只加在"确实会被 AI 接管"的项上；穿透 AI 的项不该声称自己会失效。
-                      AI 已经开着时也不重复——下面那句已经说了。 */}
-                  <InfoTip
-                    content={`${t(def.detailKey)}${!APPLIES_WITH_AI[def.key] && !inert ? t('textFormat.aiNote') : ''}`}
-                    label={t(def.titleKey)}
-                  />
-                </div>
-                {/* 不生效时把说明换成原因，而不是再加一段文字：原因就落在用户此刻正在看的位置。 */}
-                <p className={cn('text-xs', inert ? 'italic text-muted-foreground/70' : 'text-muted-foreground')}>
-                  {inert ? t('textFormat.inertByAi') : t(def.hintKey)}
-                </p>
-              </div>
+    <SettingsGroup
+      icon={AlignLeft}
+      title={t('textFormat.title')}
+      description={aiReady && aiEnabled ? t('textFormat.descAiOn') : t('textFormat.desc')}
+    >
+      {/* 变量名从 t 改成 def：t 现在是翻译函数，同名会被遮蔽掉 */}
+      {TOGGLES.map((def) => {
+        const inert = isInert(def.key)
+        const labelId = `text-format-${def.key}`
+        return (
+          <SettingsRow
+            key={def.key}
+            titleId={labelId}
+            muted={inert}
+            title={(
+              <span className="inline-flex items-center gap-1.5">
+                {t(def.titleKey)}
+                {/* aiNote 只加在"确实会被 AI 接管"的项上；穿透 AI 的项不该声称自己会失效。
+                    AI 已经开着时也不重复——组说明已经说了。 */}
+                <InfoTip
+                  content={`${t(def.detailKey)}${!APPLIES_WITH_AI[def.key] && !inert ? t('textFormat.aiNote') : ''}`}
+                  label={t(def.titleKey)}
+                />
+              </span>
+            )}
+            // 不生效时把说明换成原因，而不是再加一段文字：原因就落在用户此刻正在看的位置。
+            description={inert ? <span className="italic">{t('textFormat.inertByAi')}</span> : t(def.hintKey)}
+            control={(
               <Switch
                 checked={opts[def.key]}
                 onChange={() => toggle(def.key)}
                 disabled={inert}
+                labelledBy={labelId}
                 noAnimation={!animate}
                 hidden={!ready}
-                className="shrink-0"
               />
-            </div>
-          )
-        })}
-      </div>
-      </CardContent>
-    </Card>
+            )}
+          />
+        )
+      })}
+    </SettingsGroup>
   )
 }

@@ -613,8 +613,16 @@ fn main() {
     let ptt_str = defaults::SHORTCUT_PTT.to_string();
     let hf_setting_val = storage.get("shortcutHandsFree", None);
     let hf_str = hf_setting_val.as_str().unwrap_or(defaults::SHORTCUT_HANDS_FREE).to_string();
+    // 「AI 整理快捷键」0.2.8 起去掉了（用户 2026-12 定：标题栏和托盘里都有 AI 整理开关，用不着再占一个键）。
+    // 和上面的按住说话键同样处理：存量值清掉、运行时不再读，否则会留下一个界面上看不见、却仍然生效的键。
     let ai_toggle_setting_val = storage.get("shortcutToggleAi", None);
-    let ai_toggle_str = ai_toggle_setting_val.as_str().unwrap_or(defaults::SHORTCUT_TOGGLE_AI).to_string();
+    if ai_toggle_setting_val.as_str().is_some_and(|s| !s.is_empty()) {
+        match storage.set("shortcutToggleAi", &serde_json::json!("")) {
+            Ok(()) => log::info!("AI cleanup shortcut removed: cleared stored shortcut {:?}", ai_toggle_setting_val),
+            Err(e) => log::warn!("AI cleanup shortcut removed: could not clear stored shortcut: {}", e),
+        }
+    }
+    let ai_toggle_str = defaults::SHORTCUT_TOGGLE_AI.to_string();
     log::info!("PTT setting from DB: raw={:?} parsed={:?}", ptt_setting_val, ptt_str);
     log::info!("HF setting from DB: raw={:?} parsed={:?}", hf_setting_val, hf_str);
 

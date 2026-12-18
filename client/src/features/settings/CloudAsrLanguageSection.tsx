@@ -5,8 +5,8 @@
 // 当前服务不支持时就在下面说一句「会自动识别」，而不是让人以为设了就生效。
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
-import { Card, CardContent } from '@/components/ui/card'
 import { InfoTip } from '@/components/ui/info-tip'
+import { SettingsPanel, SettingsRow } from './SettingsLayout'
 import { Select, type SelectOption } from '@/components/ui/select'
 import { getLocale } from '@/i18n'
 import { useT } from '@/i18n/useT'
@@ -54,25 +54,31 @@ export default function CloudAsrLanguageSection() {
 
   const unsupported = language !== 'auto' && provider !== '' && !supportsCloudAsrLanguage(provider)
 
+  // 下拉框对左边整列垂直居中（SettingsRow 的 items-center）。「不支持」的提示必须放在左列里、做成一行字：
+  // 原来是放在整行下方的提示框，卡片变高而下拉框只对上面两行居中，看着就飘在卡片上半截；
+  // 改成和标题行顶对齐更糟（离下面的说明更远）。两种都截图对比过。
   return (
-    <Card>
-      <CardContent className="p-6">
-        {/* 下拉框对左边整列垂直居中。「不支持」的提示必须放在左列里、做成一行字：
-            原来是放在整行下方的提示框，卡片变高而下拉框只对上面两行居中，看着就飘在卡片上半截；
-            改成和标题行顶对齐更糟（离下面的说明更远）。两种都截图对比过。 */}
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <h2 id="cloud-asr-language-heading" className="text-lg font-semibold">{t('cloudAsrLanguage.title')}</h2>
-              <InfoTip content={t('cloudAsrLanguage.help')} label={t('cloudAsrLanguage.title')} />
-            </div>
-            <p className="mt-1 text-xs text-muted-foreground">{t('cloudAsrLanguage.desc')}</p>
+    <SettingsPanel>
+      <SettingsRow
+        titleId="cloud-asr-language-heading"
+        title={(
+          <span className="inline-flex items-center gap-1.5">
+            {t('cloudAsrLanguage.title')}
+            <InfoTip content={t('cloudAsrLanguage.help')} label={t('cloudAsrLanguage.title')} />
+          </span>
+        )}
+        description={(
+          <>
+            <span>{t('cloudAsrLanguage.desc')}</span>
             {unsupported && (
-              <p className="mt-1.5 text-xs text-amber-600 dark:text-amber-500">
+              <span className="mt-1 block text-amber-600 dark:text-amber-500">
                 {t('cloudAsrLanguage.unsupported', { name: modeStatus.detail || provider })}
-              </p>
+              </span>
             )}
-          </div>
+          </>
+        )}
+        wideControl
+        control={(
           <Select
             size="sm"
             menuAlign="end"
@@ -83,11 +89,10 @@ export default function CloudAsrLanguageSection() {
               setLanguage(value)
               void setSetting('cloudAsr.language', value).then(() => refreshRecorderSettings())
             }}
-            // 语种名最长也就「Macedonian」这个量级；列表按内容撑开（menuAlign="end"），触发器不用宽
-            className="w-32 shrink-0"
+            className="w-full"
           />
-        </div>
-      </CardContent>
-    </Card>
+        )}
+      />
+    </SettingsPanel>
   )
 }

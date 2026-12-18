@@ -107,12 +107,11 @@ export default function Home() {
     { icon: Type, label: t('home.statSpeed'), value: `${avgWordsPerMin}`, extraValue: null, unit: t('home.unitCharsPerMinute'), extraUnit: null },
   ]
 
-  const isNewUser = stats.totalDurationSec === 0 && stats.totalChars === 0
 
   return (
     <div className="max-w-4xl mx-auto">
-      <h1 className="mb-4 text-2xl font-bold">{t('home.title')}</h1>
-      <p className="mb-8 text-sm text-muted-foreground">
+      <h1 className="mb-2 text-2xl font-semibold">{t('home.title')}</h1>
+      <p className="mb-7 text-sm text-muted-foreground">
         <WithKeyChip
           template={t('home.subtitle')}
           keyLabel={handsFreeKeyLabel}
@@ -126,28 +125,19 @@ export default function Home() {
       <ServerAiBanner />
       <NoticeBanner />
 
-      {isNewUser && (
-        <div className="mb-6 rounded-xl border border-border bg-muted/30 px-5 py-5 text-center">
-          <p className="text-sm text-muted-foreground">
-            <WithKeyChip
-              template={t('home.newUserHint')}
-              keyLabel={handsFreeKeyLabel}
-              chipClassName="px-1.5 py-0.5 text-muted-foreground bg-secondary border border-border rounded text-xs"
-            />
-          </p>
-        </div>
-      )}
+      {/* 新用户原来在这里还有一张提示卡，和标题下那句说的是同一件事，
+          一屏写两遍（2026-12 排查时发现），删掉了。标题下那句对所有人都在。 */}
 
       <div className="grid grid-cols-2 gap-4">
         {cards.map(({ icon: Icon, label, value, extraValue, unit, extraUnit }) => (
           <Card key={label}>
-            <CardContent className="flex items-center gap-4 p-6">
-              <div className="rounded-lg bg-secondary p-3">
-                <Icon className="h-5 w-5 text-muted-foreground" />
+            <CardContent className="flex items-center gap-4 p-5">
+              <div className="rounded-lg bg-secondary p-2.5">
+                <Icon className="h-5 w-5 text-muted-foreground" strokeWidth={1.75} />
               </div>
               <div>
-                <p className="text-sm text-muted-foreground">{label}</p>
-                <p className="text-2xl font-bold">
+                <p className="text-xs text-muted-foreground">{label}</p>
+                <p className="text-2xl font-semibold leading-8 tabular-nums">
                   {value} <span className="text-sm font-normal text-muted-foreground">{unit}</span>
                   {extraValue && (
                     <>

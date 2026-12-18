@@ -3,8 +3,8 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { Play, Pause } from 'lucide-react'
-import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
+import { SettingsRow } from './SettingsLayout'
 import { Feedback } from '@/components/ui/feedback'
 import { getSetting } from '@/services/store'
 import { getEngineDraftDirty, subscribeEngineDraft } from '@/stores/engineDraft'
@@ -202,70 +202,65 @@ export default function AsrTestSection({ workMode }: { workMode: WorkMode }) {
     }
   }
 
+  // 这块只测 ASR。服务器模式下请求里写着 disable_ai: true，本地和云 API 也不经过 AI 整理——
+  // 原来界面上还渲染一个恒为 0 的「LLM 0ms」，会让人以为 AI 整理坏了。现在把范围说清，并不再展示那个假字段。
+  // 两个按钮和设置页一样占右侧那一列（h-8 / 12px）。
+  // 上面不画线（用户 2026-12）：它跟在引擎配置后面，靠组间距隔开就够了
   return (
-    <Card>
-      <CardContent className="p-6">
-        {/* flex-wrap：最小窗口下标题 + 两个按钮挤一行会溢出 */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0">
-            <h2 className="text-lg font-semibold">{t('asrTest.title')}</h2>
-            {/* 这张卡只测 ASR。服务器模式下请求里写着 disable_ai: true，本地和云 API 也
-                不经过 AI 整理——原来界面上还渲染一个恒为 0 的「LLM 0ms」，会让人以为
-                AI 整理坏了。现在把范围说清，并不再展示那个假字段。 */}
-            <p className="mt-1 text-xs text-muted-foreground">
-              {t('asrTest.desc')}
-            </p>
-          </div>
-          <div className="flex shrink-0 gap-2">
-            <Button size="sm" variant="outline" className="gap-1.5" onClick={() => void handlePlay()}>
+    <div>
+      <SettingsRow
+        title={t('asrTest.title')}
+        description={t('asrTest.desc')}
+        control={(
+          <div className="flex items-center gap-2">
+            <Button size="sm" variant="outline" className="h-7 gap-1.5 px-2.5 text-xs" onClick={() => void handlePlay()}>
               {playing ? <Pause className="h-3.5 w-3.5" aria-hidden /> : <Play className="h-3.5 w-3.5" aria-hidden />}
               {playing ? t('asrTest.pause') : t('asrTest.play')}
             </Button>
             <Button
               size="sm"
               variant="outline"
+              className="h-7 px-2.5 text-xs"
               onClick={() => void handleTest()}
               disabled={testing || draftDirty}
             >
               {testing ? t('asrTest.testing') : t('asrTest.start')}
             </Button>
           </div>
-        </div>
-
-        {/* 测试读的是已保存的配置。粘完密钥直接点测试必然失败，用户会误判成"密钥是坏的"。 */}
-        {draftDirty && (
-          <Feedback
-            className="mt-4"
-            tone="warning"
-            message={t('asrTest.unsavedWarning')}
-          />
         )}
+      >
+        {(draftDirty || error || result) ? <div className="space-y-3">
 
-        {error && (
-          <Feedback
-            className="mt-4"
-            tone="error"
-            message={t('asrTest.failed', { message: error.message })}
-            detail={error.detail}
-            actions={[{ label: t('common.retry'), onClick: () => void handleTest(), disabled: testing }]}
-          />
-        )}
+          {/* 测试读的是已保存的配置。粘完密钥直接点测试必然失败，用户会误判成"密钥是坏的"。 */}
+          {draftDirty && (
+            <Feedback tone="warning" message={t('asrTest.unsavedWarning')} />
+          )}
 
-        {result && (
-          <div className="mt-4 rounded-lg border border-border bg-muted/30 p-3">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-              <span className="rounded bg-primary/10 px-2 py-0.5 text-primary">
-                {t(result.mode === 'local' ? 'asrTest.modeLocal' : result.mode === 'cloud_api' ? 'asrTest.modeCloudApi' : 'asrTest.modeServer')}
-              </span>
-              <span className="rounded bg-muted px-2 py-0.5">{result.mode === 'server' ? t('asrTest.serverModel') : result.model}</span>
-              <span>{t('asrTest.audioLen', { sec: result.audioDurationSec.toFixed(1) })}</span>
-              <span>{t('asrTest.elapsed', { ms: result.asrMs })}</span>
+          {error && (
+            <Feedback
+              tone="error"
+              message={t('asrTest.failed', { message: error.message })}
+              detail={error.detail}
+              actions={[{ label: t('common.retry'), onClick: () => void handleTest(), disabled: testing }]}
+            />
+          )}
+
+          {result && (
+            <div className="rounded-lg border border-border bg-muted/30 p-3">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                <span className="rounded bg-primary/10 px-2 py-0.5 text-primary">
+                  {t(result.mode === 'local' ? 'asrTest.modeLocal' : result.mode === 'cloud_api' ? 'asrTest.modeCloudApi' : 'asrTest.modeServer')}
+                </span>
+                <span className="rounded bg-muted px-2 py-0.5">{result.mode === 'server' ? t('asrTest.serverModel') : result.model}</span>
+                <span>{t('asrTest.audioLen', { sec: result.audioDurationSec.toFixed(1) })}</span>
+                <span>{t('asrTest.elapsed', { ms: result.asrMs })}</span>
+              </div>
+              {/* mac-selectable：mac 上界面文字默认不可选，识别结果要能选中拷贝（index.css） */}
+              <p className="mac-selectable mt-2 text-sm text-foreground">{result.text || t('asrTest.noResult')}</p>
             </div>
-            {/* mac-selectable：mac 上界面文字默认不可选，识别结果要能选中拷贝（index.css） */}
-            <p className="mac-selectable mt-2 text-sm text-foreground">{result.text || t('asrTest.noResult')}</p>
-          </div>
-        )}
-      </CardContent>
-    </Card>
+          )}
+        </div> : null}
+      </SettingsRow>
+    </div>
   )
 }

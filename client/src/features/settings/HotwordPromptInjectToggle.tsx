@@ -2,8 +2,8 @@
 // 开启后，AI 整理阶段会把用户热词表注入系统提示词，帮助纠正/保留专有名词。默认关闭。
 
 import { useEffect, useState } from 'react'
-import { Card, CardContent } from '@/components/ui/card'
 import { Switch } from '@/components/ui/switch'
+import { SettingsRow } from './SettingsLayout'
 import { getSetting, setSetting } from '@/services/store'
 import { useAiEnabled } from '@/hooks/useAiEnabled'
 import { useT } from '@/i18n/useT'
@@ -36,21 +36,15 @@ export default function HotwordPromptInjectToggle() {
     void setSetting('injectHotwordsToPrompt', next)
   }
 
+  // 热词只注入 AI 整理的提示词，AI 整理关着时这项不生效：画成关闭 + 禁用，
+  // 不显示"开着却不生效"。保存的值不动，AI 整理打开后照旧。
   return (
-    <Card>
-      <CardContent className="p-6">
-        <div className="flex items-center justify-between">
-          <div className="pr-4">
-            <h2 className={`text-lg font-semibold ${aiEnabled ? '' : 'text-muted-foreground'}`}>{t('hotwordInject.title')}</h2>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {aiEnabled ? t('hotwordInject.desc') : t('aiInstructions.requiresAiCleanup')}
-            </p>
-          </div>
-          {/* 热词只注入 AI 整理的提示词，AI 整理关着时这项不生效：画成关闭 + 禁用，
-              不显示"开着却不生效"。保存的值不动，AI 整理打开后照旧。 */}
-          <Switch checked={enabled && aiEnabled} onChange={toggle} disabled={!aiEnabled} noAnimation={!animate} hidden={!ready} />
-        </div>
-      </CardContent>
-    </Card>
+    <SettingsRow
+      titleId="hotword-inject-label"
+      title={t('hotwordInject.title')}
+      muted={!aiEnabled}
+      description={aiEnabled ? t('hotwordInject.desc') : t('aiInstructions.requiresAiCleanup')}
+      control={<Switch checked={enabled && aiEnabled} onChange={toggle} disabled={!aiEnabled} labelledBy="hotword-inject-label" noAnimation={!animate} hidden={!ready} />}
+    />
   )
 }

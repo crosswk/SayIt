@@ -1,9 +1,11 @@
-import { Card, CardContent } from '@/components/ui/card'
 import { Switch } from '@/components/ui/switch'
 import { useT } from '@/i18n/useT'
 import { IS_MAC } from '@/lib/platform'
+import { SettingsRow } from './SettingsLayout'
 
 /**
+ * 「通用」组里的开机自启那一行。
+ *
  * 这里曾经还有一个「自动检测更新」开关。撤掉了：更新现在是必走的 ——
  * 后台静默下载，用户点左下角图标、或下次关闭应用时装上。
  * 底层设置项 autoCheckUpdate 仍然被读取（见 features/update/autoUpdate.ts），
@@ -22,18 +24,12 @@ export default function AppSection({
 }) {
   const t = useT()
   return (
-    <Card>
-      <CardContent className="p-6">
-        <h2 className="mb-4 text-lg font-semibold">{t('settings.app.title')}</h2>
-        <div className="flex items-center justify-between">
-          <div>
-            {/* mac 上叫「登录时打开」，没有「开机」这个说法 */}
-            <p className="text-sm font-medium">{t(IS_MAC ? 'settings.app.autoLaunchMac' : 'settings.app.autoLaunch')}</p>
-            <p className="text-xs text-muted-foreground">{t(IS_MAC ? 'settings.app.autoLaunchDescMac' : 'settings.app.autoLaunchDesc')}</p>
-          </div>
-          <Switch checked={autoLaunch} onChange={onToggleAutoLaunch} noAnimation={!animate} hidden={!ready} />
-        </div>
-      </CardContent>
-    </Card>
+    // mac 上叫「登录时打开」，没有「开机」这个说法
+    <SettingsRow
+      titleId="auto-launch-label"
+      title={t(IS_MAC ? 'settings.app.autoLaunchMac' : 'settings.app.autoLaunch')}
+      description={t(IS_MAC ? 'settings.app.autoLaunchDescMac' : 'settings.app.autoLaunchDesc')}
+      control={<Switch checked={autoLaunch} onChange={onToggleAutoLaunch} labelledBy="auto-launch-label" noAnimation={!animate} hidden={!ready} />}
+    />
   )
 }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ChangeEvent } from 'react'
-import { AlertCircle, CheckCircle2, ChevronDown, Download, FileArchive, Image as ImageIcon, Info, RefreshCw, Send } from 'lucide-react'
-import { Card, CardContent } from '@/components/ui/card'
+import { AlertCircle, CheckCircle2, ChevronDown, Download, FileArchive, Image as ImageIcon, Info, MessageSquareWarning, RefreshCw, Send } from 'lucide-react'
+import { SettingsGroup } from './SettingsLayout'
 import { Button } from '@/components/ui/button'
 import { Tooltip } from '@/components/ui/tooltip'
 import {
@@ -233,23 +233,21 @@ export default function DiagnosticsReportPanel({ embedded = false }: Diagnostics
 
   return (
     <div className={containerClassName}>
-      {!embedded && <h1 className="mb-6 text-2xl font-bold">{t('diagnostics.title')}</h1>}
+      {!embedded && <h1 className="mb-7 text-2xl font-semibold">{t('diagnostics.title')}</h1>}
 
-      <Card>
-        <CardContent className="p-6">
-          <div className="mb-5 flex items-start justify-between gap-4">
-            <div>
-              <h2 className="text-lg font-semibold">{t('diagnosticsReport.title')}</h2>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {t('diagnosticsReport.desc')}
-              </p>
-            </div>
-            <Button variant="outline" size="sm" onClick={refreshPreview} disabled={loadingPreview}>
-              <RefreshCw className={`mr-2 h-3.5 w-3.5 ${loadingPreview ? 'animate-spin' : ''}`} />
-              {t('diagnosticsReport.refresh')}
-            </Button>
-          </div>
-
+      {/* 和诊断页其它几块同一套分组：标题在外，内容在面板里（原来是一张自带标题的大卡片） */}
+      <SettingsGroup
+        icon={MessageSquareWarning}
+        title={t('diagnosticsReport.title')}
+        description={t('diagnosticsReport.desc')}
+        action={(
+          <Button variant="ghost" size="sm" className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground" onClick={refreshPreview} disabled={loadingPreview}>
+            <RefreshCw className={`h-3.5 w-3.5 ${loadingPreview ? 'animate-spin' : ''}`} />
+            {t('diagnosticsReport.refresh')}
+          </Button>
+        )}
+      >
+        <div className="py-3">
           <div className="space-y-5">
             <div>
               <label className="mb-2 block text-sm font-medium">
@@ -473,17 +471,19 @@ export default function DiagnosticsReportPanel({ embedded = false }: Diagnostics
               {sendBtn && (blocker ? <Tooltip content={blocker}>{sendBtn}</Tooltip> : sendBtn)}
             </div>
           </div>
-        </CardContent>
-      </Card>
+        </div>
+      </SettingsGroup>
 
-      <div className="mt-4 text-xs text-muted-foreground">
-        {t('diagnosticsReport.validationStatus', {
-          status: imageValidation.valid
-            ? t('diagnosticsReport.validationPassed')
-            : imageValidation.errors[0] || t('diagnosticsReport.validationFailed'),
-          limit: (MAX_DIAGNOSTIC_IMAGE_SIZE / 1024 / 1024).toFixed(0),
-        })}
-      </div>
+      {/* 截图校验结果只在不通过时说：原来常驻一行「当前截图校验状态：通过。单张上限 5MB。」，
+          没加截图时也在，读起来像调试信息（2026-12 排查时发现） */}
+      {!imageValidation.valid && (
+        <div className="mt-4 text-xs text-destructive">
+          {t('diagnosticsReport.validationStatus', {
+            status: imageValidation.errors[0] || t('diagnosticsReport.validationFailed'),
+            limit: (MAX_DIAGNOSTIC_IMAGE_SIZE / 1024 / 1024).toFixed(0),
+          })}
+        </div>
+      )}
     </div>
   )
 }

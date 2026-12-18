@@ -46,7 +46,8 @@ interface ClientAiPolishOptions {
   isCurrent?: () => boolean
 }
 
-async function loadClientAiConfig(): Promise<ClientAiConfig> {
+/** 当前启用的客户端 AI 档案（AI 供应商页选中的那个）。新建润色模式时「让 AI 写提示词」也用它。 */
+export async function loadClientAiConfig(): Promise<ClientAiConfig> {
   const [provider, apiUrl, apiKey, model] = await Promise.all([
     getSetting('cloudAi.provider', 'openai_compat') as Promise<string>,
     getSetting('cloudAi.apiUrl', '') as Promise<string>,

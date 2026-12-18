@@ -1,7 +1,8 @@
 // 语音引擎设置页面 — 工作模式 + ASR 识别服务配置 + 识别测试
 
 import { useEffect, useState } from 'react'
-import { ChevronDown } from 'lucide-react'
+import { SlidersHorizontal } from 'lucide-react'
+import { SettingsCollapsibleGroup } from './SettingsLayout'
 import { getSetting, setSetting } from '@/services/store'
 import { switchProvider, getWorkMode, type WorkMode } from '@/services/transcription'
 import { refreshRecorderSettings, reconnectProvider } from '@/services/recorder'
@@ -19,9 +20,6 @@ import { PageTitle } from '@/components/ui/info-tip'
 export default function VoiceEnginePage() {
   const t = useT()
   const [workMode, setWorkMode] = useState<WorkMode>(getWorkMode)
-  // 本地模式的次级设置默认收起。原来这 4 张卡与"选模型"完全等权地平铺在一起，
-  // 本地模式一屏 7 个同级标题、27 个控件，用户没法判断哪几个是必须做的。
-  const [advancedOpen, setAdvancedOpen] = useState(false)
 
   useEffect(() => {
     getSetting('workMode', 'server').then((value) => {
@@ -46,7 +44,8 @@ export default function VoiceEnginePage() {
     <div className="mx-auto max-w-4xl">
       <PageTitle title={t('nav.voiceEngine')} info={t('voiceEngine.subtitle')} />
 
-      <div className="space-y-6">
+      {/* 宽度、分组间距和设置页 / AI 整理页一致（SettingsLayout） */}
+      <div className="space-y-9">
         <WorkModeSection value={workMode} onChange={(m) => void handleWorkModeChange(m)} />
 
         {/* id 供「工作模式」右上角的「待配置」徽标点击后滚动定位 */}
@@ -59,30 +58,11 @@ export default function VoiceEnginePage() {
 
         <AsrTestSection workMode={workMode} />
 
+        {/* 本地模式的次级设置默认收起。原来展开后是四张并排的卡片，现在是一个面板里的四行 */}
         {workMode === 'local' && (
-          <section className="space-y-6">
-            <button
-              type="button"
-              aria-expanded={advancedOpen}
-              aria-controls="local-advanced"
-              onClick={() => setAdvancedOpen(!advancedOpen)}
-              className="flex w-full items-center gap-2 rounded-md px-1 py-2 text-left text-sm text-muted-foreground transition-colors hover:text-foreground"
-            >
-              <ChevronDown
-                className={`h-4 w-4 shrink-0 transition-transform ${advancedOpen ? 'rotate-180' : ''}`}
-                aria-hidden
-              />
-              <span className="font-medium">{t('voiceEngine.advanced')}</span>
-              <span className="text-xs">{t('voiceEngine.advancedDesc')}</span>
-              <span className="h-px flex-1 bg-border" aria-hidden />
-            </button>
-
-            {advancedOpen && (
-              <div id="local-advanced" className="space-y-6">
-                <LocalModeAdvancedSection />
-              </div>
-            )}
-          </section>
+          <SettingsCollapsibleGroup icon={SlidersHorizontal} title={t('voiceEngine.advanced')} summary={t('voiceEngine.advancedDesc')}>
+            <LocalModeAdvancedSection />
+          </SettingsCollapsibleGroup>
         )}
       </div>
     </div>

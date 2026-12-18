@@ -99,12 +99,17 @@ export async function exportFullFile(): Promise<ExportResult> {
   return { canceled: false, filePath: path }
 }
 
-/** 让用户选择要导入的备份文件；返回路径，取消则返回 null。文件选择走系统原生对话框。 */
-export async function pickImportFile(kind: 'config' | 'full'): Promise<string | null> {
-  const filters =
-    kind === 'config'
-      ? [{ name: t('configTransfer.fileConfig'), extensions: ['json'] }]
-      : [{ name: t('configTransfer.fileBackup'), extensions: ['zip'] }]
+/**
+ * 让用户选择要导入的备份文件；返回路径，取消则返回 null。文件选择走系统原生对话框。
+ * 设置页只有一个「导入」：配置（.json）和全部数据（.zip）都能选，调用方按扩展名分流。
+ * 第一个过滤器同时列出两种，默认就能看到所有备份文件。
+ */
+export async function pickImportFile(): Promise<string | null> {
+  const filters = [
+    { name: t('configTransfer.fileAny'), extensions: ['json', 'zip'] },
+    { name: t('configTransfer.fileConfig'), extensions: ['json'] },
+    { name: t('configTransfer.fileBackup'), extensions: ['zip'] },
+  ]
   const picked = await open({ multiple: false, directory: false, filters })
   return typeof picked === 'string' ? picked : null
 }

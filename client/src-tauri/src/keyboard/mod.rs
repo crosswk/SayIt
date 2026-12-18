@@ -731,7 +731,126 @@ struct HookSharedState {
     ai_toggle_last_down_ms: AtomicI64,
     ai_toggle_vk_codes: Vec<u32>,
     ai_toggle_setting: String,
+    /// 语音翻译 / 随便问设成单键（含鼠标键）时由钩子处理。没设、或设的是组合键时不在这里
+    /// （组合键走 global_shortcut，只能按一下开始、再按一下结束，和免提组合键一样）。
+    voice_keys: Vec<VoiceKey>,
     app_handle: AppHandle,
+}
+
+/// 语音翻译 / 随便问的一个单键。和免提键同一套：首个按下触发，松开报这次按了多久，
+/// 前端据此区分短按（开关）和按住说话（用户 2026-12 要求「和语音输入一样」）。
+struct VoiceKey {
+    /// 发给前端的事件名：toggle-translate / toggle-ask
+    event: &'static str,
+    setting: String,
+    vk_codes: Vec<u32>,
+    key_down: AtomicBool,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    last_down_ms: AtomicI64,
+    press_started_ms: AtomicI64,
+}
+
+/// 这个 vk 是哪个语音动作的单键。PTT / 免提 / AI 开关撞键时它们优先，调用方先排除。
+#[cfg(any(windows, target_os = "macos"))]
+fn voice_key_for(state: &HookSharedState, vk: u32) -> Option<&VoiceKey> {
+    state.voice_keys.iter().find(|key| key.vk_codes.contains(&vk))
+}
+
+/// 语音动作单键按下。`checked` 时带「漏 up 自愈」（只有 Windows 键盘钩子用，见 begin_hf_press_checked）。
+/// 返回要发给 dispatcher 的事件；repeat 返回 None。
+#[cfg(any(windows, target_os = "macos"))]
+fn voice_key_press(key: &VoiceKey, vk: u32, checked: bool) -> Option<HookAction> {
+    let now = now_ms();
+    let fresh = if checked {
+        begin_hf_press_checked(&key.key_down, &key.last_down_ms, now) != HfPress::Repeat
+    } else {
+        begin_hf_press(&key.key_down)
+    };
+    if !fresh {
+        return None;
+    }
+    key.press_started_ms.store(now, Ordering::SeqCst);
+    Some(HookAction::VoiceAction { event: key.event, vk })
+}
+
+/// 语音动作单键松开。没有配对的按下（被修饰键放行的那次、捕获模式清掉的）返回 None。
+#[cfg(any(windows, target_os = "macos"))]
+fn voice_key_release(key: &VoiceKey, vk: u32) -> Option<HookAction> {
+    if !end_hf_press(&key.key_down) {
+        return None;
+    }
+    let started = key.press_started_ms.swap(0, Ordering::SeqCst);
+    Some(HookAction::VoiceRelease { event: key.event, vk, held_ms: hf_held_ms(started, now_ms()) })
+}
+
+#[cfg(all(test, any(windows, target_os = "macos")))]
+mod voice_key_tests {
+    use super::*;
+
+    fn key() -> VoiceKey {
+        VoiceKey {
+            event: "toggle-translate",
+            setting: "F8".to_string(),
+            vk_codes: vec![0x77],
+            key_down: AtomicBool::new(false),
+            last_down_ms: AtomicI64::new(0),
+            press_started_ms: AtomicI64::new(0),
+        }
+    }
+
+    #[test]
+    fn first_down_triggers_and_repeat_is_ignored() {
+        let key = key();
+        assert!(matches!(voice_key_press(&key, 0x77, true), Some(HookAction::VoiceAction { event: "toggle-translate", vk: 0x77 })));
+        assert!(voice_key_press(&key, 0x77, true).is_none());
+        assert!(voice_key_press(&key, 0x77, false).is_none());
+    }
+
+    #[test]
+    fn release_pairs_with_the_press_and_reports_hold_time() {
+        let key = key();
+        assert!(voice_key_release(&key, 0x77).is_none(), "up without a down must not stop anything");
+        let _ = voice_key_press(&key, 0x77, false);
+        key.press_started_ms.store(now_ms() - 800, Ordering::SeqCst);
+        match voice_key_release(&key, 0x77) {
+            Some(HookAction::VoiceRelease { event, vk, held_ms }) => {
+                assert_eq!(event, "toggle-translate");
+                assert_eq!(vk, 0x77);
+                assert!(held_ms >= 800, "held_ms={held_ms}");
+            }
+            _ => panic!("expected VoiceRelease"),
+        }
+        assert!(voice_key_release(&key, 0x77).is_none(), "a second up is not paired");
+        assert!(voice_key_press(&key, 0x77, false).is_some(), "next press triggers again");
+    }
+}
+
+/// 从设置里读语音翻译 / 随便问的单键。组合键和空值不进钩子。
+fn voice_keys_from_storage(app: &AppHandle) -> Vec<VoiceKey> {
+    use tauri::Manager;
+    let Some(storage) = app.try_state::<crate::storage::Storage>() else { return Vec::new() };
+    crate::commands::shortcuts::VOICE_ACTION_SHORTCUTS
+        .iter()
+        .filter_map(|&(setting_key, event)| {
+            let value = storage.get(setting_key, None);
+            let setting = value.as_str().unwrap_or("").to_string();
+            if setting.is_empty() || !is_single_key_setting(&setting) {
+                return None;
+            }
+            let vk_codes = vk_codes_for_setting(&setting);
+            if vk_codes.is_empty() {
+                return None;
+            }
+            Some(VoiceKey {
+                event,
+                setting,
+                vk_codes,
+                key_down: AtomicBool::new(false),
+                last_down_ms: AtomicI64::new(0),
+                press_started_ms: AtomicI64::new(0),
+            })
+        })
+        .collect()
 }
 
 /// Message sent from the hook callback (non-blocking) to the dispatcher thread.
@@ -754,8 +873,11 @@ enum HookAction {
     /// 切换润色模式。只有 mac 的 event tap 会发：系统快捷键接不住的、只带 ⌥ / ⇧ 的组合键
     /// （见 keyboard/macos.rs 的 TAP_COMBOS）。Windows 上这类组合仍由 global_shortcut 处理。
     PresetSwitch { preset_id: String },
-    /// 语音翻译 / 随便问。同 PresetSwitch，只有 mac 的 event tap 会发；event 是前端事件名。
+    /// 语音翻译 / 随便问按下；event 是前端事件名。来源有两个：设成单键时的钩子（两个平台都有），
+    /// 以及 mac 上系统快捷键接不住、交给 event tap 的组合键。
     VoiceAction { event: &'static str, vk: u32 },
+    /// 语音翻译 / 随便问的单键松开（与 VoiceAction 配对）。组合键没有这个事件。
+    VoiceRelease { event: &'static str, vk: u32, held_ms: i64 },
 }
 
 const PTT_RELEASING_BIT: u64 = 1 << 63;
@@ -1574,11 +1696,24 @@ fn spawn_dispatcher(
                     }
                     HookAction::VoiceAction { event, vk } => {
                         crate::commands::system::write_log_line(
-                            &format!("[RUST] [voice-action] {} vk={} (event tap)", event, vk)
+                            &format!("[RUST] [voice-action] {} down vk={}", event, vk)
                         );
                         // 载荷与 commands/shortcuts.rs 里系统快捷键发的一致
                         let _ = dispatch_state.app_handle.emit(event, serde_json::json!({
-                            "source": "event_tap",
+                            "source": "rust_hook",
+                            "vk": vk,
+                        }));
+                    }
+                    HookAction::VoiceRelease { event, vk, held_ms } => {
+                        crate::commands::system::write_log_line(
+                            &format!("[RUST] [voice-action] {} release vk={} heldMs={}", event, vk, held_ms)
+                        );
+                        // 和 hands-free-up 同一个载荷，前端按同一套规则判断是不是按住说话
+                        let _ = dispatch_state.app_handle.emit("voice-action-up", serde_json::json!({
+                            "source": "rust_hook",
+                            "event": event,
+                            "vk": vk,
+                            "heldMs": held_ms,
                         }));
                     }
                 }
@@ -1637,6 +1772,15 @@ impl KeyboardHookManager {
         } else {
             vec![] // combo key — handled by global_shortcut, not hook
         };
+        // 语音翻译 / 随便问直接读设置：它们不像上面三个由调用方传进来，免得两处调用点都要改。
+        // shortcuts_changed 改完设置后会 reconfigure，到这里读到的就是新值。
+        let voice_keys = voice_keys_from_storage(app);
+        if !voice_keys.is_empty() {
+            let summary: Vec<String> = voice_keys.iter().map(|key| format!("{}={}", key.event, key.setting)).collect();
+            crate::commands::system::write_log_line(&format!(
+                "[ptt-lifecycle] voice action single keys: {}", summary.join(" "),
+            ));
+        }
         let ptt_full_mask = if ptt_config.vk_codes.is_empty() {
             0
         } else {
@@ -1667,6 +1811,7 @@ impl KeyboardHookManager {
             ai_toggle_last_down_ms: AtomicI64::new(0),
             ai_toggle_vk_codes,
             ai_toggle_setting: ai_toggle_setting.to_string(),
+            voice_keys,
             app_handle: app.clone(),
         });
 
@@ -1879,10 +2024,17 @@ impl KeyboardHookManager {
                     }
                 }
             };
+            // 语音动作的单键也可能是鼠标键，和 AI 开关的单键并在一起判断
+            let other_single_keys: Vec<u32> = state
+                .ai_toggle_vk_codes
+                .iter()
+                .chain(state.voice_keys.iter().flat_map(|key| key.vk_codes.iter()))
+                .copied()
+                .collect();
             let mut mouse_hook = if needs_mouse_hook(
                 &state.ptt_vk_codes,
                 &state.hf_vk_codes,
-                &state.ai_toggle_vk_codes,
+                &other_single_keys,
                 SHORTCUT_CAPTURE.load(Ordering::SeqCst),
             ) {
                 install_mouse_hook()
@@ -2159,6 +2311,33 @@ unsafe extern "system" fn low_level_mouse_proc(
                     consumed = true;
                 }
             }
+
+            // 语音翻译 / 随便问绑在鼠标键上：和免提一样，按下和配对的抬起都吞掉（见坑 6）
+            if !is_ptt_key && !is_hf_key && !is_ai_toggle_key {
+                if let Some(key) = voice_key_for(state, vk) {
+                    let action = if is_down {
+                        consumed = true;
+                        voice_key_press(key, vk, false)
+                    } else if is_up {
+                        let release = voice_key_release(key, vk);
+                        if release.is_some() {
+                            consumed = true;
+                        }
+                        release
+                    } else {
+                        None
+                    };
+                    if let Some(action) = action {
+                        HOOK_ACTION_TX.with(|tx| {
+                            if let Some(sender) = tx.borrow().as_ref() {
+                                if sender.send(action).is_err() {
+                                    TRY_SEND_FAIL_COUNT.fetch_add(1, Ordering::Relaxed);
+                                }
+                            }
+                        });
+                    }
+                }
+            }
         }
     });
 
@@ -2225,6 +2404,9 @@ unsafe extern "system" fn low_level_keyboard_proc(
                         });
                     }
                     state.hf_key_down.store(false, Ordering::SeqCst);
+                    for key in &state.voice_keys {
+                        key.key_down.store(false, Ordering::SeqCst);
+                    }
                 }
             });
 
@@ -2619,6 +2801,33 @@ unsafe extern "system" fn low_level_keyboard_proc(
                     }
                     if is_up && (end_hf_press(&state.ai_toggle_key_down) || is_alt_key) {
                         consumed = true;
+                    }
+                }
+
+                // 语音翻译 / 随便问的单键：规则照抄免提键（裸按才算、Alt 的 keyup 也吞、
+                // 漏 up 自愈），只是事件换成 toggle-translate / toggle-ask 和 voice-action-up。
+                if !is_ptt_key && !is_hf_key && !is_ai_toggle_key {
+                    if let Some(key) = voice_key_for(state, vk) {
+                        let mut action = None;
+                        if is_kdown && !modifiers_block_down {
+                            consumed = true;
+                            action = voice_key_press(key, vk, true);
+                        }
+                        if is_kup {
+                            action = voice_key_release(key, vk);
+                            if action.is_some() || is_alt_key {
+                                consumed = true;
+                            }
+                        }
+                        if let Some(action) = action {
+                            HOOK_ACTION_TX.with(|tx| {
+                                if let Some(sender) = tx.borrow().as_ref() {
+                                    if sender.send(action).is_err() {
+                                        TRY_SEND_FAIL_COUNT.fetch_add(1, Ordering::Relaxed);
+                                    }
+                                }
+                            });
+                        }
                     }
                 }
             }

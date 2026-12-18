@@ -67,6 +67,7 @@ vi.mock('../../bridge', () => {
     onHandsFreeUp: h.on('hands-free-up'),
     onToggleTranslate: h.on('translate'),
     onToggleAsk: h.on('ask'),
+    onVoiceActionUp: h.on('voice-action-up'),
     onOverlayOpenLink: h.on('open-link'),
     onPTTTimeoutWarning: h.on('timeout-warning'),
     onEscapeAction: h.on('escape'),
@@ -601,6 +602,32 @@ describe('RecorderOrchestrator 免提与中途断线', () => {
       await flush()
       expect(orch.getState()).toBe('recording')
       expect(provider.stop).not.toHaveBeenCalled()
+    })
+
+    it('语音翻译的单键也一样：按住再松开就停，短按不停', async () => {
+      h.state.settings = { shortcutTranslate: 'F8' }
+      await startedOrchestrator()
+      emit('translate')
+      await flush()
+      expect(orch.getState()).toBe('recording')
+      feedAudio(1)
+      emit('voice-action-up', { event: 'toggle-translate', heldMs: 120 })
+      await flush()
+      expect(orch.getState()).toBe('recording')
+      expect(provider.stop).not.toHaveBeenCalled()
+    })
+
+    it('语音翻译按住超过阈值再松开 = 松开即停', async () => {
+      h.state.settings = { shortcutTranslate: 'F8' }
+      await startedOrchestrator()
+      emit('translate')
+      await flush()
+      expect(orch.getState()).toBe('recording')
+      feedAudio(2)
+      emit('voice-action-up', { event: 'toggle-translate', heldMs: 1200 })
+      await flush()
+      expect(orch.getState()).toBe('processing')
+      expect(provider.stop).toHaveBeenCalledTimes(1)
     })
 
     it('第一次用免提键录完、插字后提示一次这个用法', async () => {

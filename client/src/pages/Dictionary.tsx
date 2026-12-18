@@ -1,7 +1,6 @@
 import { Fragment, useEffect, useState } from 'react'
-import { Plus, X, Search, RotateCcw, ChevronDown, ChevronUp, FolderPlus, Trash2, Download, Info } from 'lucide-react'
+import { X, Search, RotateCcw, ChevronDown, ChevronUp, FolderPlus, Trash2, Download, Info } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
 import { Modal } from '@/components/ui/modal'
 import { Switch } from '@/components/ui/switch'
 import { Tooltip } from '@/components/ui/tooltip'
@@ -28,7 +27,6 @@ import { BUILTIN_SETS, MAX_HOTWORDS } from '@/services/hotwords/model'
 import { builtinInputKey, useHotwordsManager } from '@/services/hotwords/useHotwordsManager'
 import TextReplacementSection from '@/components/TextReplacementSection'
 import TextFormatSection from '@/components/TextFormatSection'
-import ChineseScriptSection from '@/components/ChineseScriptSection'
 import { useSortable, DragHandle } from '@/components/ui/sortable'
 import { t, type TranslationKey } from '@/i18n'
 import { RichText } from '@/i18n/RichText'
@@ -276,12 +274,8 @@ function HotwordDeliveryNotice({ hotwordCount }: { hotwordCount: number }) {
       {state.ui === 'not_sent' && (
         <p><RichText text={t('dict.delivery.fallbackHint')} /></p>
       )}
-      {/* 云端这条路热词还有一个无条件用途：转写完成后还原被拆开的写法
-          （restoreHotwordSpacing，把 "Say It" 还原成 "SayIt"）。不说的话，
-          「不进 ASR」会被读成「热词完全没用」。 */}
-      {state.hasSpacingRestore && state.ui !== 'sent' && (
-        <p className="text-muted-foreground"><RichText text={t('dict.delivery.spacingRestore')} /></p>
-      )}
+      {/* 原来这里还有一段「热词仍会用于识别后的写法还原（Say It → SayIt）」。用户 2026-12 嫌这一页说明太多，
+          删了：下面那句「可以让 AI 纠正」已经回答了「热词还有没有用」，写法还原的细节留在热词支持对照表的脚注里。 */}
       {tableOpen && <HotwordSupportTable onClose={() => setTableOpen(false)} />}
     </div>
   )
@@ -550,14 +544,14 @@ export default function Dictionary() {
       {/* 标题栏 + Tab */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-4">
-          <h1 className="text-2xl font-bold">{t('nav.hotwords')}</h1>
-          <div className="flex gap-1 rounded-lg border border-border p-0.5">
+          <h1 className="text-2xl font-semibold">{t('nav.hotwords')}</h1>
+          <div className="flex gap-0.5 rounded-lg bg-muted p-0.5">
             <button
               type="button"
               onClick={() => setTab('hotwords')}
               className={cn(
                 'rounded-md px-3 py-1 text-xs transition-colors',
-                tab === 'hotwords' ? 'bg-accent font-medium text-foreground' : 'text-muted-foreground hover:text-foreground',
+                tab === 'hotwords' ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
               )}
             >{t('dict.tabHotwords')}</button>
             <button
@@ -565,7 +559,7 @@ export default function Dictionary() {
               onClick={() => setTab('replacement')}
               className={cn(
                 'rounded-md px-3 py-1 text-xs transition-colors',
-                tab === 'replacement' ? 'bg-accent font-medium text-foreground' : 'text-muted-foreground hover:text-foreground',
+                tab === 'replacement' ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
               )}
             >{t('dict.tabTextProcess')}</button>
           </div>
@@ -583,7 +577,7 @@ export default function Dictionary() {
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder={t('dict.searchPlaceholder')}
-                className="w-52 rounded-md border border-input-border bg-input-bg py-1.5 pl-8 pr-3 text-sm"
+                className="h-8 w-52 rounded-md border border-input-border bg-input-bg pl-8 pr-3 text-sm"
               />
             </div>
             <Tooltip content={t('history.export')}>
@@ -607,13 +601,11 @@ export default function Dictionary() {
 
       {/* ===== 文本处理 Tab ===== */}
       {tab === 'replacement' && (
-        <>
-          {/* 放在「格式规范」上面、单独一张卡：格式规范开着 AI 时不生效，字形转换任何时候都生效，
-              放进同一张卡会和那张卡的「仅在关闭 AI 整理时生效」说明打架 */}
-          <ChineseScriptSection />
+        // 「输出繁体中文」挪到了设置 → 通用 → 语言变体（用户 2026-12）。两组和设置页同一套分组样式，不再是卡片
+        <div className="mt-6 space-y-9">
           <TextFormatSection />
           <TextReplacementSection />
-        </>
+        </div>
       )}
 
       {/* ===== 热词 Tab ===== */}
@@ -669,16 +661,15 @@ export default function Dictionary() {
                 }
               }}
               placeholder={t('dict.newCategoryPlaceholder')}
-              className="flex-1 rounded-md border border-input-border bg-input-bg px-3 py-1.5 text-sm"
+              className="h-8 flex-1 rounded-md border border-input-border bg-input-bg px-3 text-sm"
             />
             <Button
               onClick={() => void addTheme()}
               size="sm"
               variant="outline"
               disabled={!newThemeName.trim()}
-              className="shrink-0 gap-1.5"
+              className="h-8 shrink-0 px-3 text-xs"
             >
-              <Plus className="h-3.5 w-3.5" />
               {t('dict.add')}
             </Button>
           </div>
@@ -686,29 +677,31 @@ export default function Dictionary() {
           {loading ? (
             <p className="py-8 text-center text-muted-foreground">{t('dict.loading')}</p>
           ) : (
-            <div className="space-y-4">
-              {/* 自定义分类 */}
+            <div>
               {customThemes.length > 1 && !search && (
-                <p className="text-xs text-muted-foreground/70">
+                <p className="mb-2 text-xs text-muted-foreground/70">
                   {t('dict.orderHint')}
                 </p>
               )}
-              {visibleCustomThemes.map((theme, themeIndex) => {
-                const canSort = !search && customThemes.length > 1
-                const active = !!customThemeActive[theme.id]
-                const activeWords = getThemeWordsInHotwords(theme)
-                const totalWords = theme.words.length
 
-                return (
-                  <Card
-                    key={theme.id}
-                    {...(canSort ? themeSortable.rowProps(themeIndex) : {})}
-                    className={cn('group', !active && 'border-dashed opacity-70', canSort && themeSortable.rowClassName(themeIndex))}
-                  >
-                    <CardContent className="p-4">
+              {/* 分类之间一条浅线，不再一类一张卡（用户 2026-12：热词页还都是卡片）。关着的分类只是变淡，不用虚线框 */}
+              <div className="divide-y divide-border/60 border-y border-border/60">
+                {/* 自定义分类 */}
+                {visibleCustomThemes.map((theme, themeIndex) => {
+                  const canSort = !search && customThemes.length > 1
+                  const active = !!customThemeActive[theme.id]
+                  const activeWords = getThemeWordsInHotwords(theme)
+                  const totalWords = theme.words.length
+
+                  return (
+                    <div
+                      key={theme.id}
+                      {...(canSort ? themeSortable.rowProps(themeIndex) : {})}
+                      className={cn('group py-3.5', !active && 'opacity-60', canSort && themeSortable.rowClassName(themeIndex))}
+                    >
                       {/* 开关放右边（和全软件一致）；收起时没有下方内容，不留 mb-3 的空白 */}
                       <div className={cn('flex items-center justify-between gap-3', active && 'mb-3')}>
-                        <div className="flex items-center gap-3 min-w-0">
+                        <div className="flex min-w-0 items-center gap-3">
                           {canSort && <DragHandle {...themeSortable.handleProps(themeIndex, t('dict.dragCategory', { name: theme.name }))} />}
                           <div className="min-w-0">
                             <p className="text-sm font-medium">{theme.name}</p>
@@ -749,16 +742,15 @@ export default function Dictionary() {
                                 }
                               }}
                               placeholder={t('dict.addWordsPlaceholder')}
-                              className="flex-1 rounded-md border border-input-border bg-input-bg px-3 py-1.5 text-sm"
+                              className="h-8 flex-1 rounded-md border border-input-border bg-input-bg px-3 text-sm"
                             />
                             <Button
                               onClick={() => void addWordsToTheme(theme.id)}
                               size="sm"
                               variant="outline"
                               disabled={!(themeInputs[theme.id] || '').trim()}
-                              className="shrink-0 gap-1.5"
+                              className="h-8 shrink-0 px-3 text-xs"
                             >
-                              <Plus className="h-3.5 w-3.5" />
                               {t('dict.add')}
                             </Button>
                           </div>
@@ -768,30 +760,28 @@ export default function Dictionary() {
                           )}
                         </div>
                       )}
-                    </CardContent>
-                  </Card>
-                )
-              })}
+                    </div>
+                  )
+                })}
 
-              {/* 内置分类 */}
-              {Object.entries(BUILTIN_SETS).map(([key, setDef]) => {
-                const active = !!builtinSetActive[key]
-                const activeWords = getSetWordsInHotwords(key)
-                const totalWords = (builtinSetWords[key] || []).length
+                {/* 内置分类 */}
+                {Object.entries(BUILTIN_SETS).map(([key, setDef]) => {
+                  const active = !!builtinSetActive[key]
+                  const activeWords = getSetWordsInHotwords(key)
+                  const totalWords = (builtinSetWords[key] || []).length
 
-                if (search && activeWords.length === 0 && !setDef.label.toLowerCase().includes(search.toLowerCase())) {
-                  return null
-                }
+                  if (search && activeWords.length === 0 && !setDef.label.toLowerCase().includes(search.toLowerCase())) {
+                    return null
+                  }
 
-                const inputKey = builtinInputKey(key)
-                const modified = isBuiltinSetModified(key)
-                const resetTip = t(modified ? 'dict.resetTip' : 'dict.resetTipDefault')
+                  const inputKey = builtinInputKey(key)
+                  const modified = isBuiltinSetModified(key)
+                  const resetTip = t(modified ? 'dict.resetTip' : 'dict.resetTipDefault')
 
-                return (
-                  <Card key={key} className={cn(!active && 'border-dashed opacity-70')}>
-                    <CardContent className="p-4">
+                  return (
+                    <div key={key} className={cn('py-3.5', !active && 'opacity-60')}>
                       <div className={cn('flex items-center justify-between gap-3', active && 'mb-3')}>
-                        <div className="flex items-center gap-3 min-w-0">
+                        <div className="flex min-w-0 items-center gap-3">
                           {/* 自建分类可拖动时左边有手柄，内置分类留同宽空位，名字才能对齐 */}
                           {!search && customThemes.length > 1 && <span className="w-[22px] shrink-0" aria-hidden />}
                           <div className="min-w-0">
@@ -851,16 +841,15 @@ export default function Dictionary() {
                                 }
                               }}
                               placeholder={t('dict.addWordsPlaceholder')}
-                              className="flex-1 rounded-md border border-input-border bg-input-bg px-3 py-1.5 text-sm"
+                              className="h-8 flex-1 rounded-md border border-input-border bg-input-bg px-3 text-sm"
                             />
                             <Button
                               onClick={() => void addWordsToBuiltinSet(key)}
                               size="sm"
                               variant="outline"
                               disabled={!(themeInputs[inputKey] || '').trim()}
-                              className="shrink-0 gap-1.5"
+                              className="h-8 shrink-0 px-3 text-xs"
                             >
-                              <Plus className="h-3.5 w-3.5" />
                               {t('dict.add')}
                             </Button>
                           </div>
@@ -870,17 +859,15 @@ export default function Dictionary() {
                           )}
                         </div>
                       )}
-                    </CardContent>
-                  </Card>
-                )
-              })}
+                    </div>
+                  )
+                })}
 
-              {/* 历史未分类词汇 */}
-              {filteredUnknown.length > 0 && (
-                <Card>
-                  <CardContent className="p-4">
+                {/* 历史未分类词汇 */}
+                {filteredUnknown.length > 0 && (
+                  <div className="py-3.5">
                     <button
-                      className="mb-2 flex w-full items-center justify-between text-left"
+                      className="flex w-full items-center justify-between text-left"
                       onClick={() => setShowUnknown(!showUnknown)}
                     >
                       <div>
@@ -896,19 +883,19 @@ export default function Dictionary() {
                     </button>
 
                     {showUnknown && (
-                      <WordChips words={filteredUnknown} onRemove={removeWord} expandAll={!!search} />
+                      <div className="mt-3">
+                        <WordChips words={filteredUnknown} onRemove={removeWord} expandAll={!!search} />
+                      </div>
                     )}
-                  </CardContent>
-                </Card>
-              )}
+                  </div>
+                )}
+              </div>
 
               {!search && hotwords.length === 0 && (
-                <div className="rounded-lg border border-dashed border-border py-8 text-center">
-                  <p className="text-sm text-muted-foreground">
-                    {/* 已经建过分类却还是 0 个生效词时，叫人「先新建分类」就不对了 */}
-                    {customThemes.length > 0 ? t('dict.emptyWithCategories') : t('dict.empty')}
-                  </p>
-                </div>
+                <p className="py-6 text-center text-xs text-muted-foreground">
+                  {/* 已经建过分类却还是 0 个生效词时，叫人「先新建分类」就不对了 */}
+                  {customThemes.length > 0 ? t('dict.emptyWithCategories') : t('dict.empty')}
+                </p>
               )}
 
               {search && filtered.length === 0 && (
