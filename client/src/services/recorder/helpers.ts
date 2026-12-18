@@ -53,6 +53,19 @@ export const MIC_LOW_RMS_THRESHOLD = 0.008
  *  - voiced：正常音量
  * 两个入参都应归一化到 0..1（原始 int16 除以 32768）。
  */
+/**
+ * 开流失败是不是因为「指定的那个麦克风不在了」。
+ * 按 deviceId exact 开流、设备找不到时，Chromium 报 OverconstrainedError，个别情况是 NotFoundError。
+ * 权限被拒（NotAllowedError）、设备被占用（NotReadableError）不算：换成系统默认也解决不了，照常报错。
+ */
+export function isMissingMicError(error: unknown): boolean {
+  const name = typeof error === 'object' && error !== null && 'name' in error
+    ? String((error as { name?: unknown }).name ?? '')
+    : ''
+  const text = `${name} ${String(error)}`
+  return /OverconstrainedError|NotFoundError/.test(text)
+}
+
 export function classifyMicLevel(rms: number, framePeak: number): MicLevel {
   if (framePeak <= MIC_NO_SIGNAL_PEAK_THRESHOLD) return 'muted'
   if (rms < MIC_LOW_RMS_THRESHOLD) return 'low'

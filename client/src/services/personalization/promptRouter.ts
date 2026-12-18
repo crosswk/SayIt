@@ -16,6 +16,19 @@ function normalizeProcessName(context: ActiveAppContext | null) {
   return normalizeText(segments[segments.length - 1])
 }
 
+/**
+ * 把用户在「进程名」输入框里填的文本拆成列表。只按逗号（含全角）和换行分隔。
+ *
+ * 不能按空格拆（issue #113）：Windows 的 exe 名可以带空格（`DSH Next.exe`），
+ * 拆开后变成 `DSH` 和 `Next.exe` 两项，这条规则就永远匹配不上。
+ */
+export function parseProcessNameList(text: string): string[] {
+  return text
+    .split(/[,\uFF0C\n]+/)
+    .map((item) => item.trim())
+    .filter(Boolean)
+}
+
 function includesAny(value: string, patterns?: string[]) {
   if (!value || !patterns?.length) return false
   return patterns.some((pattern) => value.includes(normalizeText(pattern)))

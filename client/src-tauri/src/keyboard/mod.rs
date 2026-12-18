@@ -719,6 +719,9 @@ struct HookSharedState {
     /// 只有 Windows 键盘钩子用。
     #[cfg_attr(not(windows), allow(dead_code))]
     hf_last_down_ms: AtomicI64,
+    /// 这一次免提按下的首个 keydown 时间（repeat 不刷新）。松开时算出按了多久交给前端：
+    /// 按住超过阈值就当「按住说话」，松开即停（issue #110）。判断放前端，这里只量时间。
+    hf_press_started_ms: AtomicI64,
     /// VK codes for hands-free toggle key (empty = not using hook for hands-free)
     hf_vk_codes: Vec<u32>,
     hf_setting: String,
@@ -738,6 +741,8 @@ enum HookAction {
     PttDown { vk: u32, gen: u64 },
     PttUp { vk: u32, gen: u64, reason: &'static str },
     HfToggle { vk: u32 },
+    /// 免提键松开（与触发 toggle 的那次按下配对）。只有底层钩子路径有；系统快捷键注册的组合键没有。
+    HfRelease { vk: u32, held_ms: i64 },
     AiToggle { vk: u32 },
     Escape { mode: u32, token: u64 },
     /// 悬浮窗卡片上的临时组合键（目前只有 Ctrl+C = 复制结果文本）。
@@ -820,6 +825,19 @@ fn begin_hf_press_checked(key_down: &AtomicBool, last_down_ms: &AtomicI64, now: 
 /// 清除免提按下状态。返回 true 表示确实存在一枚需要配对消费的 keyup。
 fn end_hf_press(key_down: &AtomicBool) -> bool {
     key_down.swap(false, Ordering::SeqCst)
+}
+
+/// 免提键这次按下了多久。没记到开始时间（0）就报 0，前端当成短按处理，最多是少停一次。
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+fn hf_held_ms(started_ms: i64, now: i64) -> i64 {
+    if started_ms <= 0 { 0 } else { (now - started_ms).max(0) }
+}
+
+/// 免提键松开：取走这次按下的开始时间，生成要发给 dispatcher 的事件。
+#[cfg(any(windows, target_os = "macos"))]
+fn hf_release_action(state: &HookSharedState, vk: u32) -> HookAction {
+    let started = state.hf_press_started_ms.swap(0, Ordering::SeqCst);
+    HookAction::HfRelease { vk, held_ms: hf_held_ms(started, now_ms()) }
 }
 
 /// 幂等认领一次释放，但暂不允许下一次 down。认领者必须在 up 成功入队后调用
@@ -1487,6 +1505,16 @@ fn spawn_dispatcher(
                             "vk": vk,
                         }));
                     }
+                    HookAction::HfRelease { vk, held_ms } => {
+                        crate::commands::system::write_log_line(
+                            &format!("[RUST] [hf] release vk={} heldMs={}", vk, held_ms)
+                        );
+                        let _ = dispatch_state.app_handle.emit("hands-free-up", serde_json::json!({
+                            "source": "rust_hook",
+                            "vk": vk,
+                            "heldMs": held_ms,
+                        }));
+                    }
                     HookAction::AiToggle { vk } => {
                         crate::commands::system::write_log_line(
                             &format!("[RUST] [ai-toggle] vk={} setting={}", vk, dispatch_state.ai_toggle_setting)
@@ -1632,6 +1660,7 @@ impl KeyboardHookManager {
             hands_free_active: AtomicBool::new(false),
             hf_key_down: AtomicBool::new(false),
             hf_last_down_ms: AtomicI64::new(0),
+            hf_press_started_ms: AtomicI64::new(0),
             hf_vk_codes,
             hf_setting: hf_setting.to_string(),
             ai_toggle_key_down: AtomicBool::new(false),
@@ -2092,6 +2121,7 @@ unsafe extern "system" fn low_level_mouse_proc(
                 if is_down {
                     consumed = true;
                     if begin_hf_press(&state.hf_key_down) {
+                        state.hf_press_started_ms.store(now_ms(), Ordering::SeqCst);
                         HOOK_ACTION_TX.with(|tx| {
                             if let Some(sender) = tx.borrow().as_ref() {
                                 if sender.send(HookAction::HfToggle { vk }).is_err() {
@@ -2103,6 +2133,12 @@ unsafe extern "system" fn low_level_mouse_proc(
                 }
                 if is_up && end_hf_press(&state.hf_key_down) {
                     consumed = true;
+                    let release = hf_release_action(&state, vk);
+                    HOOK_ACTION_TX.with(|tx| {
+                        if let Some(sender) = tx.borrow().as_ref() {
+                            let _ = sender.send(release);
+                        }
+                    });
                 }
             }
 
@@ -2230,6 +2266,15 @@ unsafe extern "system" fn low_level_keyboard_proc(
                         // 会被误认成 repeat 而没有反应。
                         if state.hf_vk_codes.contains(&vk) {
                             consume_paired_up = end_hf_press(&state.hf_key_down);
+                            // 这枚 up 是真实按下的配对释放，「按住说话」照样要收到它
+                            if consume_paired_up {
+                                let release = hf_release_action(state, vk);
+                                HOOK_ACTION_TX.with(|tx| {
+                                    if let Some(sender) = tx.borrow().as_ref() {
+                                        let _ = sender.send(release);
+                                    }
+                                });
+                            }
                         }
                         if let Some(member_index) = ptt_member_index(&state.ptt_vk_codes, vk) {
                             let member_bit = 1_u64 << member_index;
@@ -2506,6 +2551,7 @@ unsafe extern "system" fn low_level_keyboard_proc(
                             now_ms(),
                         );
                         if press != HfPress::Repeat {
+                            state.hf_press_started_ms.store(now_ms(), Ordering::SeqCst);
                             HOOK_ACTION_TX.with(|tx| {
                                 if let Some(sender) = tx.borrow().as_ref() {
                                     if press == HfPress::AfterMissedUp {
@@ -2527,8 +2573,17 @@ unsafe extern "system" fn low_level_keyboard_proc(
                     }
                     if is_up {
                         // 吞掉与首个 down 配对的 up，避免向目标程序留下孤立的按键事件。
-                        if end_hf_press(&state.hf_key_down) || is_alt_key {
+                        let paired = end_hf_press(&state.hf_key_down);
+                        if paired || is_alt_key {
                             consumed = true;
+                        }
+                        if paired {
+                            let release = hf_release_action(&state, vk);
+                            HOOK_ACTION_TX.with(|tx| {
+                                if let Some(sender) = tx.borrow().as_ref() {
+                                    let _ = sender.send(release);
+                                }
+                            });
                         }
                     }
                 }
@@ -2581,7 +2636,7 @@ unsafe extern "system" fn low_level_keyboard_proc(
 mod tests {
     use super::{
         active_card_hotkeys, begin_hf_press, begin_ptt_press, card_hotkey_action_name,
-        claim_ptt_release, complete_ptt_release, end_hf_press, escape_action_mode_name,
+        claim_ptt_release, complete_ptt_release, end_hf_press, escape_action_mode_name, hf_held_ms,
         is_injection_exempt_vk, is_mouse_button_setting, is_mouse_vk, modifier_kind,
         press_ptt_member, ptt_key_config, release_ptt_member, set_card_hotkeys,
         set_escape_action_mode, should_consume_combo_main_down, single_key_requires_bare_press,
@@ -2666,6 +2721,15 @@ mod tests {
             assert_eq!(escape_action_mode_name(value), mode, "mode name drifted: {mode}");
         }
         set_escape_action_mode("off", 0).unwrap();
+    }
+
+    #[test]
+    fn hands_free_held_time_is_measured_from_the_first_down() {
+        assert_eq!(hf_held_ms(1_000, 1_450), 450);
+        // 没记到开始时间：报 0，前端当短按，不会误停
+        assert_eq!(hf_held_ms(0, 1_450), 0);
+        // 时钟回拨也不报负数
+        assert_eq!(hf_held_ms(2_000, 1_450), 0);
     }
 
     #[test]

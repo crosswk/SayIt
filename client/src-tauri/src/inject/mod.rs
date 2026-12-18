@@ -270,6 +270,8 @@ pub enum EditableGate {
     ChromiumOptimistic,
     /// 前面几层都没信号，靠进程名白名单放行
     ProcessAllowlist,
+    /// 四层判据全部落空，但用户在复制卡片上点过「以后直接写入」（见 set_direct_insert_apps）
+    UserAllowlist,
     /// 四层判据全部落空
     NoSignal,
     /// macOS：辅助功能没给出否定信号（拿不到焦点元素，或焦点不是按钮/菜单这类控件），乐观放行
@@ -296,6 +298,7 @@ impl EditableGate {
             Self::UiaReadOnly => "uia_read_only",
             Self::ChromiumOptimistic => "chromium_optimistic",
             Self::ProcessAllowlist => "process_allowlist",
+            Self::UserAllowlist => "user_allowlist",
             Self::NoSignal => "no_signal",
             #[cfg(target_os = "macos")]
             Self::AxOptimistic => "ax_optimistic",
@@ -313,16 +316,67 @@ pub fn is_likely_editable_pub(ctx: &context::AppContext) -> bool {
     windows_editability_gate(ctx).is_editable()
 }
 
+/// 用户在复制卡片上点过「以后直接写入」的程序（进程名，小写）。
+///
+/// 存在 storage 的 `directInsertApps`，启动时和每次改动时同步到这里。放成进程内状态而不是
+/// 每次判据都去读库：判据有两个调用方（录音开始时的预探测、没有句柄时的老兜底路径），
+/// 都从这一份读，才不会一条路放行、另一条路拦下。
+static DIRECT_INSERT_APPS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+pub const DIRECT_INSERT_APPS_KEY: &str = "directInsertApps";
+
+/// 规范化：去空白、转小写、去重，保持原顺序。存库和比较都用这个形式。
+pub fn normalize_direct_insert_apps<I, S>(apps: I) -> Vec<String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut out: Vec<String> = Vec::new();
+    for app in apps {
+        let name = app.as_ref().trim().to_lowercase();
+        if !name.is_empty() && !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+pub fn set_direct_insert_apps(apps: Vec<String>) {
+    let normalized = normalize_direct_insert_apps(apps);
+    if let Ok(mut guard) = DIRECT_INSERT_APPS.lock() {
+        *guard = normalized;
+    }
+}
+
+fn direct_insert_apps() -> Vec<String> {
+    DIRECT_INSERT_APPS.lock().map(|guard| guard.clone()).unwrap_or_default()
+}
+
 /// 判据只有这一份实现。别再复制一份出来只为了拿一个 bool 结论 —— 两份判据迟早漂移，
 /// 而漂移的症状是「改了一处，另一条路径照旧」。需要 bool 就 `.is_editable()`。
 pub fn editability_gate(ctx: &context::AppContext) -> EditableGate {
+    editability_gate_with(ctx, &direct_insert_apps())
+}
+
+/// `editability_gate` 的纯函数版本，用户名单由参数传入（单测用它，不碰进程内状态）。
+///
+/// 用户名单只翻转 `NoSignal`：桌面、只读控件这类**明确拒绝**的照样拒绝，
+/// 否则用户在某个程序里点过一次，以后焦点落在它的只读区域也会去 Ctrl+V。
+/// macOS 不用：那边的 NoSignal 表示焦点是按钮、菜单这类控件，是明确的否定信号。
+pub fn editability_gate_with(ctx: &context::AppContext, user_apps: &[String]) -> EditableGate {
     #[cfg(target_os = "macos")]
     {
+        let _ = user_apps;
         macos::editability_gate(ctx)
     }
     #[cfg(not(target_os = "macos"))]
     {
-        windows_editability_gate(ctx)
+        let gate = windows_editability_gate(ctx);
+        let proc = ctx.process_name.trim().to_lowercase();
+        if gate == EditableGate::NoSignal && !proc.is_empty() && user_apps.iter().any(|app| *app == proc) {
+            return EditableGate::UserAllowlist;
+        }
+        gate
     }
 }
 
@@ -661,19 +715,20 @@ unsafe fn do_inject(target: HWND, focus: HWND, text: &str, restore_clipboard: bo
         sent, last_err, focus_class, target.0 as isize, focus.0 as isize, text.len(), fg_ok
     );
 
-    // SendInput Ctrl+V is fire-and-forget. For Chromium-class windows we
-    // used to mark ALL results as uncertain, but that was too aggressive —
-    // it blocked every browser input field. Now we only mark as uncertain
-    // when UIA says the focused element is NOT an editable control.
-    let uncertain = false; // UIA-based editability is checked upstream in probe
-
     if sent >= 4 {
+        // SendInput 返回 4 不代表插进去了（pitfalls 28）：目标以管理员运行、SayIt 没有时，
+        // UIPI 会静默丢掉按键，返回值和 GetLastError 都照常。这是唯一能提前看出来的情况，
+        // 标成 uncertain，前端会在插入之后再弹复制卡片，文字不会就这么丢了。
+        // 只认「确定是管理员」(Some(true))：令牌打不开（None）也可能是系统进程、受保护进程，
+        // 把它也算上的话，那些程序里每次插字都会多弹一张卡片。
+        let (self_elevated, target_elevated) = elevation_state(target);
+        let likely_uipi = self_elevated == Some(false) && target_elevated == Some(true);
         return InjectResult {
             ok: true,
             strategy: Some("send_input".to_string()),
-            reason: None,
+            reason: likely_uipi.then(|| "target_elevated".to_string()),
             detail: Some(detail),
-            uncertain,
+            uncertain: likely_uipi,
         };
     }
 
@@ -1137,6 +1192,17 @@ unsafe fn describe_paste_target(target: HWND, paste_target: HWND) -> String {
 /// —— 此时 "selfElevated=false targetElevated=?" 本身就强烈暗示目标是管理员进程。
 #[cfg(windows)]
 fn describe_elevation(target: HWND) -> String {
+    let (self_elevated, target_elevated) = elevation_state(target);
+    format!(
+        "selfElevated={} targetElevated={}",
+        fmt_bool_opt(self_elevated),
+        fmt_bool_opt(target_elevated)
+    )
+}
+
+/// (SayIt 是否以管理员运行, 目标是否以管理员运行)。查不到记 None。
+#[cfg(windows)]
+fn elevation_state(target: HWND) -> (Option<bool>, Option<bool>) {
     use std::sync::OnceLock;
     static SELF_ELEVATED: OnceLock<Option<bool>> = OnceLock::new();
     let self_elevated = *SELF_ELEVATED.get_or_init(|| unsafe { token_elevated(ffi::GetCurrentProcess()) });
@@ -1158,11 +1224,7 @@ fn describe_elevation(target: HWND) -> String {
             }
         }
     };
-    format!(
-        "selfElevated={} targetElevated={}",
-        fmt_bool_opt(self_elevated),
-        fmt_bool_opt(target_elevated)
-    )
+    (self_elevated, target_elevated)
 }
 
 #[cfg(windows)]
@@ -1674,6 +1736,8 @@ mod tests {
         describe_editability, is_likely_editable_pub, normalize_for_edit, selection_len_matches,
         windows_editability_gate as editability_gate, EditableGate,
     };
+    #[cfg(not(target_os = "macos"))]
+    use super::{editability_gate_with, normalize_direct_insert_apps};
     use crate::context::AppContext;
 
     /// 这条判据决定「长度没变」时要不要重试。认错成「替换成功」只是少救一次；
@@ -1754,6 +1818,30 @@ mod tests {
         // 放行微信的确实是进程名那一层，不是别的判据顺手放过去的。
         assert_eq!(editability_gate(&ctx), EditableGate::NoSignal);
         assert!(!is_likely_editable_pub(&ctx));
+    }
+
+    /// 用户在复制卡片上点过「以后直接写入」：只把 NoSignal 翻成 UserAllowlist。
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn user_allowlist_only_flips_no_signal() {
+        let apps = normalize_direct_insert_apps(["  QBittorrent.EXE ", "qbittorrent.exe", ""]);
+        assert_eq!(apps, vec!["qbittorrent.exe".to_string()]);
+
+        let ctx = weixin_4x_ctx("qbittorrent.exe");
+        assert_eq!(editability_gate_with(&ctx, &apps), EditableGate::UserAllowlist);
+        assert!(EditableGate::UserAllowlist.is_editable());
+        // 不在名单里的程序不受影响
+        assert_eq!(editability_gate_with(&weixin_4x_ctx("other.exe"), &apps), EditableGate::NoSignal);
+
+        // 明确拒绝的照样拒绝：把 explorer 加进名单，桌面也不能变成可写
+        let desktop = AppContext {
+            process_name: "explorer.exe".to_string(),
+            window_class: "Progman".to_string(),
+            focus_class: "SysListView32".to_string(),
+            ..Default::default()
+        };
+        let with_explorer = normalize_direct_insert_apps(["explorer.exe"]);
+        assert_eq!(editability_gate_with(&desktop, &with_explorer), EditableGate::ExplorerDesktopReject);
     }
 
     /// 桌面图标重命名时 explorer 确实有 caret，但那里不是文本注入目标；

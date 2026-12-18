@@ -14,12 +14,12 @@ import { drawBars, resetWaveform } from '@/services/waveform'
 import { Switch } from '@/components/ui/switch'
 import { Segmented } from '@/components/ui/segmented'
 import AppSection from './AppSection'
+import DirectInsertAppsRow from './DirectInsertAppsRow'
 import BackupSection from './BackupSection'
 import WebDavSection from './WebDavSection'
 import MicrophoneSection from './MicrophoneSection'
 import type { MicVolumeLevel } from './MicrophoneSection'
-import { ComboShortcutInput, PTTShortcutInput } from './ShortcutInputs'
-import { pttShortcutConflictsWithAccelerator } from '@/lib/shortcutKeys'
+import { ComboShortcutInput } from './ShortcutInputs'
 import VoiceActionsSection from './VoiceActionsSection'
 import { voiceActionShortcutConflict } from '@/services/voiceActions/shortcutConflicts'
 import { t, type LanguagePreference, type TranslationKey } from '@/i18n'
@@ -64,8 +64,6 @@ export default function GeneralSettingsPage() {
   const [muteSystemAudio, setMuteSystemAudio] = useState(false)
   const [protectClipboard, setProtectClipboard] = useState(true)
   const [handsFreeKey, setHandsFreeKey] = useState('AltRight')
-  // 按住说话默认不绑（空串），和语音翻译 / 随便问一样设了才开启
-  const [pttKey, setPttKey] = useState('')
   const [aiToggleKey, setAiToggleKey] = useState('')
   const [historyEnabled, setHistoryEnabled] = useState(true)
   const [audioRetentionEnabled, setAudioRetentionEnabled] = useState(true)
@@ -130,7 +128,6 @@ export default function GeneralSettingsPage() {
       }
     }).catch(() => { })
     getSetting('shortcutHandsFree', 'AltRight').then((value) => setHandsFreeKey(value as string))
-    getSetting<string>('shortcutPTT', '').then((value) => setPttKey(String(value ?? '')))
     getSetting('shortcutToggleAi', '').then((value) => setAiToggleKey(value as string))
     listMicrophones().then(setMics).catch(() => { })
     return () => { cancelled = true }
@@ -170,29 +167,17 @@ export default function GeneralSettingsPage() {
   const handleAudioRetentionDaysChange = async (value: number) => { setAudioRetentionDays(value); await setSetting('audioRetentionDays', value) }
   const handleLogRetentionDaysChange = async (value: number) => { setLogRetentionDays(value); await setSetting('logRetentionDays', value) }
   const handleHandsFreeChange = async (value: string) => { setHandsFreeKey(value); await setSetting('shortcutHandsFree', value); bridge.notifyShortcutsChanged(); refreshPTTSetting() }
-  const handlePTTChange = async (value: string) => { setPttKey(value); await setSetting('shortcutPTT', value); bridge.notifyShortcutsChanged(); refreshPTTSetting() }
 
-  // 应用内部快捷键互斥：免提、按住说话、预设切换、AI 整理开关、翻译 / 随便问绑同一个键，
+  // 应用内部快捷键互斥：免提、预设切换、AI 整理开关、翻译 / 随便问绑同一个键，
   // 两个功能会同时被触发。提交前拦下来，而不是等用户按了才发现行为诡异。
-  // 按住说话的格式和组合键不同（物理键成员），要用 pttShortcutConflictsWithAccelerator 比。
-  const validatePTT = useCallback(async (value: string) => {
-    if (!value) return null
-    if (pttShortcutConflictsWithAccelerator(value, handsFreeKey)) return t('settings.shortcuts.conflictHandsFree')
-    if (aiToggleKey && pttShortcutConflictsWithAccelerator(value, aiToggleKey)) return t('settings.shortcuts.conflictAiToggle')
-    const presetShortcuts = await getPresetShortcuts()
-    if (Object.values(presetShortcuts).some((shortcut) => pttShortcutConflictsWithAccelerator(value, shortcut))) {
-      return t('settings.shortcuts.conflictPreset')
-    }
-    return voiceActionShortcutConflict((existing) => pttShortcutConflictsWithAccelerator(value, existing))
-  }, [handsFreeKey, aiToggleKey])
+  // 独立的「按住说话」键 0.2.8 起并入免提键（按住免提键说话），这里不再有它。
   const validateHandsFree = useCallback(async (value: string) => {
     if (!value) return null
-    if (pttKey && pttShortcutConflictsWithAccelerator(pttKey, value)) return t('settings.shortcuts.conflictPtt')
     if (value === aiToggleKey) return t('settings.shortcuts.conflictAiToggle')
     const presetShortcuts = await getPresetShortcuts()
     if (Object.values(presetShortcuts).includes(value)) return t('settings.shortcuts.conflictPreset')
     return voiceActionShortcutConflict((existing) => existing === value)
-  }, [pttKey, aiToggleKey])
+  }, [aiToggleKey])
 
   const drawWaveform = useCallback((analyser: AnalyserNode) => {
     const canvas = canvasRef.current; if (!canvas) return
@@ -251,30 +236,15 @@ export default function GeneralSettingsPage() {
     <div className="mx-auto max-w-4xl p-8">
       <h1 className="mb-6 text-2xl font-bold">{t('settings.title')}</h1>
       <div className="space-y-6">
-        {/* 界面语言排在最前：看不懂界面的人做不了下面任何一件事。
-            这张卡自己走 t()，所以切换后它连自己的标题一起变，用户能立刻确认生效了。 */}
-        <Card>
-          <CardContent className="p-6">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="min-w-0">
-                <h2 className="text-lg font-semibold">{t('settings.general.language.title')}</h2>
-                <p className="mt-1 text-sm text-muted-foreground">{t('settings.general.language.hint')}</p>
-              </div>
-              <div className="shrink-0" style={ready ? undefined : { visibility: 'hidden' }}>
-                <Segmented
-                  label={t('settings.general.language.title')}
-                  value={languagePreference}
-                  options={LANGUAGE_OPTIONS.map((opt) => ({ value: opt.value, label: t(opt.labelKey) }))}
-                  onChange={(value) => void handleLanguageChange(value)}
-                  animated={animate}
-                  className="justify-end"
-                />
-              </div>
-            </div>
-          </CardContent>
-        </Card>
+        {/* 麦克风排在最前（用户 2026-12 定）：它是录音链路的入口，选错设备什么都录不到。
+            界面语言挪到「偏好设置」下面：语言一般只设一次，不必占着第一屏。 */}
+        <MicrophoneSection mics={mics} selectedMic={selectedMic} testing={testing} volumeLevel={volumeLevel}
+          virtualDefaultNote={!selectedMic && micPlan?.reason === 'virtual_avoided'
+            ? t('mic.virtualDefaultNote', { virtual: micPlan.avoidedName, device: micPlan.chosenName })
+            : ''}
+          onCanvasRef={(node) => { canvasRef.current = node }} onMicChange={handleMicChange} onTestMic={testMic} errorMessage={micError} />
 
-        {/* macOS：辅助功能 / 麦克风授权。没有它们热键和插字都用不了，所以紧跟在语言后面 */}
+        {/* macOS：辅助功能 / 麦克风授权。没有它们热键和插字都用不了，所以排在前面 */}
         {IS_MAC && (
           <Card>
             <CardContent className="space-y-4 p-6">
@@ -304,27 +274,13 @@ export default function GeneralSettingsPage() {
                 label={<ShortcutLabel label={t('settings.shortcuts.handsFree')} help={t(IS_MAC ? 'settings.shortcuts.handsFreeHelpMac' : 'settings.shortcuts.handsFreeHelp')} />}
                 description={t('settings.shortcuts.handsFreeDesc')}
               />
-              {/* 按住说话：独立快捷键，与免提并存（issue #100）。默认不绑，设了才监听 */}
-              <PTTShortcutInput
-                value={pttKey}
-                onChange={handlePTTChange}
-                validate={validatePTT}
-                label={<ShortcutLabel label={t('settings.shortcuts.ptt')} help={t(IS_MAC ? 'settings.shortcuts.pttHelpMac' : 'settings.shortcuts.pttHelp')} />}
-                description={t('settings.shortcuts.pttDesc')}
-              />
+              {/* 独立的「按住说话」键 0.2.8 起并入免提键：按一下开关，按住说、松开即停（issue #110）。
+                  这个行为固定开着、没有设置项（用户 2026-12 定），用法写在上面的说明和 ⓘ 里。 */}
               {/* 语音翻译 / 随便问：默认关，关着时只有一行开关 */}
               <VoiceActionsSection />
             </div>
           </CardContent>
         </Card>
-
-        {/* 麦克风排在「偏好设置」前面：它是录音链路的入口，选错设备什么都录不到；
-            而下面那三个开关（提示音、静音外放、剪贴板保护）都是可选的锦上添花。 */}
-        <MicrophoneSection mics={mics} selectedMic={selectedMic} testing={testing} volumeLevel={volumeLevel}
-          virtualDefaultNote={!selectedMic && micPlan?.reason === 'virtual_avoided'
-            ? t('mic.virtualDefaultNote', { virtual: micPlan.avoidedName, device: micPlan.chosenName })
-            : ''}
-          onCanvasRef={(node) => { canvasRef.current = node }} onMicChange={handleMicChange} onTestMic={testMic} errorMessage={micError} />
 
         <Card>
           <CardContent className="space-y-4 p-6">
@@ -349,6 +305,29 @@ export default function GeneralSettingsPage() {
                 <p className="text-xs text-muted-foreground">{t('settings.prefs.protectClipboardDesc')}</p>
               </div>
               <Switch checked={protectClipboard} onChange={() => void toggleProtectClipboard()} noAnimation={!animate} hidden={!ready} />
+            </div>
+            <DirectInsertAppsRow />
+          </CardContent>
+        </Card>
+
+        {/* 界面语言。这张卡自己走 t()，所以切换后它连自己的标题一起变，用户能立刻确认生效了。 */}
+        <Card>
+          <CardContent className="p-6">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <h2 className="text-lg font-semibold">{t('settings.general.language.title')}</h2>
+                <p className="mt-1 text-sm text-muted-foreground">{t('settings.general.language.hint')}</p>
+              </div>
+              <div className="shrink-0" style={ready ? undefined : { visibility: 'hidden' }}>
+                <Segmented
+                  label={t('settings.general.language.title')}
+                  value={languagePreference}
+                  options={LANGUAGE_OPTIONS.map((opt) => ({ value: opt.value, label: t(opt.labelKey) }))}
+                  onChange={(value) => void handleLanguageChange(value)}
+                  animated={animate}
+                  className="justify-end"
+                />
+              </div>
             </div>
           </CardContent>
         </Card>

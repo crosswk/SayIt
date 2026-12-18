@@ -64,6 +64,7 @@ vi.mock('../../bridge', () => {
     onPTTUp: h.on('ptt-up'),
     onPTTToggle: h.on('ptt-toggle'),
     onToggleHandsFree: h.on('hands-free'),
+    onHandsFreeUp: h.on('hands-free-up'),
     onToggleTranslate: h.on('translate'),
     onToggleAsk: h.on('ask'),
     onOverlayOpenLink: h.on('open-link'),
@@ -158,8 +159,15 @@ vi.mock('../../personalization/store', async () => ({
 }))
 vi.mock('../../../stores/activePreset', () => ({ setActivePresetKnown: vi.fn() }))
 vi.mock('@/i18n', () => ({ t: (key: string) => key, getLocale: () => 'zh-CN' }))
+// 简繁转换要动态 import 词典，真实加载耗时超出 flush() 的微任务轮数，插字就落到断言之后了。
+// 这里测的是录音流程，不测字形转换，直接原样返回。
+vi.mock('../../chineseScript', () => ({
+  getChineseScript: vi.fn(async () => 'simplified'),
+  convertChineseScript: vi.fn(async (text: string) => text),
+}))
 
 import * as bridge from '../../bridge'
+import { startCapture } from '../../audio'
 import { invoke } from '@tauri-apps/api/core'
 import { addRuntimeEvent } from '../../debugLog'
 import { RecorderOrchestrator } from '../RecorderOrchestrator'
@@ -382,6 +390,51 @@ describe('RecorderOrchestrator 失败与边界路径', () => {
     expect(store.history[0]).toMatchObject({ asrText: '请帮我复制' })
   })
 
+  it('判据没信号（no_signal）：照样插字，再弹卡片，带上程序名供「以后直接写入」', async () => {
+    h.state.probe = { ...h.state.probe, editable: false, verdict: 'not_editable', gate: 'no_signal', process: 'quark.exe' }
+    await startedOrchestrator()
+    await recordAndRelease(2)
+
+    provider.callbacks!.onFinal(finalResult('你好夸克'))
+    await flush(60)
+
+    expect(bridge.pasteText).toHaveBeenCalledTimes(1)
+    const fallback = vi.mocked(bridge.presentOverlay).mock.calls
+      .map((c) => c[0] as Record<string, unknown>)
+      .find((p) => p.state === 'fallback')
+    expect(fallback).toMatchObject({ fallbackText: '你好夸克', fallbackReason: 'insert_unconfirmed', fallbackProcess: 'quark.exe' })
+  })
+
+  it('明确拒绝（只读控件）：仍然不插字，卡片不带程序名', async () => {
+    h.state.probe = { ...h.state.probe, editable: false, verdict: 'not_editable', gate: 'uia_read_only', process: 'quark.exe' }
+    await startedOrchestrator()
+    await recordAndRelease(2)
+
+    provider.callbacks!.onFinal(finalResult('只读'))
+    await flush(60)
+
+    expect(bridge.pasteText).not.toHaveBeenCalled()
+    const fallback = vi.mocked(bridge.presentOverlay).mock.calls
+      .map((c) => c[0] as Record<string, unknown>)
+      .find((p) => p.state === 'fallback')
+    expect(fallback).toMatchObject({ fallbackReason: 'not_editable', fallbackProcess: '' })
+  })
+
+  it('目标以管理员运行：插字报成功但拿不准，弹卡片说明权限', async () => {
+    h.state.pasteResult = { ok: true, strategy: 'send_input', uncertain: true, reason: 'target_elevated' }
+    await startedOrchestrator()
+    await recordAndRelease(2)
+
+    provider.callbacks!.onFinal(finalResult('管理员窗口'))
+    await flush(60)
+
+    expect(bridge.pasteText).toHaveBeenCalledTimes(1)
+    const fallback = vi.mocked(bridge.presentOverlay).mock.calls
+      .map((c) => c[0] as Record<string, unknown>)
+      .find((p) => p.state === 'fallback')
+    expect(fallback).toMatchObject({ fallbackText: '管理员窗口', fallbackReason: 'target_elevated' })
+  })
+
   it('重复的 final 只处理一次', async () => {
     await startedOrchestrator()
     await recordAndRelease(2)
@@ -508,6 +561,82 @@ describe('RecorderOrchestrator 免提与中途断线', () => {
     await flush(60)
     expect(bridge.pasteText).toHaveBeenCalledTimes(1)
     expect(store.history).toHaveLength(1)
+  })
+
+  it('设置里选的麦克风不在了：改用系统默认照常录音，不判启动失败', async () => {
+    h.state.settings = { selectedMic: 'gone-mic' }
+    vi.mocked(startCapture).mockImplementationOnce(async () => {
+      const error = new Error('Requested device not found')
+      error.name = 'OverconstrainedError'
+      throw error
+    })
+    await startedOrchestrator()
+    emit('ptt-down')
+    await flush()
+    expect(orch.getState()).toBe('recording')
+    const [first, second] = vi.mocked(startCapture).mock.calls.slice(-2)
+    expect(first[0]).toBe('gone-mic')
+    expect(second[0]).toBeUndefined()
+  })
+
+  describe('免提键的按住说话（issue #110）', () => {
+    it('按住超过阈值再松开 = 松开即停', async () => {
+      await startedOrchestrator()
+      emit('hands-free')
+      await flush()
+      expect(orch.getState()).toBe('recording')
+      feedAudio(2)
+      emit('hands-free-up', { heldMs: 2000 })
+      await flush()
+      expect(orch.getState()).toBe('processing')
+      expect(provider.stop).toHaveBeenCalledTimes(1)
+    })
+
+    it('短按松开不停，照旧当开关', async () => {
+      await startedOrchestrator()
+      emit('hands-free')
+      await flush()
+      feedAudio(1)
+      emit('hands-free-up', { heldMs: 150 })
+      await flush()
+      expect(orch.getState()).toBe('recording')
+      expect(provider.stop).not.toHaveBeenCalled()
+    })
+
+    it('第一次用免提键录完、插字后提示一次这个用法', async () => {
+      await startedOrchestrator()
+      emit('hands-free')
+      await flush()
+      feedAudio(2)
+      emit('hands-free-up', { heldMs: 1500 })
+      await flush()
+      expect(orch.getState()).toBe('processing')
+      provider.callbacks!.onFinal(finalResult('按住说的'))
+      await flush(60)
+      expect(bridge.pasteText).toHaveBeenCalledTimes(1)
+      const toasts = vi.mocked(bridge.presentOverlay).mock.calls
+        .map((c) => c[0] as Record<string, unknown>)
+        .filter((p) => p.state === 'toast')
+      expect(toasts.map((p) => p.toastText)).toContain('overlay.toastHoldToTalkTip')
+    })
+
+    it('录音中按下去是停止：那一下按住再松开不会再开始或做别的', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+      await startedOrchestrator()
+      emit('hands-free')
+      await flush()
+      feedAudio(2)
+      emit('hands-free-up', { heldMs: 120 })
+      await vi.advanceTimersByTimeAsync(600) // 过 500ms 冷却
+      emit('hands-free')
+      await flush()
+      expect(orch.getState()).toBe('processing')
+      emit('hands-free-up', { heldMs: 2000 })
+      await flush()
+      expect(orch.getState()).toBe('processing')
+      expect(provider.start).toHaveBeenCalledTimes(1)
+      expect(provider.stop).toHaveBeenCalledTimes(1)
+    })
   })
 
   it('录音中途连接断开：立刻报失败，已经说的那段音频存进历史', async () => {

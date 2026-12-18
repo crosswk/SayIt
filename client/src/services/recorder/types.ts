@@ -59,6 +59,12 @@ export interface PTTEventPayload {
  */
 export const MAX_RECORDING_SEC = 300
 
+/**
+ * 免提键按住超过这个时长再松开才算按住说话（松开即停），短于它算短按（开关）。
+ * 300ms：正常敲一下键在 100~200ms，想按住说话的人至少会按住半秒以上，中间留出余量。
+ */
+export const HANDS_FREE_HOLD_MS = 300
+
 /** 距上限还剩多少秒时，计时区改为显示倒计时（提醒即将到点） */
 export const RECORDING_COUNTDOWN_SEC = 60
 

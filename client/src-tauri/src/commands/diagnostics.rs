@@ -16,6 +16,10 @@ pub fn collect_settings(storage: State<Storage>) -> Result<Value, String> {
         "autoLaunch", "selectedMic", "hotwords", "builtinHotwordSets",
         "stats", "activePresetId", "audioRetentionDays",
         "serverUrl", "language",
+        // 用户报「输出成了繁体/简体」时，先看这个设置是什么
+        "chineseScript",
+        // 用户报「文字插进了不该进的地方」时，先看是不是他自己加过的程序
+        "directInsertApps",
     ];
 
     let mut settings = serde_json::Map::new();

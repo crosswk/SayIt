@@ -1133,13 +1133,35 @@ pub fn set_dock_icon_visible(app: &AppHandle, visible: bool) {
 pub fn show_main_window(window: &tauri::WebviewWindow) {
     set_dock_icon_visible(window.app_handle(), true);
     set_main_window_memory_low(window, false);
+    set_main_window_parked(window.as_ref().window(), false);
     let _ = window.show();
     let _ = window.unminimize();
     let _ = window.set_focus();
 }
 
+/// macOS：主窗「停」在屏幕上但看不见（见 appkit::set_window_parked），代替真正隐藏，
+/// 让主窗里的 getUserMedia 在后台也能立刻拿到麦克风（issue #106）。其他平台什么都不做。
+/// 排到主线程执行；在主线程上调用时 Tauri 会直接执行，和随后的 show 保持先后顺序。
+pub fn set_main_window_parked(window: tauri::Window, parked: bool) {
+    #[cfg(target_os = "macos")]
+    {
+        let target = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            if let Ok(ns_window) = target.ns_window() {
+                unsafe { crate::platform::macos::appkit::set_window_parked(ns_window, parked) };
+            }
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (window, parked);
+}
+
 /// 主窗藏到托盘的统一入口。
+/// macOS 上不 orderOut，而是停在屏幕上（理由见 set_main_window_parked）。
 pub fn hide_main_window(window: &tauri::Window) {
+    #[cfg(target_os = "macos")]
+    set_main_window_parked(window.clone(), true);
+    #[cfg(not(target_os = "macos"))]
     let _ = window.hide();
     set_dock_icon_visible(window.app_handle(), false);
     if let Some(webview_window) = window.app_handle().get_webview_window(window.label()) {

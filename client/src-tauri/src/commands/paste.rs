@@ -1,5 +1,7 @@
+use crate::commands::system::write_log_line;
 use crate::context::{AppContext, ContextDetector};
 use crate::inject;
+use crate::storage::Storage;
 use crate::window::WindowState;
 use serde::Serialize;
 use serde_json::Value;
@@ -166,6 +168,55 @@ pub fn get_active_app_context(detector: State<ContextDetector>) -> Result<Option
 #[tauri::command]
 pub fn copy_text(text: String) -> Result<(), String> {
     inject_to_clipboard(&text).map_err(|e| e.to_string())
+}
+
+/// 启动时把「以后直接写入」的程序名单从库里同步到判据（见 inject::set_direct_insert_apps）。
+pub fn load_direct_insert_apps(storage: &Storage) {
+    let apps = read_direct_insert_apps(storage);
+    if !apps.is_empty() {
+        write_log_line(&format!("[inject] direct-insert apps loaded count={}", apps.len()));
+    }
+    inject::set_direct_insert_apps(apps);
+}
+
+fn read_direct_insert_apps(storage: &Storage) -> Vec<String> {
+    let value = storage.get(inject::DIRECT_INSERT_APPS_KEY, Some(&serde_json::json!([])));
+    let names = value
+        .as_array()
+        .map(|items| items.iter().filter_map(|v| v.as_str().map(str::to_string)).collect::<Vec<_>>())
+        .unwrap_or_default();
+    inject::normalize_direct_insert_apps(names)
+}
+
+fn save_direct_insert_apps(storage: &Storage, apps: Vec<String>) -> Result<Vec<String>, String> {
+    let normalized = inject::normalize_direct_insert_apps(apps);
+    storage
+        .set(inject::DIRECT_INSERT_APPS_KEY, &serde_json::json!(normalized))
+        .map_err(|e| e.to_string())?;
+    inject::set_direct_insert_apps(normalized.clone());
+    Ok(normalized)
+}
+
+/// 复制卡片上点「以后直接写入」：把这个程序加进名单。以后判据在它那里落空时也直接插字。
+#[tauri::command]
+pub fn add_direct_insert_app(process: String, storage: State<Storage>) -> Result<Vec<String>, String> {
+    let mut apps = read_direct_insert_apps(&storage);
+    apps.push(process.clone());
+    let saved = save_direct_insert_apps(&storage, apps)?;
+    write_log_line(&format!(
+        "[inject] direct-insert app added process={} count={}",
+        process.trim().to_lowercase(),
+        saved.len()
+    ));
+    Ok(saved)
+}
+
+/// 设置页整体覆盖名单（移除某一项时用）。
+#[tauri::command]
+pub fn set_direct_insert_apps(apps: Vec<String>, storage: State<Storage>) -> Result<Vec<String>, String> {
+    let saved = save_direct_insert_apps(&storage, apps)?;
+    write_log_line(&format!("[inject] direct-insert apps updated count={}", saved.len()));
+    Ok(saved)
 }
 
 fn inject_to_clipboard(text: &str) -> Result<(), String> {

@@ -51,15 +51,17 @@ export default function MicrophoneSection({
   return (
     <Card>
       <CardContent className="p-6">
-        <h2 className="mb-4 text-lg font-semibold">{t('mic.title')}</h2>
+        <h2 id="mic-section-heading" className="mb-4 text-lg font-semibold">{t('mic.title')}</h2>
         <div className="space-y-4">
           <div>
-            <label className="mb-2 block text-sm text-foreground">{t('mic.select')}</label>
+            {/* 不再单独写「选择麦克风」：卡片标题就是「麦克风」，下拉框一眼就知道是干什么的（用户 2026-12 定）。
+                读屏的名字由 labelledBy 指向卡片标题。 */}
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
               <Select
                 value={selectedMic}
                 onChange={onMicChange}
                 options={micOptions}
+                labelledBy="mic-section-heading"
                 className="sm:flex-1"
               />
               <Button variant="outline" size="sm" onClick={onTestMic} disabled={testing} className="h-9 shrink-0 px-4">

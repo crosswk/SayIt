@@ -28,6 +28,7 @@ import { BUILTIN_SETS, MAX_HOTWORDS } from '@/services/hotwords/model'
 import { builtinInputKey, useHotwordsManager } from '@/services/hotwords/useHotwordsManager'
 import TextReplacementSection from '@/components/TextReplacementSection'
 import TextFormatSection from '@/components/TextFormatSection'
+import ChineseScriptSection from '@/components/ChineseScriptSection'
 import { useSortable, DragHandle } from '@/components/ui/sortable'
 import { t, type TranslationKey } from '@/i18n'
 import { RichText } from '@/i18n/RichText'
@@ -607,6 +608,9 @@ export default function Dictionary() {
       {/* ===== 文本处理 Tab ===== */}
       {tab === 'replacement' && (
         <>
+          {/* 放在「格式规范」上面、单独一张卡：格式规范开着 AI 时不生效，字形转换任何时候都生效，
+              放进同一张卡会和那张卡的「仅在关闭 AI 整理时生效」说明打架 */}
+          <ChineseScriptSection />
           <TextFormatSection />
           <TextReplacementSection />
         </>

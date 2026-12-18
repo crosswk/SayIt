@@ -37,7 +37,7 @@ const DEFAULT_HANDS_FREE: string = getDefault<string>('shortcutHandsFree') || 'A
  */
 async function validateHandsFreeAgainstPTT(value: string): Promise<string | null> {
   if (!value) return null
-  // 按住说话默认不绑（空串），用户在设置里设过才会撞上
+  // 独立的按住说话键 0.2.8 起并入免提键，启动时存量值被清空；这条检查只为还没重启过的旧数据留着
   const ptt = await getSetting('shortcutPTT', '') as string
   return pttShortcutConflictsWithAccelerator(ptt, value)
     ? t('settings.shortcuts.conflictPtt')

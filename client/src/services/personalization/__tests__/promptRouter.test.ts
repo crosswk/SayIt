@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { matchesAppPromptRule } from '../promptRouter'
+import { matchesAppPromptRule, parseProcessNameList } from '../promptRouter'
 import { BUILTIN_APP_RULES } from '../defaults'
 import type { AppPromptRule } from '../types'
 import type { ActiveAppContext } from '@/types/appContext'
@@ -69,5 +69,24 @@ describe('matchesAppPromptRule', () => {
 
   it('无上下文时不命中', () => {
     expect(matchesAppPromptRule(ruleById('teams'), null)).toBe(false)
+  })
+})
+
+describe('parseProcessNameList', () => {
+  it('带空格的 exe 名保持完整（issue #113）', () => {
+    expect(parseProcessNameList('DSH Next.exe')).toEqual(['DSH Next.exe'])
+    expect(parseProcessNameList('DSH Next.exe, feishu.exe')).toEqual(['DSH Next.exe', 'feishu.exe'])
+  })
+
+  it('按半角、全角逗号和换行分隔，去掉空项', () => {
+    expect(parseProcessNameList('a.exe，b.exe\nc.exe,, ')).toEqual(['a.exe', 'b.exe', 'c.exe'])
+  })
+
+  it('拆出来的名字能命中进程名带空格的窗口', () => {
+    const rule: AppPromptRule = {
+      ...ruleById('notepad'),
+      matcher: { processNames: parseProcessNameList('DSH Next.exe'), windowTitleIncludes: [], windowClasses: [], automationIds: [] },
+    }
+    expect(matchesAppPromptRule(rule, { processName: 'DSH Next.exe' })).toBe(true)
   })
 })

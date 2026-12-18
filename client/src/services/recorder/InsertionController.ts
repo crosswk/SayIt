@@ -1,3 +1,4 @@
+import { IS_MAC } from '@/lib/platform'
 import { addRuntimeEvent } from '../debugLog'
 import { isUnconfirmedPaste } from './helpers'
 import type { PasteService, ProbeResult } from './PasteService'
@@ -6,7 +7,8 @@ import type { PasteService, ProbeResult } from './PasteService'
 export type InsertionOutcome =
   | { kind: 'stale' }
   | { kind: 'inserted' }
-  | { kind: 'fallback'; reason: string }
+  /** process：卡片上「以后直接写入」要加进名单的程序，只在 insert_unconfirmed 时给 */
+  | { kind: 'fallback'; reason: string; process?: string }
 
 const STALE: InsertionOutcome = { kind: 'stale' }
 
@@ -29,15 +31,38 @@ export interface InsertionOptions {
  * 根据结果改状态、弹卡片仍由编排器做。
  */
 export class InsertionController {
-  constructor(private readonly paste: PasteService) {}
+  constructor(private readonly paste: PasteService) { }
 
   async insert(text: string, opts: InsertionOptions): Promise<InsertionOutcome> {
     const insertionStartedAt = Date.now()
     const { runId } = opts
     // 始终使用本次 final 携带的 probe 快照，不能读取可能已被下一次录音覆盖的实例字段。
     const capturedProbe = opts.probeResult
-    const probe = capturedProbe ?? await this.paste.getProbeResult()
+    let probe = capturedProbe ?? await this.paste.getProbeResult()
     if (!opts.isCurrent()) return STALE
+
+    // 录音开始时的快照说「四层判据全空」(no_signal) 时，插字前在同一个窗口里再探一次。
+    // 实测（PR #105 附的日志，夸克）：同一个 Chromium 窗口按热键那一刻 UIA 只给出一个
+    // 不可聚焦的 Pane，十几秒后再按就是 Edit、正常插进去。可能是 Chromium 被 UIA 第一次
+    // 询问时还没建好无障碍树，也可能是用户说话时才点进输入框 —— 两种情况再探一次都能救回来。
+    // 只在 no_signal 时做：只读控件、桌面这类明确拒绝的不重探；窗口变了（hwnd 不同）也不用
+    // 新结果，否则文字会插进用户说完话后切过去的另一个窗口。
+    let reprobe: Record<string, unknown> | undefined
+    if (capturedProbe && !capturedProbe.editable && capturedProbe.gate === 'no_signal') {
+      const fresh = await this.paste.getProbeResult()
+      if (!opts.isCurrent()) return STALE
+      const sameWindow = fresh.hwnd === capturedProbe.hwnd && fresh.hwnd !== '0'
+      const adopted = sameWindow && fresh.editable && !fresh.isCurrentAppProcess
+      reprobe = { gate: fresh.gate, editable: fresh.editable, sameWindow, adopted }
+      addRuntimeEvent('info', 'recorder', 'Re-probed target after no_signal', {
+        runId,
+        probeId: capturedProbe.probeId,
+        freshProbeId: fresh.probeId,
+        ...reprobe,
+        detail: fresh.detail,
+      })
+      if (adopted) probe = fresh
+    }
 
     const usedCapturedProbe = capturedProbe !== null
     const probeAgeMs = typeof probe.completedAt === 'number' ? Date.now() - probe.completedAt : undefined
@@ -61,6 +86,7 @@ export class InsertionController {
       windowClass: probe.windowClass,
       focusClass: probe.focusClass,
       usedCapturedProbe,
+      reprobe,
       probeAgeMs,
       probeDurationMs,
       finalToDecisionMs: opts.finalReceivedAt > 0 ? insertionStartedAt - opts.finalReceivedAt : undefined,
@@ -80,7 +106,18 @@ export class InsertionController {
       })
     }
 
-    if (!probe.editable) {
+    // 判据什么信号都没拿到（no_signal，重探之后也一样）：照样插，插完再弹复制卡片。
+    // 以前这里直接只弹卡片，可这类窗口多数其实能打字（夸克、自绘界面），用户每次都得
+    // 手动粘贴。插了再弹卡片，插进去了关掉就行，没插进去文字也还在卡片上。
+    // 桌面、只读控件这类明确拒绝的不在此列；macOS 的 no_signal 是「焦点在按钮上」，也不算。
+    // 被拒的方案：全局「强制发送」开关（PR #105），把明确拒绝的情况也一起放行了。
+    const insertAnyway = !probe.editable
+      && probe.gate === 'no_signal'
+      && !probe.isCurrentAppProcess
+      && probe.hwnd !== '0'
+      && !IS_MAC
+
+    if (!probe.editable && !insertAnyway) {
       // 目标不可编辑时只展示主动操作卡片，不提前改写用户剪贴板。
       addRuntimeEvent('info', 'recorder', 'Target is not editable; showing fallback card', {
         probeId: probe.probeId,
@@ -106,6 +143,30 @@ export class InsertionController {
     const result = await this.paste.pasteText(text, probe, opts.protectClipboard)
     if (!opts.isCurrent()) return STALE
     const pasteExecMs = Date.now() - pasteStartedAt
+
+    // 目标以管理员运行、SayIt 没有：按键多半被 Windows 静默丢了（pitfalls 28）。
+    // 排在 insertAnyway 前面：这种情况加进「直接写入」名单也没用，卡片要说的是权限。
+    if (result.ok && result.uncertain) {
+      addRuntimeEvent('warn', 'recorder', 'External text insertion unconfirmed; showing fallback card', {
+        strategy: result.strategy,
+        reason: result.reason,
+        gate: probe.gate,
+        detail: result.detail,
+        pasteExecMs,
+      })
+      return { kind: 'fallback', reason: result.reason === 'target_elevated' ? 'target_elevated' : 'paste_unconfirmed' }
+    }
+
+    if (result.ok && insertAnyway) {
+      addRuntimeEvent('info', 'recorder', 'Inserted without an editability signal; showing fallback card', {
+        strategy: result.strategy,
+        gate: probe.gate,
+        process: probe.process,
+        detail: result.detail,
+        pasteExecMs,
+      })
+      return { kind: 'fallback', reason: 'insert_unconfirmed', process: probe.process }
+    }
 
     // 报成功但拿不准的：交给兜底卡片，文字可能已经进去了，也可能没有（判据见 isUnconfirmedPaste）。
     if (result.ok && isUnconfirmedPaste(result.strategy, pasteExecMs)) {

@@ -9,6 +9,7 @@ import { useSortable, DragHandle } from '@/components/ui/sortable'
 import { cn } from '@/lib/utils'
 import type { PromptPreset } from '@/services/store'
 import type { AppPromptRule } from '@/services/personalization/types'
+import { parseProcessNameList } from '@/services/personalization/promptRouter'
 import { useT } from '@/i18n/useT'
 import { appPromptRuleDisplayName, promptPresetDisplayName } from '@/i18n/displayNames'
 import { InfoTip } from '@/components/ui/info-tip'
@@ -84,6 +85,9 @@ export default function AppPromptRulesSection({
   const [countdown, setCountdown] = useState(0)
   const [detectHint, setDetectHint] = useState<DetectHint>(null)
   const [deletingId, setDeletingId] = useState<string | null>(null)
+  // 编辑中的「进程名」原文。输入框不能直接显示「解析后再 join」的结果：
+  // 那样刚敲下的逗号或末尾空格会被立刻吃掉，第二个进程名、带空格的 exe 名都输不进去。
+  const [processText, setProcessText] = useState<Record<string, string>>({})
   /** 上一轮的已存值，用来分辨"外部真改了内容"和"只是开关或顺序变了" */
   const savedSnapshot = useRef<Record<string, AppPromptRule>>({})
 
@@ -186,10 +190,7 @@ export default function AppPromptRulesSection({
   const handleCreate = async () => {
     if (!newRule) return
     const name = newRule.name.trim()
-    const processNames = newRule.processName
-      .split(/[,\uFF0C\s]+/)
-      .map((item) => item.trim())
-      .filter(Boolean)
+    const processNames = parseProcessNameList(newRule.processName)
     if (!name || processNames.length === 0) return
     await onCreateRule({
       name,
@@ -207,6 +208,11 @@ export default function AppPromptRulesSection({
     setSavingId(ruleId)
     try {
       await onSaveRule(draft)
+      // 保存后输入框改回显示已存的列表（规范成「a, b」的格式）
+      setProcessText((current) => {
+        const { [ruleId]: _saved, ...rest } = current
+        return rest
+      })
     } finally {
       setSavingId(null)
     }
@@ -392,13 +398,14 @@ export default function AppPromptRulesSection({
                         <div className="space-y-1.5">
                           <label className="text-xs font-medium text-foreground">{t(IS_MAC ? 'appPrompt.processNameMac' : 'appPrompt.processName')}</label>
                           <input
-                            value={(draft.matcher.processNames || []).join(', ')}
-                            onChange={(event) => updateDraft(rule.id, {
-                              matcher: {
-                                ...draft.matcher,
-                                processNames: event.target.value.split(/[,\uFF0C\s]+/).map((s) => s.trim()).filter(Boolean),
-                              },
-                            })}
+                            value={processText[rule.id] ?? (draft.matcher.processNames || []).join(', ')}
+                            onChange={(event) => {
+                              const text = event.target.value
+                              setProcessText((current) => ({ ...current, [rule.id]: text }))
+                              updateDraft(rule.id, {
+                                matcher: { ...draft.matcher, processNames: parseProcessNameList(text) },
+                              })
+                            }}
                             placeholder={t(IS_MAC ? 'appPrompt.processPlaceholderMac' : 'appPrompt.processPlaceholder')}
                             className="w-full rounded-md border border-input-border bg-input-bg px-3 py-1.5 text-sm"
                           />

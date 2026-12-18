@@ -8,6 +8,7 @@
 // 处理顺序在 applyTextTransforms 中固定：数字规范化 → 用户替换规则 → 去句末标点 → 标点转空格。
 // 数字规范化必须在标点处理之前（小数点依赖「点」，标点转空格会吃掉标点）。
 
+import { convertChineseScript, getChineseScript } from './chineseScript'
 import { getSetting, setSetting } from './store'
 import { applyTextReplacements } from './textReplacement'
 import { segmentAsrText } from './textSegmenter'
@@ -424,8 +425,8 @@ export interface ApplyTransformsOptions {
 }
 
 /**
- * 统一入口。顺序：中文标点宽度归一 → 智能分段 → 数字规范化 → 用户替换规则
- * → 去句末标点 → 标点转空格。
+ * 统一入口。顺序：（转简体）→ 中文标点宽度归一 → 智能分段 → 数字规范化 → （转繁体）
+ * → 用户替换规则 → 去句末标点 → 标点转空格。字形转换见 chineseScript.ts。
  * 其中除「用户替换规则」外都属于「格式规范」，默认仅在 rawAsr（无 AI 整理）时执行；
  * 逐项的例外见 APPLIES_WITH_AI。
  */
@@ -442,12 +443,18 @@ export async function applyTextTransforms(
   const active = (key: keyof TextPostProcessOptions) =>
     opts[key] && (ownFormat || APPLIES_WITH_AI[key])
   let result = text
+  // 中文字形不受 AI 开关门控：它不是排版偏好，AI 整理的输出照样会简繁混杂（issue #108）。
+  // 转简体放最前面，后面的数字规范化只认简体（「点」「两」「万」）；转繁体放到文本替换
+  // 之前，前面几步仍看到简体，而用户按繁体写的替换规则能匹配上。
+  const script = await getChineseScript()
+  if (script === 'simplified') result = await convertChineseScript(result, script)
   // 排在最前面：后面几步都在读标点做判断（分段找句末、去句末标点），
   // 让它们看到统一宽度的输入，比让每一步各自兼容两种宽度可靠。
   // 没有对应开关：它纠正的是一种明确的错误宽度，不是可选的排版偏好。
   if (ownFormat) result = normalizeChinesePunctuation(result)
   if (active('autoSegment')) result = segmentAsrText(result)
   if (active('normalizeNumbers')) result = convertChineseNumbers(result)
+  if (script === 'traditional') result = await convertChineseScript(result, script)
   result = await applyTextReplacements(result)
   if (active('stripTrailingPunctuation')) result = stripTrailingPunctuation(result)
   if (active('punctuationToSpace')) result = replacePunctuationWithSpace(result)

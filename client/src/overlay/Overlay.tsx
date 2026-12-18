@@ -61,6 +61,10 @@ interface OverlayPayload {
   barCount?: number
   fallbackText?: string
   fallbackReason?: string
+  /** insert_unconfirmed 时目标程序的进程名，用于「已写入，不再提示」；其他情况是空串 */
+  fallbackProcess?: string
+  /** 同一程序里用户已经连续几次直接关掉卡片：把「已写入，不再提示」做显眼 */
+  fallbackNudge?: boolean
   failureTitle?: string
   failureDetail?: string
   failureRecovery?: FailureRecovery
@@ -123,6 +127,8 @@ export default function Overlay() {
   const [failureRecovery, setFailureRecovery] = useState<FailureRecovery>('unknown')
   const [cardToken, setCardToken] = useState(0)
   const [fallbackReason, setFallbackReason] = useState('')
+  const [fallbackProcess, setFallbackProcess] = useState('')
+  const [fallbackNudge, setFallbackNudge] = useState(false)
   const [thinkingNote, setThinkingNote] = useState<ThinkingNote | null>(null)
   const [answerQuestion, setAnswerQuestion] = useState('')
   const [answerText, setAnswerText] = useState('')
@@ -281,6 +287,8 @@ export default function Overlay() {
       }
       if (typeof payload.answerNote === 'string') setAnswerNote(payload.answerNote)
       if (typeof payload.fallbackReason === 'string') setFallbackReason(payload.fallbackReason)
+      if (typeof payload.fallbackProcess === 'string') setFallbackProcess(payload.fallbackProcess)
+      if (typeof payload.fallbackNudge === 'boolean') setFallbackNudge(payload.fallbackNudge)
       if (typeof payload.cardToken === 'number') setCardToken(payload.cardToken)
       if (typeof payload.failureTitle === 'string') setFailureTitle(payload.failureTitle)
       if (typeof payload.failureDetail === 'string') setFailureDetail(payload.failureDetail)
@@ -567,6 +575,23 @@ export default function Overlay() {
   const handleDismissCard = () => { dismissCard('user_closed') }
 
   /**
+   * 「以后直接写入」：文字已经插进去了（用户看到了才会点），把这个程序记进名单，
+   * 以后判据在它那里落空时直接插、不再弹卡片。名单由 Rust 存库并同步给判据。
+   * 失败就留着卡片，用户照样能复制或关掉。
+   */
+  const handleAllowDirectInsert = async () => {
+    const process = fallbackProcess
+    if (!process) return
+    try {
+      await bridge.addDirectInsertApp(process)
+      addRuntimeEvent('info', 'overlay', 'Direct insert allowed for app', { process })
+      dismissCard('allow_direct_insert')
+    } catch (error) {
+      addRuntimeEvent('error', 'overlay', 'Failed to allow direct insert', { process, error: String(error) })
+    }
+  }
+
+  /**
    * 复制答案。与结果卡的复制不同，**复制完不收起卡片**：结果卡复制完文字就交付了，
    * 答案卡上用户可能还要接着读、或者点来源链接。
    */
@@ -621,16 +646,39 @@ export default function Overlay() {
                   ? t('overlay.copyFailedHint')
                   : fallbackReason === 'insertion_timeout'
                     ? t('overlay.insertionTimeoutHint')
-                    // 语音翻译没完成：卡片上是没翻译的原文，必须说清楚，否则会被当成译文发出去
-                    : fallbackReason === 'translate_no_ai'
-                      ? t('overlay.translateNoAiHint')
-                      : fallbackReason === 'translate_failed'
-                        ? t('overlay.translateFailedHint')
-                        // mac 上卡片的复制键是 ⌘C（Rust 侧 keyboard/macos.rs 的 only_command_is_down）
-                        : t(IS_MAC ? 'overlay.fallbackHintMac' : 'overlay.fallbackHint')}
+                    // 已经插过了、只是拿不准：不能说「不支持直接写入」，否则用户会再粘一遍
+                    : fallbackReason === 'insert_unconfirmed' || fallbackReason === 'paste_unconfirmed'
+                      ? t('overlay.mayBeInsertedHint')
+                      // 语音翻译没完成：卡片上是没翻译的原文，必须说清楚，否则会被当成译文发出去
+                      : fallbackReason === 'translate_no_ai'
+                        ? t('overlay.translateNoAiHint')
+                        : fallbackReason === 'translate_failed'
+                          ? t('overlay.translateFailedHint')
+                          // 其余（含 target_elevated：目标是管理员进程、按键被丢了）用通用说法。
+                          // 不在卡片上提「以管理员身份运行 SayIt」：SayIt 本身不需要管理员权限，
+                          // 这句话会把用户引去提权（用户 2026-12 定）。
+                          // mac 上卡片的复制键是 ⌘C（Rust 侧 keyboard/macos.rs 的 only_command_is_down）
+                          : t(IS_MAC ? 'overlay.fallbackHintMac' : 'overlay.fallbackHint')}
               </span>
             </div>
             <div className="flex shrink-0 items-center gap-2">
+              {/* 只在「判据没信号、照样插了」时出现：放在标题行里，不加高卡片
+                  （窗口高度是固定的，加一行会从顶部被裁掉，见 pitfalls 30）。 */}
+              {fallbackReason === 'insert_unconfirmed' && fallbackProcess && (
+                <button
+                  type="button"
+                  onClick={() => { void handleAllowDirectInsert() }}
+                  title={t('overlay.alwaysInsertTitle', { app: fallbackProcess })}
+                  // 平时和关闭按钮一样低调；用户连续几次直接关掉卡片后改成醒目的样式，
+                  // 提醒他这里的文字其实都写进去了（只提醒，不替他决定，见 insertCardNudge.ts）
+                  className={`inline-flex h-8 items-center rounded-lg border px-2.5 text-xs transition-colors ${fallbackNudge
+                    ? 'border-sky-400/50 bg-sky-500/25 font-medium text-white hover:bg-sky-500/35'
+                    : 'border-white/10 bg-white/5 text-white/80 hover:bg-white/15 hover:text-white'
+                    }`}
+                >
+                  {t('overlay.alwaysInsert')}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => { void handleCopyFallback('button') }}

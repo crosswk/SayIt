@@ -33,6 +33,8 @@ export interface ProbeResult {
 
 export interface PasteResult extends TextInsertionResult {
   attempts?: TextInsertionAttempt[]
+  /** Rust 发出了按键但没法确认插进去了（目前只有「目标以管理员运行」这一种，reason=target_elevated） */
+  uncertain?: boolean
 }
 
 export class PasteService {

@@ -606,11 +606,14 @@ fn process_key(vk: u32, is_kdown: bool, is_kup: bool, is_modifier: bool, flags: 
             if is_kdown && !modifiers_block_down {
                 consumed = true;
                 if begin_hf_press(&state.hf_key_down) {
+                    state.hf_press_started_ms.store(now_ms(), Ordering::SeqCst);
                     send_action(HookAction::HfToggle { vk });
                 }
             }
             if is_kup && end_hf_press(&state.hf_key_down) {
                 consumed = true;
+                // 松开时报按了多久，前端据此判断是不是「按住说话」（issue #110）
+                send_action(hf_release_action(state, vk));
             }
         }
 
@@ -676,11 +679,13 @@ unsafe fn handle_mouse_event(event_type: CGEventType, event: CGEventRef) -> bool
             if is_down {
                 consumed = true;
                 if begin_hf_press(&state.hf_key_down) {
+                    state.hf_press_started_ms.store(now_ms(), Ordering::SeqCst);
                     send_action(HookAction::HfToggle { vk });
                 }
             }
             if is_up && end_hf_press(&state.hf_key_down) {
                 consumed = true;
+                send_action(hf_release_action(state, vk));
             }
         }
         if is_ai_toggle_key {

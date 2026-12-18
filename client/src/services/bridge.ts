@@ -232,6 +232,16 @@ export function copyText(text: string) {
   return invoke('copy_text', { text })
 }
 
+/** 复制卡片上的「以后直接写入」：把这个程序加进名单，返回保存后的完整名单。 */
+export function addDirectInsertApp(process: string) {
+  return invoke<string[]>('add_direct_insert_app', { process })
+}
+
+/** 设置页整体覆盖「直接写入」名单（移除某一项时用）。 */
+export function setDirectInsertApps(apps: string[]) {
+  return invoke<string[]>('set_direct_insert_apps', { apps })
+}
+
 // ─── 系统输出静音（录音期间防回采）───
 
 /** 记录当前默认输出设备静音状态并将其静音。返回是否已处理。 */
@@ -564,6 +574,12 @@ export function onPTTToggle(cb: (data?: unknown) => void) {
 
 export function onPTTTimeoutWarning(cb: (data?: unknown) => void) {
   const unlisten = listen<unknown>('ptt-timeout-warning', (event) => cb(event.payload))
+  return () => { unlisten.then((fn) => fn()) }
+}
+
+/** 免提键松开（只有单键 / 鼠标键绑定会发，组合键没有）。heldMs = 这次按了多久。 */
+export function onHandsFreeUp(cb: (data: { heldMs?: number; vk?: number; source?: string }) => void) {
+  const unlisten = listen<{ heldMs?: number; vk?: number; source?: string }>('hands-free-up', (event) => cb(event.payload ?? {}))
   return () => { unlisten.then((fn) => fn()) }
 }
 

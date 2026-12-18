@@ -341,6 +341,51 @@ pub unsafe fn configure_overlay_window(ns_window: *mut c_void) {
     let _: () = msg_send![window, setCanHide: false];
 }
 
+const COLLECTION_TRANSIENT: usize = 1 << 3;
+
+/// 把主窗「停」在屏幕上：完全透明、鼠标穿透、不进 ⌘` 和调度中心、⌘H 时也不收起。
+///
+/// 为什么不直接 orderOut（issue #106）：录音（getUserMedia）跑在主窗的 WKWebView 里，
+/// 窗口一旦不在屏幕上，WebKit 就把页面当成不可见，麦克风请求会一直挂起到窗口重新露出来，
+/// 后台按热键就开不了也关不掉麦克风。遮挡检测已在 prepare_main_window 里关掉，
+/// 所以只要窗口还「在屏幕上」，页面就算可见。
+///
+/// 点黄色按钮最小化到 Dock、主窗在前台时按 ⌘H，窗口仍会真正离开屏幕，这两条没覆盖。
+///
+/// `parked = false` 时恢复成普通窗口（调用方随后再 show / 抢焦点）。
+///
+/// # Safety
+/// `ns_window` 必须是有效的 NSWindow 指针，且在主线程调用。
+pub unsafe fn set_window_parked(ns_window: *mut c_void, parked: bool) {
+    if ns_window.is_null() {
+        return;
+    }
+    let window = ns_window as *mut AnyObject;
+    let behavior: usize = msg_send![window, collectionBehavior];
+    let flags = COLLECTION_TRANSIENT | COLLECTION_IGNORES_CYCLE;
+    if parked {
+        let _: () = msg_send![window, setAlphaValue: 0.0f64];
+        let _: () = msg_send![window, setIgnoresMouseEvents: true];
+        let _: () = msg_send![window, setHasShadow: false];
+        let _: () = msg_send![window, setCollectionBehavior: behavior | flags];
+        let _: () = msg_send![window, setExcludedFromWindowsMenu: true];
+        let _: () = msg_send![window, setCanHide: false];
+        let nil: *mut AnyObject = std::ptr::null_mut();
+        let _: () = msg_send![window, orderBack: nil];
+        // 交还键盘焦点：透明窗口留着 key 状态的话，按键会落进一个看不见的窗口。
+        // canHide 已关，所以 hide: 只让出激活状态，不会把这个窗口收起来。
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let _: () = msg_send![app, hide: nil];
+    } else {
+        let _: () = msg_send![window, setCanHide: true];
+        let _: () = msg_send![window, setExcludedFromWindowsMenu: false];
+        let _: () = msg_send![window, setCollectionBehavior: behavior & !flags];
+        let _: () = msg_send![window, setHasShadow: true];
+        let _: () = msg_send![window, setIgnoresMouseEvents: false];
+        let _: () = msg_send![window, setAlphaValue: 1.0f64];
+    }
+}
+
 /// 不激活本程序、不抢键盘焦点地把窗口放到最前（对应 Windows 的 SWP_NOACTIVATE）。
 ///
 /// # Safety
