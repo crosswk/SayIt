@@ -13,6 +13,7 @@ import AIServicePage from './features/settings/AIServicePage'
 import AIInstructionsPage from './features/settings/AIInstructionsPage'
 import About from './pages/About'
 import { initRecorder, cleanup } from './services/recorder'
+import { prewarmCapture } from './services/audio'
 import { initTheme } from './stores/theme'
 import { initAiEnabled } from './stores/aiEnabled'
 import { initActivePreset } from './stores/activePreset'
@@ -37,6 +38,10 @@ export default function App() {
     void initTheme()
     void initAiEnabled()
     void initActivePreset()
+    // Start opening the microphone route immediately, in parallel with the
+    // recorder's settings/database initialization. This avoids making the
+    // first hotkey wait for the async settings chain before getUserMedia runs.
+    void prewarmCapture()
     initRecorder()
     void startUpdateService()
     void startWebDavBackupService()

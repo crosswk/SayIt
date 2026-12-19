@@ -18,6 +18,19 @@ let firstPCMFrameLogged = false
 let firstRmsLogged = false
 let usingFallback = false
 
+// Keep one muted-by-the-graph microphone route alive between recordings. On
+// Windows/WebView2 a USB endpoint can return zero PCM for the first seconds of
+// a fresh getUserMedia call. Reusing this route makes the hotkey switch only
+// the callbacks, instead of reopening the device at the moment of dictation.
+let prewarmStream: MediaStream | null = null
+let prewarmAudioCtx: AudioContext | null = null
+let prewarmSourceNode: MediaStreamAudioSourceNode | null = null
+let prewarmWorkletNode: AudioWorkletNode | null = null
+let prewarmRequestedDeviceId = ''
+let prewarmPromise: Promise<void> | null = null
+let lastCaptureRequestedDeviceId = ''
+let lastCaptureNoiseSuppression = true
+
 const TARGET_SAMPLE_RATE = 16000
 
 /**
@@ -620,6 +633,153 @@ function setupAudioWorkletNode(ctx: AudioContext, src: MediaStreamAudioSourceNod
   return node
 }
 
+function makeCaptureConstraints(deviceId: string | undefined, noiseSuppression: boolean): MediaStreamConstraints {
+  return {
+    audio: {
+      channelCount: 1,
+      echoCancellation: false,
+      noiseSuppression,
+      autoGainControl: false,
+      ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
+    },
+  }
+}
+
+async function disposePrewarmRoute(stopTracks = true) {
+  if (prewarmWorkletNode) {
+    try { prewarmWorkletNode.port.onmessage = null } catch { /* ignore */ }
+    try { prewarmWorkletNode.disconnect() } catch { /* ignore */ }
+    prewarmWorkletNode = null
+  }
+  if (prewarmSourceNode) {
+    try { prewarmSourceNode.disconnect() } catch { /* ignore */ }
+    prewarmSourceNode = null
+  }
+  if (prewarmStream && stopTracks) {
+    prewarmStream.getTracks().forEach((track) => track.stop())
+  }
+  prewarmStream = null
+  prewarmRequestedDeviceId = ''
+  if (prewarmAudioCtx && prewarmAudioCtx.state !== 'closed') {
+    await prewarmAudioCtx.close().catch(() => { })
+  }
+  prewarmAudioCtx = null
+}
+
+// Tauri/WebView2 normally tears down media tracks with the window, but do it
+// explicitly as well so the resident route cannot keep the USB microphone open
+// after SayIt exits. This does not run on ordinary idle/stop transitions.
+function closeAudioRoutesOnExit() {
+  prewarmStream?.getTracks().forEach((track) => track.stop())
+  mediaStream?.getTracks().forEach((track) => track.stop())
+  if (prewarmAudioCtx && prewarmAudioCtx.state !== 'closed') void prewarmAudioCtx.close().catch(() => { })
+  if (audioCtx && audioCtx.state !== 'closed') void audioCtx.close().catch(() => { })
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('beforeunload', closeAudioRoutesOnExit, { once: true })
+}
+
+/** Open and keep the microphone route warm while SayIt is idle. */
+export async function prewarmCapture(
+  deviceId?: string,
+  noiseSuppression: boolean = true,
+): Promise<void> {
+  if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) return
+  const requestedDeviceId = deviceId || ''
+  if (prewarmStream?.active && prewarmRequestedDeviceId === requestedDeviceId) return
+  if (prewarmPromise) return prewarmPromise
+  if (mediaStream) return
+
+  prewarmPromise = (async () => {
+    await disposePrewarmRoute()
+    const stream = await navigator.mediaDevices.getUserMedia(makeCaptureConstraints(deviceId, noiseSuppression))
+    const ctx = createAudioContext()
+    if (ctx.state === 'suspended') await ctx.resume().catch(() => { })
+    const src = ctx.createMediaStreamSource(stream)
+    const workletLoaded = await tryLoadAudioWorklet(ctx)
+
+    let node: AudioWorkletNode | null = null
+    if (workletLoaded) {
+      node = new AudioWorkletNode(ctx, 'pcm-processor', {
+        numberOfInputs: 1,
+        numberOfOutputs: 0,
+        processorOptions: { targetRate: TARGET_SAMPLE_RATE, inputRate: ctx.sampleRate },
+      })
+      // Discard warm-up PCM. The live recorder callbacks are installed only
+      // when startCapture consumes this already-open route.
+      node.port.onmessage = () => { }
+      src.connect(node)
+      // Keep the graph renderable even though warm-up PCM is discarded. The
+      // zero-gain branch prevents WebView2 from throttling an otherwise
+      // sinkless AudioWorklet while SayIt is idle.
+      const sink = ctx.createGain()
+      sink.gain.value = 0
+      src.connect(sink)
+      sink.connect(ctx.destination)
+    } else {
+      const sink = ctx.createGain()
+      sink.gain.value = 0
+      src.connect(sink)
+      sink.connect(ctx.destination)
+    }
+
+    prewarmStream = stream
+    prewarmAudioCtx = ctx
+    prewarmSourceNode = src
+    prewarmWorkletNode = node
+    prewarmRequestedDeviceId = requestedDeviceId
+    addRuntimeEvent('info', 'audio', 'Microphone route prewarmed', {
+      requestedDeviceId: requestedDeviceId || 'default',
+      trackLabel: stream.getAudioTracks()[0]?.label || '',
+      contextSampleRate: ctx.sampleRate,
+      workletLoaded,
+    })
+  })().catch(async (error) => {
+    await disposePrewarmRoute()
+    addRuntimeEvent('warn', 'audio', 'Microphone route prewarm failed', {
+      requestedDeviceId: requestedDeviceId || 'default',
+      error: String(error),
+    })
+  }).finally(() => {
+    prewarmPromise = null
+  })
+
+  return prewarmPromise
+}
+
+async function consumePrewarmedRoute(deviceId?: string): Promise<boolean> {
+  if (prewarmPromise) await prewarmPromise
+  if (!prewarmStream?.active) return false
+  if (prewarmStream.getAudioTracks().some((track) => track.readyState !== 'live')) {
+    await disposePrewarmRoute()
+    return false
+  }
+  if (deviceId && prewarmRequestedDeviceId && deviceId !== prewarmRequestedDeviceId) return false
+
+  if (prewarmWorkletNode) {
+    try { prewarmWorkletNode.port.onmessage = null } catch { /* ignore */ }
+    try { prewarmWorkletNode.disconnect() } catch { /* ignore */ }
+    prewarmWorkletNode = null
+  }
+  if (prewarmSourceNode) {
+    // Remove the discard path but keep the already-open source and stream.
+    try { prewarmSourceNode.disconnect() } catch { /* ignore */ }
+  }
+
+  mediaStream = prewarmStream
+  audioCtx = prewarmAudioCtx
+  sourceNode = prewarmSourceNode
+  prewarmStream = null
+  prewarmAudioCtx = null
+  prewarmSourceNode = null
+  prewarmRequestedDeviceId = ''
+  addRuntimeEvent('info', 'audio', 'Consumed prewarmed microphone route', {
+    requestedDeviceId: deviceId || 'default',
+  })
+  return Boolean(mediaStream && audioCtx && sourceNode)
+}
+
 export async function startCapture(
   deviceId: string | undefined,
   onData: (buffer: ArrayBuffer) => void,
@@ -627,6 +787,8 @@ export async function startCapture(
   onFrame?: (pcm: Int16Array) => void,
   noiseSuppression: boolean = true,
 ) {
+  lastCaptureRequestedDeviceId = deviceId || ''
+  lastCaptureNoiseSuppression = noiseSuppression
   // Always tear down previous capture to prevent stale state leaks
   const hadPriorCtx = audioCtx !== null
   const hadPriorWorklet = workletNode !== null
@@ -655,24 +817,19 @@ export async function startCapture(
   actualSampleRate = TARGET_SAMPLE_RATE
   usingFallback = false
 
-  const constraints: MediaStreamConstraints = {
-    audio: {
-      channelCount: 1,
-      echoCancellation: false,
-      // 默认开启降噪：部分机器麦克风底噪大（低频电流声），关闭降噪会原样录入。
-      // 但浏览器降噪对 ASR 是个变量——它按"人听得舒服"优化，可能削掉模型要的细节，
-      // 所以做成开关，麦克风环境干净的用户可以关掉对比。
-      // 回声消除/自动增益保持关闭，避免影响 ASR 音频。
-      noiseSuppression,
-      autoGainControl: false,
-      ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
-    },
-  }
+
 
   try {
-    console.log('[audio-diag] getUserMedia starting...', { deviceId: deviceId || 'default' })
-    mediaStream = await navigator.mediaDevices.getUserMedia(constraints)
-    const track = mediaStream.getAudioTracks()[0] || null
+    const warmed = await consumePrewarmedRoute(deviceId)
+    if (!warmed) {
+      // A stale prewarm for another explicitly selected device must not stay open beside the new route.
+      await disposePrewarmRoute()
+      console.log('[audio-diag] getUserMedia starting...', { deviceId: deviceId || 'default' })
+      mediaStream = await navigator.mediaDevices.getUserMedia(makeCaptureConstraints(deviceId, noiseSuppression))
+    }
+    const activeStream = mediaStream
+    if (!activeStream) throw new Error('Microphone stream is unavailable after prewarm')
+    const track = activeStream.getAudioTracks()[0] || null
     const settings = track?.getSettings?.()
     const activeMicrophone: ActiveMicrophoneInfo = {
       // Prefer the resolved track setting over the requested id. In system-default mode
@@ -686,7 +843,7 @@ export async function startCapture(
     }
 
     console.log('[audio-diag] getUserMedia success', {
-      trackCount: mediaStream.getAudioTracks().length,
+      trackCount: activeStream.getAudioTracks().length,
       trackLabel: track?.label,
       trackEnabled: track?.enabled,
       trackMuted: track?.muted,
@@ -706,7 +863,8 @@ export async function startCapture(
       trackSettings: settings || null,
     })
 
-    audioCtx = createAudioContext()
+    if (!audioCtx) audioCtx = createAudioContext()
+    if (audioCtx.state === 'suspended') await audioCtx.resume().catch(() => { })
     actualSampleRate = audioCtx.sampleRate || TARGET_SAMPLE_RATE
     const nativeSixteenK = audioCtx.sampleRate === TARGET_SAMPLE_RATE
     console.log('[audio-diag] AudioContext created', {
@@ -722,7 +880,7 @@ export async function startCapture(
       targetSampleRate: TARGET_SAMPLE_RATE,
     })
 
-    sourceNode = audioCtx.createMediaStreamSource(mediaStream)
+    if (!sourceNode) sourceNode = audioCtx.createMediaStreamSource(activeStream)
 
     // Try AudioWorklet, with ScriptProcessor fallback
     const fallbackCtx = audioCtx
@@ -807,4 +965,9 @@ export async function stopCapture() {
   onAudioData = null
   onVolumeChange = null
   onPCMFrame = null
+
+  // Start warming the same route immediately for the next hotkey. The idle
+  // route has no recorder callbacks, so PCM is discarded while the device and
+  // AudioContext stay open.
+  void prewarmCapture(lastCaptureRequestedDeviceId || undefined, lastCaptureNoiseSuppression)
 }

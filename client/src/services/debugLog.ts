@@ -46,7 +46,7 @@ const WEBSOCKET_KEY_EVENT = /(Connection closed|Connection timed out|Failed to s
  * 也看不到有没有收到过 PCM —— 只能靠读代码猜，猜不出坏在哪一层。
  * 量很小（每次录音 4~6 条），换来的是一份日志就能定性。
  */
-const AUDIO_KEY_EVENT = /(Microphone capture started|AudioContext|First PCM frame received|First RMS received|ScriptProcessorNode fallback activated|Capture stop summary)/i
+const AUDIO_KEY_EVENT = /(Microphone route (prewarmed|prewarm failed)|Consumed prewarmed microphone route|Microphone capture started|AudioContext|First PCM frame received|First RMS received|ScriptProcessorNode fallback activated|Capture stop summary)/i
 const INSERTION_EVENT = /(Paste decision|External text insertion|fallback|Target is SayIt|Target is not editable)/i
 
 /**

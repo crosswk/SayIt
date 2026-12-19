@@ -542,6 +542,8 @@ describe('RecorderOrchestrator 麦克风电平提醒', () => {
     emit('ptt-down')
     await flush()
     feedAudio(2.5, 0)
+    expect(warnings()).not.toContain('overlay.warnNoSignal')
+    feedAudio(3.0, 0)
     expect(warnings()).toContain('overlay.warnNoSignal')
     expect(warnings()).not.toContain('overlay.warnLowVolume')
 
@@ -556,6 +558,8 @@ describe('RecorderOrchestrator 麦克风电平提醒', () => {
     emit('ptt-down')
     await flush()
     feedAudio(2.5, 40)
+    expect(warnings()).not.toContain('overlay.warnLowVolume')
+    feedAudio(3.0, 40)
     expect(warnings()).toContain('overlay.warnLowVolume')
     expect(warnings()).not.toContain('overlay.warnNoSignal')
   })
@@ -579,6 +583,8 @@ describe('RecorderOrchestrator 麦克风电平提醒', () => {
     await flush()
     expect(orch.getState()).toBe('recording')
     feedAudio(0.5, 0)
+    expect(warnings()).not.toContain('overlay.warnMicMuted')
+    feedAudio(4.0, 0)
     expect(warnings()).toContain('overlay.warnMicMuted')
 
     await vi.advanceTimersByTimeAsync(3100)

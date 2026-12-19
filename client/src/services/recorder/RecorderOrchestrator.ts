@@ -1,5 +1,5 @@
 import * as bridge from '../bridge'
-import { matchRealEndpoint, startCapture, stopCapture, type ActiveMicrophoneInfo } from '../audio'
+import { matchRealEndpoint, prewarmCapture, startCapture, stopCapture, type ActiveMicrophoneInfo } from '../audio'
 import { isVirtualLabel, rememberWorkingMic, resolveMicPlan, type CaptureEndpoint, type MicPlan } from '../micRouting'
 import { getProvider, MID_SESSION_DISCONNECT_ERROR, type TranscriptionProvider, type TranscriptionCallbacks, type FinalResult } from '../transcription'
 import { resolveAiPolicy, serverShouldPolish, type AiConfigSnapshot } from '../transcription/aiPolicy'
@@ -486,6 +486,10 @@ export class RecorderOrchestrator {
 
     startInsertionTargetTracking()
     await this.refreshRuntimeSettings()
+    // Open the selected microphone route before the first hotkey. WebView2
+    // USB endpoints can otherwise return zero PCM for the first seconds of a
+    // fresh getUserMedia call. The idle route discards PCM until recording.
+    void prewarmCapture(this.settings.micId || undefined, this.settings.noiseSuppression)
     // 静态机器信息只在启动采集一次；不 await，避免拖慢建连（clientMeta 可空，采集期间为 null 无碍）。
     void this.ensureClientRuntimeInfo()
     this.ensureConnection()

@@ -10,6 +10,10 @@ import {
 } from './helpers'
 
 const MIC_MUTED_AUTO_CANCEL_MS = 3000
+// USB audio endpoints can expose a live track while returning zero PCM for the
+// first few seconds after a cold start. Do not turn that warm-up into a false
+// low-volume warning. Voiced frames still take the normal path.
+const MIC_STARTUP_GRACE_SAMPLES = 16_000 * 3.5
 const SILENCE_RMS_THRESHOLD = 0.01
 
 /** MicLevelMonitor 要从编排器拿的东西：只读的录音状态，加一个「静音超时就取消」的动作。 */
@@ -52,6 +56,8 @@ export class MicLevelMonitor {
    *  后续安静只是正常停顿思考——只给温和「请靠近麦克风」，绝不再报「未检测到声音」造成惊吓。 */
   private hasDetectedVoiceThisSession = false
   private lastLowVolumeWarnAt = 0
+  /** PCM samples observed in the current session's USB endpoint warm-up. */
+  private startupPcmSamples = 0
   /** 麦克风被静音已被「系统标志 + 音频信号」双重证实。为真时悬浮窗显示红色高警，
    *  并抑制基于信号的琥珀提醒，直到检测到真实说话（用户中途取消了静音）。 */
   private osMicMuted = false
@@ -97,6 +103,7 @@ export class MicLevelMonitor {
     this.currentVolumeWarning = 'none'
     this.hasDetectedVoiceThisSession = false
     this.lastLowVolumeWarnAt = 0
+    this.startupPcmSamples = 0
   }
 
   /**
@@ -114,6 +121,7 @@ export class MicLevelMonitor {
     this.osMicMuted = false
     this.pendingOsMicMuted = false
     this.pendingOsMicMutedSamples = 0
+    this.startupPcmSamples = 0
   }
 
   /** 让已发出的静音查询作废（录音结束、清理时）。 */
@@ -142,6 +150,7 @@ export class MicLevelMonitor {
 
     // Audio stats tracking
     this.statsTotalFrames++
+    this.startupPcmSamples += pcmFrame.length
     this.statsRmsSum += rms
     if (rms > this.statsPeakRms) this.statsPeakRms = rms
     if (framePeak > this.statsPeakAmplitude) this.statsPeakAmplitude = framePeak
@@ -262,6 +271,14 @@ export class MicLevelMonitor {
     const CLEAR_VOICED = 8000 // ~0.5s @16kHz 累计正常音量才清除
     const VOICED_GAP_TOLERANCE = 4800 // ~300ms：容忍说话中字与字之间的短暂停顿，不清零已累计的清除进度
     const firstWarn = this.hasDetectedVoiceThisSession ? 80000 : 32000 // 5s / 2s @16kHz
+
+    // A USB microphone may report a live MediaStreamTrack before its endpoint
+    // has started delivering real samples. Ignore only non-voiced startup
+    // frames; voiced frames continue through the normal detector below.
+    const inStartupGrace = this.startupPcmSamples < MIC_STARTUP_GRACE_SAMPLES
+    if (inStartupGrace && level !== 'voiced') {
+      return
+    }
 
     // 系统报了端点静音，但那只是设置标志，不代表采集流真被切断（见 pendingOsMicMuted）。
     // 用真实 PCM 裁决：全 0 累计到阈值才升级成红色高警；一旦出现任何非零采样，
