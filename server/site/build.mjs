@@ -595,205 +595,13 @@ function modes(t) {
 </section>`
 }
 
-/* The app itself, rebuilt in HTML so visitors can click through it without installing anything
-   (owner, 2026-10-13: a sidebar that swaps screenshots felt wrong). Every control here does
-   something; app.js wires them up. Copy comes from the locale's `app` block, which mirrors the
-   real UI strings. When the app's layout changes, change this too. */
+/* The app itself, not a copy: client/dev-preview (the real front end on fake IPC and sample data) is
+   built into /app-demo/ by client/dev-preview/build-site-demo.mjs and framed here. The hand-built copy
+   that used to live here fell a whole redesign behind in 0.2.8 (owner, 2026-12-20: "已经不对啊").
+   app.js scales the frame from a real window size down to the column. */
 function appMock(t) {
   const a = t.app
-  const n = a.nav
-  // Sidebar items exactly as client/src/components/Sidebar.tsx: lucide icons at 16px.
-  const navBtn = (id, icon, label) =>
-    `<button type="button" class="am-nav-item${id === 'home' ? ' is-on' : ''}" data-am-nav="${id}"${id === 'home' ? ' aria-current="page"' : ''}>${L(icon, 16)}<span>${esc(label)}</span></button>`
-  const toggle = (on, label, sync = '') =>
-    `<button type="button" class="am-switch" role="switch" aria-checked="${on}" aria-label="${esc(label)}"${sync ? ` data-am-sync="${sync}"` : ''}><i></i></button>`
-  const page = (id, body) => `<div class="am-page" data-am-page="${id}"${id === 'home' ? '' : ' hidden'}>${body}</div>`
-  const head = (title, sub) => `<h3 class="am-title">${esc(title)}</h3>${sub ? `<p class="am-sub">${para(sub)}</p>` : ''}`
-  const statIcon = { clock: 'clock', mic: 'mic', zap: 'zap', type: 'type' }
-  const ms = (v) => (v >= 1000 ? `${(v / 1000).toFixed(1)}s` : `${v}ms`)
-  const tone = (v) => (v >= 2000 ? 'is-slow' : v >= 900 ? 'is-mid' : 'is-fast')
-
-  const home = page(
-    'home',
-    `${head(a.home.title)}
-        <p class="am-sub">${esc(a.home.subtitle[0])} <kbd class="am-kbd">${esc(a.home.subtitle[1])}</kbd> ${para(a.home.subtitle[2])}</p>
-        <div class="am-stats">${a.home.stats
-      .map(
-        ([ic, label, parts]) =>
-          `<div class="am-card am-stat"><span class="am-stat-ico">${L(statIcon[ic], 18)}</span><span><span class="am-stat-label">${esc(label)}</span><span class="am-stat-value">${parts
-            .map(([v, u]) => `<b>${esc(v)}</b><small>${esc(u)}</small>`)
-            .join('')}</span></span></div>`,
-      )
-      .join('')}</div>
-        <div class="am-card am-recent"><p class="am-recent-label">${esc(a.home.recentLabel)}</p><p class="am-recent-text">${para(a.home.recent)}</p></div>`,
-  )
-
-  const h = a.history
-  const history = page(
-    'history',
-    `<div class="am-row"><h3 class="am-title">${esc(h.title)}</h3><span class="am-seg" data-am-hist-tabs>${h.tabs
-      .map((x, i) => `<button type="button" class="${i === 0 ? 'is-on' : ''}" data-am-hist-tab="${i}">${esc(x)}</button>`)
-      .join('')}</span><label class="am-search">${L('search', 15)}<input type="search" placeholder="${esc(h.search)}" aria-label="${esc(h.search)}" data-am-hist-search></label></div>
-        <div class="am-card am-hist"><p class="am-day">${esc(h.day)}</p><ul data-am-hist-list>${h.items
-      .map(
-        (it, i) => `<li class="am-hist-item${i === 0 ? ' is-open' : ''}" data-am-hist-item>
-            <button type="button" class="am-hist-main" aria-expanded="${i === 0}"><span class="am-hist-time">${esc(it.time)}</span><span class="am-hist-text">${para(it.text)}</span></button>
-            <button type="button" class="am-icon am-star" aria-pressed="false" aria-label="${esc(h.tabs[1])}">${L('star', 15)}</button>
-            <div class="am-hist-more"><p>${esc(h.rawLabel)}：${para(it.raw)}</p><p class="am-tags">${it.meta.map((m) => `<span>${esc(m)}</span>`).join('')}</p></div>
-          </li>`,
-      )
-      .join('')}</ul><p class="am-empty" data-am-hist-empty hidden>${esc(h.empty)}</p></div>`,
-  )
-
-  const e = a.engine
-  const engine = page(
-    'engine',
-    `${head(e.title, e.subtitle)}
-        <div class="am-card am-block"><div class="am-row"><h4>${esc(e.modeTitle)}</h4><span class="am-ready">${esc(e.ready)}</span></div>
-          <div class="am-modes" data-am-choices>${e.modes
-      .map(
-        (m, i) =>
-          `<button type="button" class="am-choice am-mode${i === 1 ? ' is-on' : ''}" data-am-choice data-am-mode="${m.icon}" aria-pressed="${i === 1}"><span class="am-mode-top"><span class="am-check">${L('checkCircle2', 15)}</span><strong>${esc(m.title)}</strong>${L(m.icon, 16, 'am-mode-ico')}</span><span class="am-mode-desc">${para(m.desc)}</span><span class="am-mode-detail">${para(m.detail)}</span></button>`,
-      )
-      .join('')}</div></div>
-        <div class="am-card am-block"><div class="am-row"><h4>${esc(e.asrTitle)}</h4><span class="am-actions"><button type="button" class="am-btn" data-am-test>${L('refreshCw', 14)}${esc(e.testAll)}</button><button type="button" class="am-btn">${L('plus', 14)}${esc(e.add)}</button></span></div>
-          <p class="am-hint">${para(e.asrDesc)}</p>
-          <div class="am-grid" data-am-choices>${e.cards
-      .map(
-        ([name, model, v, desc], i) =>
-          `<button type="button" class="am-choice am-prov${i === 0 ? ' is-on' : ''}" data-am-choice aria-pressed="${i === 0}"><span class="am-prov-top"><span class="am-check">${L('checkCircle2', 14)}</span><strong>${esc(name)}</strong><span class="am-ms ${tone(v)}" data-am-ms="${v}">${ms(v)}</span></span><span class="am-prov-model">${esc(model)}</span><span class="am-prov-desc">${para(desc)}</span></button>`,
-      )
-      .join('')}</div></div>`,
-  )
-
-  const hw = a.hotwords
-  const hotwords = page(
-    'hotwords',
-    `${head(hw.title, hw.subtitle)}
-        <div class="am-card am-block"><form class="am-add" data-am-hot-form><input type="text" placeholder="${esc(hw.placeholder)}" aria-label="${esc(hw.placeholder)}" maxlength="40" data-am-hot-input><button type="submit" class="am-btn am-btn-dark">${L('plus', 14)}${esc(hw.add)}</button></form>
-          <ul class="am-chips" data-am-hot-list data-remove="${esc(hw.remove)}">${hw.words
-      .map((w) => `<li><span>${esc(w)}</span><button type="button" aria-label="${esc(hw.remove)} ${esc(w)}">${L('x', 12)}</button></li>`)
-      .join('')}</ul></div>`,
-  )
-
-  const ai = a.ai
-  const aiPage = page(
-    'ai',
-    `${head(ai.title, ai.subtitle)}
-        ${ai.toggles.map(([title, desc, on], i) => `<div class="am-card am-toggle-row"><span><strong>${esc(title)}</strong><small>${para(desc)}</small></span>${toggle(on, title, i === 0 ? 'ai' : '')}</div>`).join('')}
-        <div class="am-card am-block"><div class="am-row"><span><h4>${esc(ai.presetsTitle)}</h4><p class="am-hint">${para(ai.presetsDesc)}</p></span><span class="am-actions"><span class="am-seg">${ai.langs.map((l, i) => `<button type="button" class="${i === (t.lang === 'en' ? 1 : 0) ? 'is-on' : ''}" data-am-seg>${esc(l)}</button>`).join('')}</span><button type="button" class="am-btn">${L('plus', 14)}${esc(ai.add)}</button></span></div>
-          <ul class="am-presets" data-am-choices>${ai.presets
-      .map(
-        ([name, prompt], i) => `<li class="am-choice am-preset${i === 0 ? ' is-on' : ''}" data-am-choice>
-            <span class="am-radio" aria-hidden="true"></span>
-            <span class="am-preset-body"><span class="am-preset-name">${esc(name)}<span class="am-badge">${esc(ai.builtin)}</span></span><span class="am-preset-line">${esc(prompt.split('\n')[0])}</span>
-              <span class="am-preset-edit" hidden><textarea rows="5" aria-label="${esc(ai.edit)}">${esc(prompt)}</textarea><small>${para(ai.editHint)}</small></span></span>
-            <button type="button" class="am-icon" data-am-edit aria-label="${esc(ai.edit)}">${L('pencil', 15)}</button>
-          </li>`,
-      )
-      .join('')}</ul></div>`,
-  )
-
-  const p = a.providers
-  const providers = page(
-    'providers',
-    `${head(p.title, p.subtitle)}
-        <div class="am-card am-block"><div class="am-row"><span><h4>${esc(p.cardTitle)}</h4><p class="am-hint">${para(p.cardDesc)}</p></span><span class="am-actions"><button type="button" class="am-btn" data-am-test>${L('refreshCw', 14)}${esc(p.testAll)}</button><button type="button" class="am-btn">${L('plus', 14)}${esc(p.add)}</button></span></div>
-          <div class="am-grid" data-am-choices>${p.items
-      .map(
-        ([model, vendor, v], i) =>
-          `<button type="button" class="am-choice am-prov${i === 0 ? ' is-on' : ''}" data-am-choice aria-pressed="${i === 0}"><span class="am-prov-top"><span class="am-check">${L('checkCircle2', 14)}</span><strong>${esc(model)}</strong><span class="am-ms ${tone(v)}" data-am-ms="${v}">${ms(v)}</span></span><span class="am-prov-model">${esc(vendor)}</span></button>`,
-      )
-      .join('')}</div></div>`,
-  )
-
-  /* The settings sheet: the app's SettingsDialog with its four pages (General, Appearance, Usage,
-     Diagnostics), each clickable. Sections follow the order of the real pages. */
-  const st = a.settings
-  const sg = st.general
-  const ap = st.appearance
-  const ss = st.stats
-  const sd = st.diag
-  const swatch = { light: ['#ffffff', '#ffffff', '#18181b', '#f4f4f5'], dark: ['#18181b', '#27272a', '#3b82f6', '#3f3f46'], warm: ['#faf9f5', '#ebe8e0', '#c2541b', '#e8e6e0'] }
-  const waveSwatch = { white: ['#e5e7eb', '#e5e7eb', '#e5e7eb'], blue: ['#38bdf8', '#22a7ee', '#3b8fe8'], rainbow: ['#4ade80', '#facc15', '#fb923c', '#f87171'] }
-  const choiceRow = (items, attr, on, render) =>
-    `<div class="am-opts" data-am-choices>${items.map(([id, label]) => `<button type="button" class="am-choice am-opt${id === on ? ' is-on' : ''}" data-am-choice aria-pressed="${id === on}" ${attr}="${id}"><span class="am-radio" aria-hidden="true"></span><span>${esc(label)}</span>${render ? render(id) : ''}</button>`).join('')}</div>`
-  const line = (title, desc, control) => `<div class="am-toggle-line"><span><strong>${esc(title)}</strong>${desc ? `<small>${para(desc)}</small>` : ''}</span>${control}</div>`
-  const select = (label, value, options) =>
-    `<label class="am-select"><select aria-label="${esc(label)}">${options.map((o) => `<option${o === value ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>${L('chevronDown', 14)}</label>`
-  const setPage = (id, body) => `<div class="am-set-page" data-am-set-page="${id}"${id === 'general' ? '' : ' hidden'}>${body}</div>`
-
-  const general = setPage(
-    'general',
-    `<h3 class="am-title">${esc(sg.title)}</h3>
-            <div class="am-card am-block"><h4>${esc(sg.language.title)}</h4><p class="am-hint">${para(sg.language.hint)}</p>${select(sg.language.title, sg.language.value, sg.language.options)}</div>
-            <div class="am-card am-block"><h4>${esc(sg.shortcuts.title)}</h4><p class="am-hint">${para(sg.shortcuts.esc)}</p>
-              ${sg.shortcuts.items.map(([name, desc, key]) => line(name, desc, `<button type="button" class="am-key" data-am-key>${esc(key)}</button>`)).join('')}</div>
-            <div class="am-card am-block"><h4>${esc(sg.mic.title)}</h4><div class="am-row">${select(sg.mic.label, sg.mic.value, sg.mic.options)}<button type="button" class="am-btn" data-am-mic-test data-testing="${esc(sg.mic.testing)}">${L('mic', 14)}<span>${esc(sg.mic.test)}</span></button></div><span class="am-meter" aria-hidden="true"><i></i></span></div>
-            <div class="am-card am-block"><h4>${esc(sg.prefs.title)}</h4>${sg.prefs.items.map(([title, desc, on]) => line(title, desc, toggle(on, title))).join('')}</div>
-            <div class="am-card am-block"><h4>${esc(sg.app.title)}</h4>${line(sg.app.item[0], sg.app.item[1], toggle(true, sg.app.item[0]))}</div>
-            <div class="am-card am-block">${line(sg.history.title, sg.history.desc, toggle(true, sg.history.title))}</div>
-            <div class="am-card am-block">${line(sg.audio.title, sg.audio.desc, select(sg.audio.label, sg.audio.value, sg.audio.options))}</div>`,
-  )
-
-  const appearance = setPage(
-    'appearance',
-    `<h3 class="am-title">${esc(ap.title)}</h3>
-            <div class="am-card am-block"><h4>${esc(ap.themeTitle)}</h4>${choiceRow(ap.themes, 'data-am-theme', 'light', (id) => `<span class="am-swatch">${swatch[id].map((c) => `<i style="background:${c}"></i>`).join('')}</span>`)}</div>
-            <div class="am-card am-block"><h4>${esc(ap.overlayTitle)}</h4>
-              <p class="am-label">${esc(ap.waveLabel)}</p>${choiceRow(ap.waves, 'data-am-wave', 'rainbow', (id) => `<span class="am-wave-sw">${waveSwatch[id].map((c) => `<i style="background:${c}"></i>`).join('')}</span>`)}
-              <p class="am-label">${esc(ap.lengthLabel)}</p>${choiceRow(ap.lengths, 'data-am-len', 'short')}
-              ${line(ap.durationTitle, ap.durationDesc, toggle(true, ap.durationTitle, 'duration'))}
-              ${line(ap.streamTitle, ap.streamDesc, toggle(true, ap.streamTitle, 'stream'))}
-              <div class="am-preview" data-am-preview>
-                <div class="ov am-ov">${ovCaption(t, ap.previewText)}${ovPill(t, { secs: 3, think: false })}</div>
-                <p>${esc(ap.preview)}</p>
-              </div>
-            </div>`,
-  )
-
-  const maxHour = Math.max(...ss.hours)
-  const bar = (label, value, max, unit) => `<li><span class="am-bar-label">${esc(label)}</span><span class="am-bar-track"><i style="width:${Math.round((value / max) * 100)}%"></i></span><span class="am-bar-val">${esc(String(value))}${esc(unit)}</span></li>`
-  const statsPage = setPage(
-    'stats',
-    `<h3 class="am-title">${esc(ss.title)}</h3><p class="am-sub">${para(ss.since)}</p>
-            <div class="am-kpis">${ss.cards.map(([label, value]) => `<div class="am-card am-kpi"><small>${esc(label)}</small><b>${esc(value)}</b></div>`).join('')}</div>
-            <div class="am-card am-block"><h4>${esc(ss.hoursTitle)}</h4><div class="am-hours" role="img" aria-label="${esc(ss.hoursTitle)}">${ss.hours.map((v, i) => `<i style="height:${Math.max(4, Math.round((v / maxHour) * 100))}%" title="${i}:00 · ${v}"></i>`).join('')}</div><p class="am-hours-axis">${ss.buckets.map((b) => `<span>${esc(b)}</span>`).join('')}</p></div>
-            <div class="am-two">
-              <div class="am-card am-block"><h4>${esc(ss.modeTitle)}</h4><ul class="am-bars">${ss.modes.map(([l, v]) => bar(l, v, 100, '%')).join('')}</ul></div>
-              <div class="am-card am-block"><h4>${esc(ss.presetTitle)}</h4><ul class="am-bars">${ss.presets.map(([l, v]) => bar(l, v, 100, '%')).join('')}</ul></div>
-            </div>
-            <div class="am-card am-block"><h4>${esc(ss.appsTitle)}</h4><ul class="am-bars">${ss.apps.map(([l, v]) => bar(l, v, ss.apps[0][1], ss.timesUnit)).join('')}</ul></div>`,
-  )
-
-  const diagPage = setPage(
-    'diag',
-    `<h3 class="am-title">${esc(sd.title)}</h3>
-            <div class="am-card am-block"><div class="am-row"><h4>${esc(sd.statusTitle)}</h4><span class="am-actions"><button type="button" class="am-btn" data-am-diag-refresh data-checking="${esc(sd.checking)}">${L('refreshCw', 14)}<span>${esc(sd.refresh)}</span></button></span></div>
-              <ul class="am-health" data-am-health>${sd.rows.map(([label, value]) => `<li>${L('checkCircle2', 15, 'am-ok')}<span class="am-health-label">${esc(label)}</span><span class="am-health-val">${para(value)}</span></li>`).join('')}</ul></div>
-            <div class="am-card am-block"><h4>${esc(sd.faqTitle)}</h4>
-              <details class="am-faq"><summary>${L('helpCircle', 15)}<span>${esc(sd.faq.q)}</span>${L('chevronDown', 14, 'am-faq-chev')}</summary><ol>${sd.faq.items.map(([b, rest]) => `<li><strong>${esc(b)}</strong>${para(rest)}</li>`).join('')}</ol><p class="am-hint">${para(sd.faq.footer)}</p></details></div>
-            <div class="am-card am-block"><div class="am-row"><span><h4>${esc(sd.logTitle)}</h4><p class="am-hint">${para(sd.logHint)}</p></span><span class="am-actions"><span class="am-seg" data-am-log-tabs>${sd.logTabs.map(([id, label], i) => `<button type="button" class="${i === 2 ? 'is-on' : ''}" data-am-log="${id}">${esc(label)}</button>`).join('')}</span><button type="button" class="am-icon" aria-label="${esc(sd.openFolder)}">${L('folderOpen', 15)}</button></span></div>
-              <pre class="am-log" data-am-log-view>${sd.log.map(([lvl, text]) => `<span class="lv-${lvl}" data-lv="${lvl}">${esc(text)}</span>`).join('')}</pre></div>`,
-  )
-
-  const settings = `<div class="am-modal" data-am-modal hidden>
-        <div class="am-modal-box" role="dialog" aria-label="${esc(sg.title)}">
-          <nav class="am-modal-nav">${st.nav.map(([id, label, icon]) => `<button type="button" class="${id === 'general' ? 'is-on' : ''}" data-am-set-nav="${id}">${L(icon, 16)}<span>${esc(label)}</span></button>`).join('')}</nav>
-          <div class="am-modal-body">
-            <button type="button" class="am-icon am-close" data-am-close aria-label="${esc(st.close)}">${L('x', 16)}</button>
-            ${general}
-            ${appearance}
-            ${statsPage}
-            ${diagPage}
-          </div>
-        </div>
-      </div>`
-  const about = page('about', `${head(a.about.title)}<div class="am-card am-block am-about"><img src="/logo-72.png" width="44" height="44" alt=""><span><strong>SayIt</strong><small>${para(a.about.line)}</small><small data-version data-template="{v}" hidden></small></span><a class="am-btn" href="${REPO}" rel="noopener">${I.github({ size: 14 })}${esc(a.about.github)}</a></div>`)
-
-  // Centred over the centred window: a left-aligned heading above a 1000px window centred in the
-  // 1200px column started 100px left of it (owner, 2026-10-19: ugly). The chips are shortcuts into
-  // the window below, so the lead does not have to list what can be clicked.
+  const src = `/app-demo/index.html?lang=${t.lang === 'en' ? 'en' : 'zh-CN'}&theme=light&showcase`
   const tries = a.tries.map(([go, label]) => `<button type="button" class="am-try" data-am-go="${go}">${esc(label)}</button>`).join('')
   return `<section class="section" id="app" aria-labelledby="app-title">
   <div class="wrap">
@@ -802,28 +610,8 @@ function appMock(t) {
       <p>${para(a.lead)}</p>
       <p class="am-tries"><span>${esc(a.tryLabel)}</span>${tries}</p>
     </header>
-    <div class="am" data-am data-theme="light">
-      <div class="am-bar">
-        <span class="am-brand"><img src="/logo-72.png" width="20" height="20" alt=""><strong>${esc(a.window)}</strong></span>
-        <span class="am-bar-right"><span class="am-ai">${L('wand2', 15)}${esc(a.aiToggle)}</span>${toggle(true, a.aiToggle, 'ai')}<span class="am-caps" aria-hidden="true">${L('minus', 16)}${L('square', 13)}${L('x', 16)}</span></span>
-      </div>
-      <div class="am-body">
-        <nav class="am-side" aria-label="${esc(a.window)}">
-          <div class="am-nav-group">${navBtn('home', 'home', n.home)}${navBtn('history', 'clock', n.history)}</div>
-          <div class="am-nav-group">${navBtn('engine', 'audioLines', n.engine)}${navBtn('hotwords', 'bookOpen', n.hotwords)}${navBtn('ai', 'wand2', n.ai)}${navBtn('providers', 'sparkles', n.providers)}</div>
-          <div class="am-side-foot"><button type="button" class="am-icon" data-am-open-settings aria-label="${esc(n.settings)}">${L('settings', 16)}</button><button type="button" class="am-icon" data-am-nav="about" aria-label="${esc(n.about)}">${L('info', 16)}</button><span class="am-icon am-conn" aria-hidden="true" data-am-conn><span data-conn="cpu" hidden>${L('cpu', 16)}</span><span data-conn="cloud">${L('cloud', 16)}</span><span data-conn="server" hidden>${L('wifi', 16)}</span></span></div>
-        </nav>
-        <div class="am-main">
-          ${home}
-          ${history}
-          ${engine}
-          ${hotwords}
-          ${aiPage}
-          ${providers}
-          ${about}
-        </div>
-      </div>
-      ${settings}
+    <div class="am-embed" data-am-embed>
+      <iframe src="${src}#/" title="${esc(a.frameTitle)}" loading="lazy" data-src="${src}"></iframe>
     </div>
   </div>
 </section>`
@@ -1172,7 +960,7 @@ SayIt 是一款免费开源的语音输入法，支持 Windows 和 Mac：在任�
 - Platforms: Windows 10 and 11 (x64), and macOS 14 or later on Apple silicon (M1 or later). No Intel Mac, Linux or mobile version.
 - Price: free, no account, no subscription. Licensed under AGPL-3.0.
 - Not an input method: it runs on a global shortcut next to whatever keyboard or IME you already use.
-- Default shortcut: press Right Alt (Right ⌘ on a Mac) once to start and again to finish. Push-to-talk (hold to record, release to finish) is a separate shortcut with no key set by default; it was removed in 0.2.6 and returned in 0.2.7.
+- Default shortcut: press Right Alt (Right ⌘ on a Mac) once to start and again to finish. Since 0.2.8 the same key also works as push-to-talk: hold it for more than 0.3 seconds and recording stops when you let go. There is no separate push-to-talk shortcut any more.
 - Common use: dictating prompts to AI coding tools such as Claude Code, Codex, Kiro and Cursor. It types at the cursor, so terminals, IDEs, browsers and chat apps all work.
 - AI cleanup removes filler words, follows self-corrections, formats spoken lists and fixes names and terms. Every prompt is editable, prompts can switch per app, and cleanup can be turned off.
 - Local mode: seven GGUF models (Parakeet Unified EN, SenseVoice Small, Fun-ASR Nano, Nemotron 3.5 ASR with 32 languages, three Qwen3-ASR sizes). About 9 s of speech is transcribed in under a second on a CPU; a GPU is used when present.
@@ -1219,3 +1007,7 @@ write('robots.txt', robots())
 write('sitemap.xml', sitemap())
 write('llms.txt', llms())
 console.log(`feedback link: ${HAS_FEEDBACK ? 'on (feedback.html present)' : 'off'}`)
+// app-demo/ is a build output (not in git): without it the "App walkthrough" frame is a 404.
+if (!fs.existsSync(path.join(WEB, 'app-demo', 'index.html'))) {
+  console.log('WARNING: server/web/app-demo/ is missing. Run `node dev-preview/build-site-demo.mjs` in client/ before deploying.')
+}

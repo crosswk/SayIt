@@ -21,6 +21,8 @@ server/docs/
 server/scripts/
 server/benchmarks/
 server/mytestwav.txt
+# 官网「软件界面演示」嵌的真实前端，client/dev-preview/build-site-demo.mjs 生成，部署前现打
+server/web/app-demo/
 
 # ── Client dev artifacts ──
 client/scripts/*

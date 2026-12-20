@@ -1004,316 +1004,58 @@ async function loadConfig() {
   return cfg
 }
 
-/* ── The clickable app (build.mjs appMock) ───────────────────────────────── */
+/* ── The app, framed (build.mjs appMock) ─────────────────────────────────── */
 
-const WAVE_THEME = {
-  rainbow: { bar: (t) => `hsl(${140 - Math.round(t * 110)} 95% ${64 - Math.round(Math.abs(t - 0.5) * 12)}%)`, timer: '#fef08a' },
-  blue: { bar: (t) => `hsl(${190 + Math.round(t * 30)} 90% ${62 - Math.round(Math.abs(t - 0.5) * 14)}%)`, timer: '#bae6fd' },
-  white: { bar: () => '#f1f5f9', timer: '#e5e7eb' },
-}
-const WAVE_BARS = { short: 12, medium: 18, long: 24 }
+// The frame holds the real front end at the size of a real window and is scaled to the column, so
+// the layout is the app's own instead of a reflow of it. Under 640px the window is the app's
+// minimum width (800), so a phone gets a bigger picture of the same thing.
+const APP_ROUTES = { home: '/', history: '/history', engine: '/voice-engine', hotwords: '/hotwords', ai: '/ai-instructions', providers: '/ai-service', settings: '/settings' }
+const APP_SETTINGS_TABS = { general: ['常规', 'General'], appearance: ['外观', 'Appearance'] }
 
-function initAppMock() {
-  const root = document.querySelector('[data-am]')
-  if (!root) return
-  const $$ = (sel, el = root) => Array.from(el.querySelectorAll(sel))
-  const pages = $$('[data-am-page]')
-  const main = root.querySelector('.am-main')
-  const modal = root.querySelector('[data-am-modal]')
+function initAppEmbed() {
+  const box = document.querySelector('[data-am-embed]')
+  const frame = box?.querySelector('iframe')
+  if (!frame) return
+  const fit = () => {
+    const w = box.clientWidth
+    if (!w) return
+    const small = w < 640
+    const winW = small ? 800 : 1120
+    const winH = small ? 640 : 720
+    const s = w / winW
+    frame.style.width = `${winW}px`
+    frame.style.height = `${winH}px`
+    frame.style.transform = `scale(${s})`
+    box.style.height = `${Math.round(winH * s)}px`
+  }
+  new ResizeObserver(fit).observe(box)
+  fit()
 
-  const go = (id) => {
-    pages.forEach((p) => { p.hidden = p.dataset.amPage !== id })
-    $$('.am-nav-item').forEach((n) => {
-      const on = n.dataset.amNav === id
-      n.classList.toggle('is-on', on)
-      if (on) n.setAttribute('aria-current', 'page')
-      else n.removeAttribute('aria-current')
-    })
-    if (main) main.scrollTop = 0
-  }
-
-  // The settings preview pill follows the wave theme, length and the two switches, live.
-  const preview = root.querySelector('[data-am-preview]')
-  let previewWave = 0
-  const pick = (attr) => root.querySelector(`[${attr}].is-on`)?.getAttribute(attr)
-  const switchOn = (sync) => root.querySelector(`.am-switch[data-am-sync="${sync}"]`)?.getAttribute('aria-checked') === 'true'
-  const paintPreview = () => {
-    if (!preview) return
-    const theme = WAVE_THEME[pick('data-am-wave')] || WAVE_THEME.rainbow
-    const count = WAVE_BARS[pick('data-am-len')] || 12
-    const bars = preview.querySelector('.ov-bars')
-    bars.replaceChildren(
-      ...Array.from({ length: count }, (_, i) => {
-        const b = document.createElement('i')
-        b.style.background = theme.bar(i / Math.max(1, count - 1))
-        // A resting speech shape, so the preview is not flat before (or without) the animation.
-        const h = 3 + Math.round(Math.abs(Math.sin(i * 1.3 + 0.5)) * 13)
-        b.style.height = `${h}px`
-        b.style.opacity = (0.7 + (h / 18) * 0.3).toFixed(2)
-        return b
-      }),
-    )
-    const time = preview.querySelector('.ov-time')
-    time.style.color = theme.timer
-    time.hidden = !switchOn('duration')
-    preview.querySelector('.ov-cap').hidden = !switchOn('stream')
-  }
-  // The preview talks with the same synthetic voice and the app's bar algorithm as the hero.
-  const animatePreview = (on) => {
-    clearInterval(previewWave)
-    if (!on || reduceMotion.matches || !preview) return
-    let sim = null
-    const t0 = performance.now()
-    previewWave = setInterval(() => {
-      const els = Array.from(preview.querySelectorAll('.ov-bars i'))
-      if (!sim || sim.prev.length !== els.length) sim = makeWave(els.length)
-      const t = (performance.now() - t0) / 1000
-      const talking = t % 4 < 3.2
-      const frame = talking ? 0.07 * (0.35 + 0.65 * Math.abs(Math.sin(t * Math.PI * 4.2))) * (0.85 + Math.random() * 0.3) : 0.003
-      paintBars(els, stepWave(sim, synthSlices(frame, els.length), frame))
-    }, 33)
-  }
-  const setPages = $$('[data-am-set-page]')
-  const showSetPage = (id) => {
-    setPages.forEach((p) => { p.hidden = p.dataset.amSetPage !== id })
-    $$('[data-am-set-nav]').forEach((b) => b.classList.toggle('is-on', b.dataset.amSetNav === id))
-    animatePreview(id === 'appearance')
-    modal?.querySelector('.am-modal-body')?.scrollTo(0, 0)
-  }
-  // The gear opens the sheet on its first page, as the app does.
-  const openSettings = (open) => {
-    if (!modal) return
-    modal.hidden = !open
-    if (open) {
-      showSetPage('general')
-      modal.querySelector('[data-am-close]')?.focus({ preventScroll: true })
-    } else {
-      animatePreview(false)
-    }
-  }
-  // The chips above the window (build.mjs appMock) jump to a page, or to a page of the settings sheet.
+  let loaded = false
+  frame.addEventListener('load', () => { loaded = true })
+  // The chips above the window jump to a page; "settings:appearance" also opens a settings tab,
+  // which in the app is component state rather than a route, so it is clicked once the page is up.
   document.querySelectorAll('[data-am-go]').forEach((chip) =>
     chip.addEventListener('click', () => {
       const [page, sub] = chip.dataset.amGo.split(':')
-      if (page === 'settings') {
-        openSettings(true)
-        if (sub) showSetPage(sub)
+      const route = APP_ROUTES[page] || '/'
+      if (!loaded) {
+        frame.src = `${frame.dataset.src}#${route}`
       } else {
-        openSettings(false)
-        go(page)
+        frame.contentWindow.location.hash = `#${route}`
       }
+      const labels = APP_SETTINGS_TABS[sub]
+      if (!labels) return
+      let tries = 0
+      const pick = () => {
+        const doc = loaded ? frame.contentDocument : null
+        const btn = doc && [...doc.querySelectorAll('button')].find((b) => labels.includes(b.textContent.trim()))
+        if (btn) btn.click()
+        else if (++tries < 40) setTimeout(pick, 100)
+      }
+      setTimeout(pick, 50)
     }),
   )
-
-  // History: search, starred filter, expand a record.
-  const histSearch = root.querySelector('[data-am-hist-search]')
-  const histEmpty = root.querySelector('[data-am-hist-empty]')
-  let starredOnly = false
-  const filterHistory = () => {
-    const q = (histSearch?.value || '').trim().toLowerCase()
-    let shown = 0
-    $$('[data-am-hist-item]').forEach((li) => {
-      const starred = li.querySelector('.am-star')?.getAttribute('aria-pressed') === 'true'
-      const ok = (!q || li.textContent.toLowerCase().includes(q)) && (!starredOnly || starred)
-      li.hidden = !ok
-      if (ok) shown++
-    })
-    if (histEmpty) histEmpty.hidden = shown > 0
-  }
-  histSearch?.addEventListener('input', filterHistory)
-
-  // Latency badges re-measure with a short wait, as "Test all" does in the app.
-  const tone = (v) => (v >= 2000 ? 'is-slow' : v >= 900 ? 'is-mid' : 'is-fast')
-  const fmtMs = (v) => (v >= 1000 ? `${(v / 1000).toFixed(1)}s` : `${v}ms`)
-  const testAll = (block) =>
-    block.querySelectorAll('[data-am-ms]').forEach((el) => {
-      const base = Number(el.dataset.amMs) || 600
-      el.className = 'am-ms is-testing'
-      el.textContent = '…'
-      setTimeout(() => {
-        const v = Math.round(base * (0.8 + Math.random() * 0.4))
-        el.className = `am-ms ${tone(v)}`
-        el.textContent = fmtMs(v)
-      }, 400 + Math.random() * 1100)
-    })
-
-  root.addEventListener('click', (e) => {
-    const t = e.target
-    const nav = t.closest('[data-am-nav]')
-    if (nav) return go(nav.dataset.amNav)
-    if (t.closest('[data-am-open-settings]')) return openSettings(true)
-    if (t.closest('[data-am-close]') || t === modal) return openSettings(false)
-
-    const sw = t.closest('.am-switch')
-    if (sw) {
-      const next = sw.getAttribute('aria-checked') !== 'true'
-      const sync = sw.dataset.amSync
-        ; (sync ? $$(`.am-switch[data-am-sync="${sync}"]`) : [sw]).forEach((s) => s.setAttribute('aria-checked', String(next)))
-      if (sync === 'duration' || sync === 'stream') paintPreview()
-      return
-    }
-
-    const edit = t.closest('[data-am-edit]')
-    if (edit) {
-      const box = edit.closest('.am-preset')?.querySelector('.am-preset-edit')
-      if (box) {
-        box.hidden = !box.hidden
-        if (!box.hidden) box.querySelector('textarea')?.focus({ preventScroll: true })
-      }
-      return
-    }
-
-    const seg = t.closest('[data-am-seg], [data-am-hist-tab]')
-    if (seg) {
-      seg.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('is-on', b === seg))
-      if (seg.dataset.amHistTab) {
-        starredOnly = seg.dataset.amHistTab === '1'
-        filterHistory()
-      }
-      return
-    }
-
-    const star = t.closest('.am-star')
-    if (star) {
-      star.setAttribute('aria-pressed', String(star.getAttribute('aria-pressed') !== 'true'))
-      return filterHistory()
-    }
-
-    const hist = t.closest('.am-hist-main')
-    if (hist) {
-      const li = hist.closest('[data-am-hist-item]')
-      const open = !li.classList.contains('is-open')
-      li.classList.toggle('is-open', open)
-      hist.setAttribute('aria-expanded', String(open))
-      return
-    }
-
-    const remove = t.closest('[data-am-hot-list] button')
-    if (remove) return remove.closest('li')?.remove()
-
-    const test = t.closest('[data-am-test]')
-    if (test) return testAll(test.closest('.am-block'))
-
-    const setNav = t.closest('[data-am-set-nav]')
-    if (setNav) return showSetPage(setNav.dataset.amSetNav)
-
-    // Diagnostics: refresh re-checks each row in turn; log tabs filter by level.
-    const refresh = t.closest('[data-am-diag-refresh]')
-    if (refresh && !refresh.disabled) {
-      const label = refresh.querySelector('span')
-      const original = label.textContent
-      const rows = $$('[data-am-health] li')
-      refresh.disabled = true
-      label.textContent = refresh.dataset.checking
-      rows.forEach((r) => r.classList.add('is-checking'))
-      rows.forEach((r, i) => setTimeout(() => r.classList.remove('is-checking'), 350 + i * 220))
-      setTimeout(() => {
-        refresh.disabled = false
-        label.textContent = original
-      }, 350 + rows.length * 220)
-      return
-    }
-    const logTab = t.closest('[data-am-log]')
-    if (logTab) {
-      logTab.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('is-on', b === logTab))
-      const lvl = logTab.dataset.amLog
-      $$('[data-am-log-view] [data-lv]').forEach((l) => {
-        l.hidden = lvl !== 'all' && l.dataset.lv !== lvl
-      })
-      return
-    }
-
-    // Microphone test: the level meter moves for a couple of seconds.
-    const micTest = t.closest('[data-am-mic-test]')
-    if (micTest && !micTest.classList.contains('is-testing')) {
-      const label = micTest.querySelector('span')
-      const original = label.textContent
-      const meter = root.querySelector('.am-meter i')
-      micTest.classList.add('is-testing')
-      label.textContent = micTest.dataset.testing
-      const id = setInterval(() => { if (meter) meter.style.transform = `scaleX(${(0.15 + Math.random() * 0.75).toFixed(2)})` }, 90)
-      setTimeout(() => {
-        clearInterval(id)
-        if (meter) meter.style.transform = 'scaleX(0)'
-        micTest.classList.remove('is-testing')
-        label.textContent = original
-      }, 2400)
-      return
-    }
-
-    // Shortcut boxes: click, then press a key to rebind, as in the app (Esc keeps the old one).
-    const keyBtn = t.closest('[data-am-key]')
-    if (keyBtn) {
-      $$('[data-am-key].is-listening').forEach((k) => k.classList.remove('is-listening'))
-      keyBtn.classList.add('is-listening')
-      keyBtn.dataset.old = keyBtn.textContent
-      keyBtn.textContent = '…'
-      return
-    }
-
-    const choice = t.closest('[data-am-choice]')
-    if (choice && !t.closest('textarea')) {
-      const group = choice.closest('[data-am-choices]')
-      Array.from(group.children).forEach((c) => {
-        const on = c === choice
-        c.classList.toggle('is-on', on)
-        if (c.hasAttribute('aria-pressed')) c.setAttribute('aria-pressed', String(on))
-      })
-      if (choice.dataset.amTheme) root.dataset.theme = choice.dataset.amTheme
-      if (choice.dataset.amWave || choice.dataset.amLen) paintPreview()
-      // The sidebar's status icon follows the mode, as in the app (cpu / cloud / wifi).
-      if (choice.dataset.amMode) $$('[data-am-conn] [data-conn]').forEach((c) => { c.hidden = c.dataset.conn !== choice.dataset.amMode })
-    }
-  })
-
-  // Editing a prompt updates the one-line summary under its name, as the app's list does.
-  root.addEventListener('input', (e) => {
-    const area = e.target.closest('.am-preset-edit textarea')
-    if (!area) return
-    const line = area.closest('.am-preset')?.querySelector('.am-preset-line')
-    if (line) line.textContent = area.value.split('\n')[0]
-  })
-
-  const hotForm = root.querySelector('[data-am-hot-form]')
-  hotForm?.addEventListener('submit', (e) => {
-    e.preventDefault()
-    const input = hotForm.querySelector('[data-am-hot-input]')
-    const list = root.querySelector('[data-am-hot-list]')
-    const word = (input.value || '').trim()
-    if (!word || !list) return
-    const li = document.createElement('li')
-    li.className = 'is-new'
-    const span = document.createElement('span')
-    span.textContent = word
-    const btn = document.createElement('button')
-    btn.type = 'button'
-    btn.setAttribute('aria-label', `${list.dataset.remove || ''} ${word}`.trim())
-    btn.innerHTML = list.querySelector('li button')?.innerHTML || '×'
-    li.append(span, btn)
-    list.prepend(li)
-    input.value = ''
-  })
-
-  const keyName = (e) => {
-    const parts = []
-    if (e.ctrlKey) parts.push('Ctrl')
-    if (e.altKey) parts.push(e.code === 'AltRight' ? (LOCALE === 'zh-CN' ? '右 Alt' : 'Right Alt') : 'Alt')
-    if (e.shiftKey) parts.push('Shift')
-    if (e.metaKey) parts.push('Win')
-    if (!['Control', 'Alt', 'Shift', 'Meta', 'AltGraph'].includes(e.key)) parts.push(e.key.length === 1 ? e.key.toUpperCase() : e.key)
-    return [...new Set(parts)].join(' + ')
-  }
-  root.addEventListener('keydown', (e) => {
-    const listening = root.querySelector('[data-am-key].is-listening')
-    if (listening) {
-      e.preventDefault()
-      listening.textContent = e.key === 'Escape' ? listening.dataset.old : keyName(e) || listening.dataset.old
-      listening.classList.remove('is-listening')
-      return
-    }
-    if (e.key === 'Escape' && modal && !modal.hidden) openSettings(false)
-  })
-  paintPreview()
 }
 
 /* ── Top nav: lift the section in view ────────────────────────────────────── */
@@ -1353,7 +1095,7 @@ async function boot() {
   initScrollSpy()
   initReplay()
   initDemo()
-  initAppMock()
+  initAppEmbed()
   let cfg
   try {
     cfg = await loadConfig()
