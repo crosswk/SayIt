@@ -25,6 +25,9 @@ server/mytestwav.txt
 # ── Client dev artifacts ──
 client/scripts/*
 !client/scripts/check-i18n.mjs
+# 界面规范检查及其基线（run-tests.ps1 会调用）
+!client/scripts/check-ui.mjs
+!client/scripts/ui-baseline.json
 # macOS 自签名证书与发布打包脚本，发版要用，进仓库
 !client/scripts/macos/
 client/dist/
