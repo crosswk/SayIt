@@ -215,7 +215,7 @@ export default {
     tries: [['history', '翻历史记录'], ['engine', '换识别方式'], ['ai', '改润色提示词'], ['settings:appearance', '换悬浮窗样式']],
     window: 'SayIt',
     aiToggle: 'AI 整理',
-    nav: { home: '首页', history: '历史', engine: '语音引擎', hotwords: '热词', ai: 'AI 整理', providers: 'AI 供应商', settings: '设置', about: '关于' },
+    nav: { home: '首页', history: '历史', engine: '语音引擎', hotwords: '热词', ai: 'AI 整理', providers: 'AI 服务', settings: '设置', about: '关于' },
     home: {
       title: '随口说，出色写',
       subtitle: ['按下', '右 Alt', '开始口述，再按一次结束并插入文本。'],
@@ -296,9 +296,9 @@ export default {
       ],
     },
     providers: {
-      title: 'AI 供应商',
+      title: 'AI 服务',
       subtitle: '选择并配置提供 AI 整理能力的服务商与密钥。',
-      cardTitle: 'AI 服务',
+      cardTitle: '已添加的服务',
       cardDesc: '点一张即启用，它的地址、密钥、模型会一起生效。',
       testAll: '测试全部',
       add: '新建',
