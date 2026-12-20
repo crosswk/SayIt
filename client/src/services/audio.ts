@@ -3,7 +3,9 @@
 // fires despite addModule() succeeding.  We detect this and fall back to the
 // deprecated-but-reliable ScriptProcessorNode.
 
+import { IS_MAC } from '@/lib/platform'
 import { addRuntimeEvent } from './debugLog'
+import { MIC_LOW_RMS_THRESHOLD } from './recorder/helpers'
 
 let audioCtx: AudioContext | null = null
 let workletNode: AudioWorkletNode | null = null
@@ -17,6 +19,9 @@ let actualSampleRate = 16000
 let firstPCMFrameLogged = false
 let firstRmsLogged = false
 let usingFallback = false
+let captureGeneration = 0
+let captureRequestedAt = 0
+let firstSignalMs: number | null = null
 
 const TARGET_SAMPLE_RATE = 16000
 
@@ -340,11 +345,38 @@ async function teardownCapture() {
     mediaStream = null
   }
 
-  if (audioCtx && audioCtx.state !== 'closed') {
-    await audioCtx.close().catch(() => { })
-  }
+  const closing = audioCtx
   audioCtx = null
   actualSampleRate = TARGET_SAMPLE_RATE
+  onAudioData = null
+  onVolumeChange = null
+  onPCMFrame = null
+  if (closing && closing.state !== 'closed') {
+    await closing.close().catch(() => { })
+  }
+}
+
+async function resumeCapture(ctx: AudioContext) {
+  if (ctx.state !== 'suspended') return
+  let timeout: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      ctx.resume(),
+      new Promise<never>((_, reject) => {
+        timeout = setTimeout(() => reject(new Error('AudioContext resume timed out')), 3000)
+      }),
+    ])
+  } finally {
+    clearTimeout(timeout)
+  }
+}
+
+// 仅作诊断。首帧可能很安静，额外记录电平第一次超过低音量阈值的时刻。
+function observeSignal(rms: number) {
+  if (firstSignalMs === null && rms >= MIC_LOW_RMS_THRESHOLD) {
+    firstSignalMs = Math.round(performance.now() - captureRequestedAt)
+  }
+  onVolumeChange?.(rms)
 }
 
 // ── Resampler state for ScriptProcessorNode fallback ──
@@ -429,6 +461,7 @@ function setupScriptProcessorFallback(ctx: AudioContext, src: MediaStreamAudioSo
   let captureStartTime = performance.now()
 
   spn.onaudioprocess = (event) => {
+    if (spn !== scriptNode) return
     const input = event.inputBuffer.getChannelData(0)
     const { pcm, rms } = resampleToInt16(input, ctx.sampleRate)
 
@@ -442,7 +475,7 @@ function setupScriptProcessorFallback(ctx: AudioContext, src: MediaStreamAudioSo
         sampleRate: TARGET_SAMPLE_RATE,
       })
     }
-    onVolumeChange?.(rms)
+    observeSignal(rms)
 
     if (pcm.length > 0) {
       const pcmBuffer = pcm.buffer as ArrayBuffer
@@ -537,6 +570,9 @@ function setupAudioWorkletNode(ctx: AudioContext, src: MediaStreamAudioSourceNod
   const node = new AudioWorkletNode(ctx, 'pcm-processor', {
     numberOfInputs: 1,
     numberOfOutputs: 0,
+    // 测麦模式可能给出多个声道，由 Web Audio 混成转写需要的单声道。
+    channelCount: 1,
+    channelCountMode: 'explicit',
     processorOptions: {
       targetRate: TARGET_SAMPLE_RATE,
       inputRate: ctx.sampleRate,
@@ -555,6 +591,7 @@ function setupAudioWorkletNode(ctx: AudioContext, src: MediaStreamAudioSourceNod
   let captureStartTime = performance.now()
 
   node.port.onmessage = (e) => {
+    if (node !== workletNode) return
     // 标记已收到 worklet 数据（用于外部静默检测）
     node.dispatchEvent(new Event('worklet-data'))
 
@@ -570,7 +607,7 @@ function setupAudioWorkletNode(ctx: AudioContext, src: MediaStreamAudioSourceNod
           sampleRate: actualSampleRate,
         })
       }
-      onVolumeChange?.(e.data.rms)
+      observeSignal(e.data.rms)
     }
 
     const pcmBuffer = e.data.pcm as ArrayBuffer | undefined
@@ -627,6 +664,10 @@ export async function startCapture(
   onFrame?: (pcm: Int16Array) => void,
   noiseSuppression: boolean = true,
 ) {
+  const generation = ++captureGeneration
+  function ensureCurrent() {
+    if (generation !== captureGeneration) throw new DOMException('Capture cancelled', 'AbortError')
+  }
   // Always tear down previous capture to prevent stale state leaks
   const hadPriorCtx = audioCtx !== null
   const hadPriorWorklet = workletNode !== null
@@ -646,7 +687,10 @@ export async function startCapture(
     })
   }
   await teardownCapture()
+  ensureCurrent()
 
+  captureRequestedAt = performance.now()
+  firstSignalMs = null
   onAudioData = onData
   onVolumeChange = onVolume ?? null
   onPCMFrame = onFrame ?? null
@@ -655,8 +699,11 @@ export async function startCapture(
   actualSampleRate = TARGET_SAMPLE_RATE
   usingFallback = false
 
+  // macOS 默认与测麦一致，不强制关闭 WebKit 的语音处理。仍尊重指定设备和显式关闭降噪。
+  const device = deviceId ? { deviceId: { exact: deviceId } } : {}
+  const macInput = noiseSuppression ? (deviceId ? device : true) : { ...device, noiseSuppression: false }
   const constraints: MediaStreamConstraints = {
-    audio: {
+    audio: IS_MAC ? macInput : {
       channelCount: 1,
       echoCancellation: false,
       // 默认开启降噪：部分机器麦克风底噪大（低频电流声），关闭降噪会原样录入。
@@ -665,28 +712,37 @@ export async function startCapture(
       // 回声消除/自动增益保持关闭，避免影响 ASR 音频。
       noiseSuppression,
       autoGainControl: false,
-      ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
+      ...device,
     },
   }
 
+  let fallbackTimerId: ReturnType<typeof setTimeout> | undefined
   try {
     console.log('[audio-diag] getUserMedia starting...', { deviceId: deviceId || 'default' })
-    mediaStream = await navigator.mediaDevices.getUserMedia(constraints)
-    const track = mediaStream.getAudioTracks()[0] || null
+    const stream = await navigator.mediaDevices.getUserMedia(constraints)
+    if (generation !== captureGeneration) {
+      stream.getTracks().forEach((track) => track.stop())
+      ensureCurrent()
+    }
+    mediaStream = stream
+    const track = stream.getAudioTracks()[0] || null
     const settings = track?.getSettings?.()
-    const activeMicrophone: ActiveMicrophoneInfo = {
-      // Prefer the resolved track setting over the requested id. In system-default mode
-      // these may differ, and the resolved value is what the reminder needs to describe.
-      deviceId: String(settings?.deviceId || deviceId || ''),
-      groupId: String(settings?.groupId || ''),
-      label: String(track?.label || ''),
-      // 流已经开着，所以这一次枚举拿得到带名字的条目。多花的是一次进程间调用，
-      // 与同一路径上的 getUserMedia / AudioContext 相比可以忽略。
-      devices: await snapshotInputEndpoints(),
+    // 设备名称只用于显示，不应让枚举阻塞首帧。
+    const devices = snapshotInputEndpoints()
+    const microphoneInfo = async (): Promise<ActiveMicrophoneInfo> => {
+      const endpoints = await devices
+      ensureCurrent()
+      return {
+        // 跟随系统默认时，记录实际打开的端点。
+        deviceId: String(settings?.deviceId || deviceId || ''),
+        groupId: String(settings?.groupId || ''),
+        label: String(track?.label || ''),
+        devices: endpoints,
+      }
     }
 
     console.log('[audio-diag] getUserMedia success', {
-      trackCount: mediaStream.getAudioTracks().length,
+      trackCount: stream.getAudioTracks().length,
       trackLabel: track?.label,
       trackEnabled: track?.enabled,
       trackMuted: track?.muted,
@@ -722,12 +778,12 @@ export async function startCapture(
       targetSampleRate: TARGET_SAMPLE_RATE,
     })
 
-    sourceNode = audioCtx.createMediaStreamSource(mediaStream)
+    sourceNode = audioCtx.createMediaStreamSource(stream)
 
     // Try AudioWorklet, with ScriptProcessor fallback
     const fallbackCtx = audioCtx
     const fallbackSrc = sourceNode
-    const fallbackTimerId = setTimeout(() => {
+    fallbackTimerId = setTimeout(() => {
       if (!usingFallback && fallbackCtx === audioCtx && fallbackSrc === sourceNode) {
         console.warn('[audio-diag] AudioWorklet timed out (1.5s); switching to ScriptProcessorNode')
         addRuntimeEvent('warn', 'audio', 'AudioWorklet timed out; switching to ScriptProcessorNode fallback')
@@ -735,27 +791,24 @@ export async function startCapture(
       }
     }, 1500)
 
-    const workletLoaded = await tryLoadAudioWorklet(audioCtx)
-
-    if (audioCtx.state === 'suspended') {
-      console.log('[audio-diag] AudioContext is suspended, resuming...')
-      await audioCtx.resume()
-      console.log('[audio-diag] AudioContext resumed, state:', audioCtx.state)
-    }
+    const loading = tryLoadAudioWorklet(fallbackCtx)
+    const workletLoaded = IS_MAC
+      ? (await Promise.all([loading, resumeCapture(fallbackCtx)]))[0]
+      : await loading
+    if (!IS_MAC && fallbackCtx.state === 'suspended') await fallbackCtx.resume()
+    ensureCurrent()
 
     if (!workletLoaded) {
-      clearTimeout(fallbackTimerId)
       if (!usingFallback) {
         console.log('[audio-diag] AudioWorklet unavailable, using ScriptProcessorNode directly')
         setupScriptProcessorFallback(audioCtx, sourceNode)
       }
-      return activeMicrophone
+      return microphoneInfo()
     }
 
-    clearTimeout(fallbackTimerId)
     if (usingFallback) {
       console.log('[audio-diag] ScriptProcessorNode already active, skipping worklet setup')
-      return activeMicrophone
+      return microphoneInfo()
     }
 
     // AudioWorklet loaded — set up node and monitor for data
@@ -772,19 +825,23 @@ export async function startCapture(
       }
     }, 800)
 
-    return activeMicrophone
+    return microphoneInfo()
 
   } catch (error) {
+    if (generation !== captureGeneration) throw error
     await teardownCapture()
     addRuntimeEvent('error', 'audio', 'Failed to start microphone capture', {
       requestedDeviceId: deviceId || 'default',
       error: String(error),
     })
     throw error
+  } finally {
+    clearTimeout(fallbackTimerId)
   }
 }
 
 export async function stopCapture() {
+  captureGeneration++
   const finalCtxRate = audioCtx?.sampleRate
   console.log('[audio-diag] stopCapture final summary', {
     contextSampleRate: finalCtxRate,
@@ -800,11 +857,8 @@ export async function stopCapture() {
     // 「一帧 PCM 都没到过」需要一条肯定式证据。只靠「日志里没有 First PCM frame received」
     // 来推，读日志的人无法区分它与「这条日志没被镜像」。
     receivedPcm: firstPCMFrameLogged,
+    firstSignalMs,
   })
 
   await teardownCapture()
-
-  onAudioData = null
-  onVolumeChange = null
-  onPCMFrame = null
 }

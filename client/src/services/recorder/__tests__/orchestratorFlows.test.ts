@@ -22,6 +22,8 @@ const h = vi.hoisted(() => {
     handlers,
     pcm: null as null | ((frame: Int16Array) => void),
     data: null as null | ((buffer: ArrayBuffer) => void),
+    isMac: false,
+    onCaptureStarted: null as null | (() => void),
     probe: {
       editable: true,
       hwnd: '100',
@@ -85,6 +87,7 @@ vi.mock('../../audio', async (importOriginal) => ({
   ) => {
     h.state.data = onData
     h.state.pcm = onPcm
+    h.state.onCaptureStarted?.()
     return { label: 'Test Mic', deviceId: 'default', groupId: 'g1', devices: [] }
   }),
   stopCapture: vi.fn(async () => {
@@ -158,8 +161,11 @@ vi.mock('../../personalization/store', async () => ({
 }))
 vi.mock('../../../stores/activePreset', () => ({ setActivePresetKnown: vi.fn() }))
 vi.mock('@/i18n', () => ({ t: (key: string) => key, getLocale: () => 'zh-CN' }))
+vi.mock('@/lib/platform', () => ({ get IS_MAC() { return h.state.isMac } }))
 
 import * as bridge from '../../bridge'
+import * as routing from '../../micRouting'
+import { stopCapture } from '../../audio'
 import { invoke } from '@tauri-apps/api/core'
 import { addRuntimeEvent } from '../../debugLog'
 import { RecorderOrchestrator } from '../RecorderOrchestrator'
@@ -232,6 +238,8 @@ async function recordAndRelease(seconds = 2) {
 
 beforeEach(() => {
   for (const key of Object.keys(h.state.handlers)) delete h.state.handlers[key]
+  h.state.isMac = false
+  h.state.onCaptureStarted = null
   store.history = []
   h.state.settings = {}
   h.state.probe = {
@@ -259,6 +267,144 @@ beforeEach(() => {
 afterEach(() => {
   orch?.cleanup()
   vi.useRealTimers()
+  vi.restoreAllMocks()
+})
+
+it.each([true, false])('delivers early PCM once, after provider.start (macOS = %s)', async (isMac) => {
+  h.state.isMac = isMac
+  h.state.onCaptureStarted = () => feedAudio(128 / 16000, 1000)
+  await startedOrchestrator()
+  emit('ptt-down')
+  await flush()
+
+  expect(provider.sendAudio).toHaveBeenCalledTimes(1)
+  expect(provider.start.mock.invocationCallOrder[0]).toBeLessThan(provider.sendAudio.mock.invocationCallOrder[0])
+  expect(overlayStates()).toContain('listening')
+  feedAudio(128 / 16000, 2000)
+  expect(provider.sendAudio).toHaveBeenCalledTimes(2)
+})
+
+describe('macOS dictation startup', () => {
+  beforeEach(() => { h.state.isMac = true })
+
+  it('waits for the first nonempty PCM frame, even if it is silent', async () => {
+    vi.useFakeTimers()
+    await startedOrchestrator()
+    emit('ptt-down')
+    await flush()
+    await vi.advanceTimersByTimeAsync(900)
+    expect(overlayStates()).toContain('waiting')
+    expect(overlayStates()).not.toContain('listening')
+
+    h.state.pcm?.(new Int16Array(0))
+    expect(overlayStates()).not.toContain('listening')
+    feedAudio(128 / 16000, 0)
+    expect(bridge.updateOverlay).toHaveBeenLastCalledWith(expect.objectContaining({
+      state: 'listening',
+      elapsedSec: 0,
+    }))
+  })
+
+  it('drops probe audio and waits for the real device when rerouting', async () => {
+    const plan = { deviceId: '', avoidedName: 'Virtual', chosenName: '' }
+    vi.spyOn(routing, 'resolveMicPlan')
+      .mockResolvedValueOnce({ plan: { ...plan, reason: 'unmapped' }, endpoints: [] })
+      .mockResolvedValueOnce({ plan: { ...plan, reason: 'virtual_avoided', deviceId: 'real' }, endpoints: [] })
+    h.state.onCaptureStarted = () => {
+      feedAudio(128 / 16000, 1000)
+      h.state.onCaptureStarted = null
+    }
+    await startedOrchestrator()
+    emit('ptt-down')
+    await flush()
+
+    expect(provider.sendAudio).not.toHaveBeenCalled()
+    expect(overlayStates()).not.toContain('listening')
+    feedAudio(128 / 16000, 2000)
+    expect(provider.sendAudio).toHaveBeenCalledTimes(1)
+    expect(new Int16Array(provider.sendAudio.mock.calls[0][0])[0]).toBe(2000)
+    expect(overlayStates()).toContain('listening')
+  })
+
+  it('releases the mic while connecting and retains only audio captured before release', async () => {
+    await startedOrchestrator()
+    vi.mocked(stopCapture).mockClear()
+    let connected!: () => void
+    provider.connect.mockImplementationOnce(() => new Promise<void>((resolve) => { connected = resolve }))
+    emit('ptt-down')
+    await flush()
+    feedAudio(0.8)
+    emit('ptt-up')
+    await flush()
+    expect(stopCapture).toHaveBeenCalledTimes(1)
+    expect(provider.sendAudio).not.toHaveBeenCalled()
+    feedAudio(0.4)
+    connected()
+    await flush()
+    expect(provider.sendAudio).toHaveBeenCalledTimes(100)
+    expect(provider.stop).toHaveBeenCalledTimes(1)
+    expect(stopCapture).toHaveBeenCalledTimes(1)
+    expect(overlayStates()).not.toContain('listening')
+  })
+
+  it('cancels a short tap during startup without opening audio after a new run begins', async () => {
+    let completeOldContext!: (context: Awaited<ReturnType<typeof bridge.getRecordingContext>>) => void
+    vi.mocked(bridge.getRecordingContext).mockImplementationOnce(() => new Promise((resolve) => {
+      completeOldContext = resolve
+    }))
+    await startedOrchestrator()
+    emit('ptt-down')
+    await flush()
+    emit('ptt-up')
+    await flush()
+
+    expect(orch.getState()).toBe('idle')
+    expect(overlayStates()).not.toContain('listening')
+    expect(provider.start).not.toHaveBeenCalled()
+    emit('ptt-down')
+    await flush()
+    completeOldContext(await bridge.getRecordingContext(false))
+    await flush()
+    feedAudio(128 / 16000, 0)
+    expect(provider.start).toHaveBeenCalledTimes(1)
+    expect(provider.sendAudio).toHaveBeenCalledTimes(1)
+    expect(overlayStates()).toContain('listening')
+  })
+
+  it('returns to idle with a microphone error if the active graph emits no PCM', async () => {
+    vi.useFakeTimers()
+    await startedOrchestrator()
+    emit('ptt-down')
+    await flush()
+    const lateFrame = h.state.pcm
+    await vi.advanceTimersByTimeAsync(3000)
+
+    expect(orch.getState()).toBe('idle')
+    expect(provider.cancel).toHaveBeenCalledTimes(1)
+    expect(provider.stop).not.toHaveBeenCalled()
+    lateFrame?.(new Int16Array(128))
+    expect(overlayStates()).not.toContain('listening')
+  })
+
+  it('stops hands-free waiting without letting the timeout cancel another run', async () => {
+    vi.useFakeTimers()
+    await startedOrchestrator()
+    emit('hands-free')
+    await flush()
+    await vi.advanceTimersByTimeAsync(550)
+    emit('hands-free')
+    await flush()
+    expect(orch.getState()).toBe('idle')
+    expect(overlayStates()).not.toContain('listening')
+
+    emit('ptt-down')
+    await flush()
+    feedAudio(128 / 16000, 0)
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(orch.getState()).toBe('recording')
+    expect(overlayStates()).toContain('listening')
+    expect(provider.cancel).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('RecorderOrchestrator 主路径', () => {

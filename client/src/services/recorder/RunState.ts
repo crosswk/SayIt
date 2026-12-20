@@ -25,6 +25,8 @@ export class RunState {
   finalReceivedAt = 0
   recordedChunks: ArrayBuffer[] = []
   captureReadyPromise: Promise<void> | null = null
+  /** 松键时已经有音频但连接尚未完成，先释放设备，保留已录到的部分。 */
+  earlyCaptureStop: Promise<void> | null = null
   /**
    * 本次录音开始时冻结的 AI 配置与日志关联标识。
    *

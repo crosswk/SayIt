@@ -126,7 +126,7 @@ export class MicLevelMonitor {
   }
 
   /** 每一帧 PCM 调一次：累计统计并推进音量提醒。 */
-  onFrame(pcmFrame: Int16Array) {
+  onFrame(pcmFrame: Int16Array, updateWarnings = true) {
     // 计算本帧 RMS 与峰值幅度（均归一化到 0..1）。峰值严格为 0 才表示整帧没有输入；
     // 只要存在任何非零采样，就必须和「未检测到声音」区分开。
     let sum = 0
@@ -148,7 +148,7 @@ export class MicLevelMonitor {
     if (rms < SILENCE_RMS_THRESHOLD) this.statsSilentFrames++
 
     // 两档提醒：静音（未检测到声音）/ 偏低（请靠近麦克风）
-    this.updateVolumeWarning(classifyMicLevel(rms, framePeak), pcmFrame.length)
+    if (updateWarnings) this.updateVolumeWarning(classifyMicLevel(rms, framePeak), pcmFrame.length)
   }
 
   /** 随 stop 发给服务端、并写进日志的统计。没收到过帧时为 undefined。 */

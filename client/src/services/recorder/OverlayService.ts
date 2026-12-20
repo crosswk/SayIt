@@ -312,10 +312,10 @@ export class OverlayService {
     } catch { /* 原生钩子不可用时不影响文本插入 */ }
   }
 
-  showWaiting() {
+  showWaiting(token = 0) {
     this.currentState = 'waiting'
     this.clearMicSourceHint()
-    this.enterTransientState('off', 0)
+    this.enterTransientState(token > 0 ? 'cancel_recording' : 'off', token)
     this.clearFallbackHideTimer()
     void bridge.presentOverlay({
       state: 'waiting',

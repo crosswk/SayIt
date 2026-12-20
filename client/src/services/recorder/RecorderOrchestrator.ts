@@ -18,6 +18,7 @@ import { renderTranslatePrompt } from '../voiceActions/prompts'
 import { languageName } from '../voiceActions/languages'
 import { askQuestion, describeAskSearchNote } from '../voiceActions/ask'
 import { isStreamingDisplayReady } from '@/lib/asrModels'
+import { IS_MAC } from '@/lib/platform'
 import {
   getActivePresetId,
   getPromptPresets,
@@ -113,6 +114,9 @@ const INSERTION_TIMEOUT_MS = 15000
 /** 顺延次数上限；用尽就强制把界面从「处理中」放出来。 */
 const MAX_INSERTION_TIMEOUT_EXTENSIONS = 3
 const MODIFIER_PTT_RELEASE_GUARD_MS = 200
+const CAPTURE_SETUP_TIMEOUT_MS = 10000
+const FIRST_PCM_TIMEOUT_MS = 3000
+const MIN_RECORDING_SEC = 0.5
 /**
  * 语音翻译的 AI 超时。润色超时只是插原文，翻译超时等于整次白说，所以比润色的 8 秒长；
  * 又必须短于处理超时（服务器模式基础 15 秒 + 按时长追加），否则界面先报「处理超时」。
@@ -205,6 +209,7 @@ export class RecorderOrchestrator {
   private activeFallbackToken = 0
   /** Guard against re-entrant startRecording calls during async setup */
   private startRecordingLock = false
+  private firstPcmTimeoutId: ReturnType<typeof setTimeout> | null = null
   private processingTimeoutId: ReturnType<typeof setTimeout> | null = null
   /** 插入阶段专属超时；处理超时在 onFinal 里已被清掉，管不到这一段。 */
   private insertionTimeoutId: ReturnType<typeof setTimeout> | null = null
@@ -392,6 +397,7 @@ export class RecorderOrchestrator {
     }
     if (this.activeRunId === runId) {
       this.activeRunId = 0
+      this.clearFirstPcmTimeout()
       this.run.processingCancelable = false
     }
   }
@@ -604,7 +610,7 @@ export class RecorderOrchestrator {
       // PTT up arrived while startRecording is still initializing (state is still 'idle')
       if (this.startRecordingLock) {
         addRuntimeEvent('info', 'ptt', 'event:up deferred — startRecording in progress', this.getPTTEventContext(payload))
-        this.run.pendingStopWhileStarting = true
+        this.requestStopWhileStarting()
         return
       }
       addRuntimeEvent('info', 'ptt', 'event:up ignored', {
@@ -678,6 +684,7 @@ export class RecorderOrchestrator {
   }
 
   cleanup() {
+    this.clearFirstPcmTimeout()
     this.clearProcessingTimeout()
     this.micLevel.clearAutoCancelTimer()
     this.micLevel.invalidateProbes()
@@ -947,6 +954,22 @@ export class RecorderOrchestrator {
     return this.run.audioSentSamples > 0 ? this.run.audioSentSamples / 16000 : 0
   }
 
+  private armFirstPcmTimeout(runId: number, timeoutMs: number) {
+    this.clearFirstPcmTimeout()
+    this.firstPcmTimeoutId = setTimeout(() => {
+      if (!this.isRunCurrent(runId)) return
+      const reason = this.state === 'idle' ? 'capture_setup_timeout' : 'no_pcm_timeout'
+      addRuntimeEvent('warn', 'recorder', 'Timed out waiting for recording readiness', { runId, reason })
+      void this.cancelRecording(runId, { showCanceled: false, reason })
+    }, timeoutMs)
+  }
+
+  private clearFirstPcmTimeout() {
+    if (this.firstPcmTimeoutId === null) return
+    clearTimeout(this.firstPcmTimeoutId)
+    this.firstPcmTimeoutId = null
+  }
+
   private resetToIdle(options?: ResetToIdleOptions) {
     addRuntimeEvent('info', 'recorder', 'Reset to idle', {
       fromState: this.state,
@@ -956,6 +979,7 @@ export class RecorderOrchestrator {
     })
     this.clearProcessingTimeout()
     this.clearInsertionTimeout()
+    this.clearFirstPcmTimeout()
     this.micLevel.clearAutoCancelTimer()
     this.micLevel.invalidateProbes()
     if (this.handsFreeAutoStopId) {
@@ -975,6 +999,7 @@ export class RecorderOrchestrator {
     this.textInsertionInFlight = false
     this.run.processingCancelable = false
     this.run.captureReadyPromise = null
+    this.run.earlyCaptureStop = null
     this.run.finalReceivedAt = 0
     this.history.clearPending()
     this.run.currentActiveAppContext = null
@@ -986,7 +1011,7 @@ export class RecorderOrchestrator {
     if (!options?.preserveLateFinalContext) {
       this.timedOutProcessingContext = null
     }
-    this.transition('idle')
+    if (this.state !== 'idle') this.transition('idle')
     if (!options?.keepOverlay) {
       this.overlayService.clearFallbackHideTimer()
       this.overlayService.hide()
@@ -996,12 +1021,17 @@ export class RecorderOrchestrator {
 
   private async cancelRecording(
     token: number,
-    options: { showCanceled?: boolean; reason?: 'user' | 'mic_muted_timeout' } = {},
+    options: {
+      showCanceled?: boolean
+      reason?: 'user' | 'mic_muted_timeout' | 'capture_setup_timeout' | 'no_pcm_timeout'
+    } = {},
   ) {
     const showCanceled = options.showCanceled ?? true
     const reason = options.reason ?? 'user'
+    const startingMacDictation = this.state === 'idle' && this.startRecordingLock
+      && IS_MAC && this.run.intent === 'dictate'
     if (
-      this.state !== 'recording'
+      (this.state !== 'recording' && !startingMacDictation)
       || token === 0
       || token !== this.activeRunId
     ) {
@@ -1017,7 +1047,7 @@ export class RecorderOrchestrator {
     const canceledRunId = this.activeRunId
     // 在任何 await 之前离开 recording 并让 run 失效。这样同时到达的 PTT up 不会
     // 再进入正常 stopRecording，Provider 的迟到 partial/error 也会被 run guard 丢弃。
-    if (!this.transition('processing')) return
+    if (!startingMacDictation && !this.transition('processing')) return
     this.history.markRunCanceled(canceledRunId)
     this.run.finalHandledInCurrentRun = true
     this.run.processingCancelable = false
@@ -1032,7 +1062,14 @@ export class RecorderOrchestrator {
       mode: this.provider.mode,
       reason,
     })
-    if (showCanceled) this.overlayService.showCanceled()
+    const errorMessage = reason === 'no_pcm_timeout' ? t('recorder.microphoneUnavailable')
+      : reason === 'capture_setup_timeout' ? t('recorder.startFailed')
+      : null
+    if (errorMessage) {
+      this.overlayService.showError(errorMessage)
+    } else if (showCanceled) {
+      this.overlayService.showCanceled()
+    }
 
     try {
       await stopCapture()
@@ -1041,8 +1078,8 @@ export class RecorderOrchestrator {
     } finally {
       // state 在停止采集期间保持 processing，阻止新录音复用同一个 capture；确认旧
       // capture 已结束后再回 idle。keepOverlay 保留短暂的“已取消”反馈。
-      if (this.getState() === 'processing' && this.activeRunId === 0) {
-        this.resetToIdle({ keepOverlay: showCanceled })
+      if ((this.getState() === 'processing' || startingMacDictation) && this.activeRunId === 0) {
+        this.resetToIdle({ keepOverlay: showCanceled || Boolean(errorMessage) })
       }
       if (this.provider.mode === 'server') this.ensureConnection()
     }
@@ -1543,6 +1580,8 @@ export class RecorderOrchestrator {
     const runId = ++this.runSequence
     this.activeRunId = runId
     this.run.intent = intent
+    const waitForFirstPcm = IS_MAC && intent === 'dictate'
+    if (waitForFirstPcm) this.run.audioSentSamples = 0
     this.activeFallbackToken = 0
     this.startRecordingLock = true
     this.run.pendingStopWhileStarting = false
@@ -1558,7 +1597,8 @@ export class RecorderOrchestrator {
     )
     // 先给用户即时视觉反馈；overlay 不聚焦，因此后续原生上下文捕获仍指向原目标窗口。
     // 首次 WebView 已在启动空闲期预热，正常情况下这里只剩一次轻量 show + emit。
-    this.overlayService.showWaiting()
+    this.overlayService.showWaiting(waitForFirstPcm ? runId : 0)
+    if (waitForFirstPcm) this.armFirstPcmTimeout(runId, CAPTURE_SETUP_TIMEOUT_MS)
     // 不等待上下文捕获、Provider 建连或 AudioWorklet 初始化：提前拿到系统静音标志，
     // 好让第一帧 PCM 一到就能立刻裁决（标志本身不足以判定，见 pendingOsMicMuted）。
     void this.micLevel.checkConfiguredMicMuted(runId)
@@ -1579,6 +1619,7 @@ export class RecorderOrchestrator {
     const includeTextContext = contextFeatureOn && contextAiOn
     try {
       const recordingContext = await bridge.getRecordingContext(includeTextContext)
+      if (waitForFirstPcm && !this.isRunCurrent(runId)) return
       activeAppContext = recordingContext.appContext as unknown as ActiveAppContext
       this.run.cachedProbeResult = recordingContext.probe as unknown as ProbeResult
       addRuntimeEvent('info', 'recorder', 'Insertion probe cached at recording start', {
@@ -1590,6 +1631,7 @@ export class RecorderOrchestrator {
         verdict: this.run.cachedProbeResult.verdict,
       })
     } catch {
+      if (waitForFirstPcm && !this.isRunCurrent(runId)) return
       activeAppContext = null
       this.run.cachedProbeResult = null
       recordingContextFailed = true
@@ -1762,16 +1804,23 @@ export class RecorderOrchestrator {
         ...(intent === 'translate' && { aiTimeoutMs: TRANSLATE_AI_TIMEOUT_MS }),
       }
 
-    // Wrap the async setup so stopRecording can wait for it
-    let resolveCaptureReady: () => void
-    this.run.captureReadyPromise = new Promise<void>((resolve) => { resolveCaptureReady = resolve })
-
     try {
+      let providerStarted = false
+      let listeningStarted = !waitForFirstPcm
+      const startListening = () => {
+        this.clearFirstPcmTimeout()
+        if (waitForFirstPcm) this.run.recordStartPerf = performance.now()
+        listeningStarted = true
+        this.overlayService.startListeningTicker(runId)
+        this.scheduleSystemMuteIfEnabled()
+        armHandsFreeTimer()
+      }
 
       const openCapture = (deviceId: string) => startCapture(
         deviceId || undefined,
         (buffer) => {
           if (!this.isRunCurrent(runId)) return
+          if (waitForFirstPcm && (buffer.byteLength === 0 || this.run.pendingStopWhileStarting)) return
           if (this.run.audioSentSamples === 0) {
             console.log('[ptt-diag] first onData buffer', {
               byteLength: buffer.byteLength,
@@ -1779,20 +1828,24 @@ export class RecorderOrchestrator {
             })
           }
           this.run.recordedChunks.push(buffer.slice(0))
-          this.provider.sendAudio(buffer)
+          // The provider clears or ignores audio received before start().
+          if (providerStarted) this.provider.sendAudio(buffer)
         },
         undefined,
         (pcmFrame) => {
           if (!this.isRunCurrent(runId)) return
+          if (waitForFirstPcm && (pcmFrame.length === 0 || this.run.pendingStopWhileStarting)) return
           this.run.audioSentSamples += pcmFrame.length
-          const bars = computeBarsFromPCM(pcmFrame, this.overlayWaveState, {
-            barCount: this.overlayService.getBarCount(),
-            minHeight: 3,
-            maxHeight: 18,
-          })
-          this.overlayService.pushListeningBars(bars)
-
-          this.micLevel.onFrame(pcmFrame)
+          if (waitForFirstPcm && this.firstPcmTimeoutId !== null && this.state === 'recording') startListening()
+          if (listeningStarted) {
+            const bars = computeBarsFromPCM(pcmFrame, this.overlayWaveState, {
+              barCount: this.overlayService.getBarCount(),
+              minHeight: 3,
+              maxHeight: 18,
+            })
+            this.overlayService.pushListeningBars(bars)
+          }
+          this.micLevel.onFrame(pcmFrame, listeningStarted)
         },
         this.settings.noiseSuppression,
       )
@@ -1803,19 +1856,30 @@ export class RecorderOrchestrator {
       const captureTask = (async () => {
         const { plan, endpoints } = await resolveMicPlan(this.settings.micId)
         let finalPlan: MicPlan = plan
+        if (waitForFirstPcm && !this.isRunCurrent(runId)) throw new Error('Capture setup canceled')
         let result = await openCapture(plan.deviceId)
         // 开流前网页侧的设备名是空的（没有持久麦克风权限时会这样），对不上号。
         // 现在流开着，名字拿得到了，再判一次；要换就重开一次流，此时还没发 start，丢不了音频。
         if (plan.reason === 'unmapped' && this.isRunCurrent(runId)) {
           const retry = await resolveMicPlan('', { endpoints, webDevices: result.devices })
           finalPlan = retry.plan
+          if (waitForFirstPcm && !this.isRunCurrent(runId)) throw new Error('Capture setup canceled')
           if (retry.plan.reason === 'virtual_avoided') {
-            // 虚拟声卡那一小段（约百毫秒的全 0）不必清掉：服务端和本地存档拿到的是同一份
+            // 试开虚拟设备时拿到的帧不属于最终输入，不能触发就绪、写入历史或发给识别端。
+            this.run.recordedChunks = []
+            this.run.audioSentSamples = 0
+            this.micLevel.resetLevels()
+            if (waitForFirstPcm && this.run.pendingStopWhileStarting) {
+              void this.cancelRecording(runId, { showCanceled: false })
+              throw new Error('Capture setup canceled')
+            }
             result = await openCapture(retry.plan.deviceId)
           }
         }
         return { result, plan: finalPlan, endpoints }
       })()
+      // 设备就绪和识别端建连是两件事。松键后无需等网络连接完成才关麦。
+      this.run.captureReadyPromise = captureTask.then(() => {}, () => {})
 
       // 并行执行 WebSocket 连接和麦克风采集，减少等待时间
       const [, captureTaskResult, selectionAiConfig] = await Promise.all([
@@ -1825,9 +1889,8 @@ export class RecorderOrchestrator {
       ])
       const { result: captureResult, plan: micPlan, endpoints: micEndpoints } = captureTaskResult
       if (this.isRunCurrent(runId)) this.activeMic = this.describeActiveMic(captureResult, micEndpoints)
-      resolveCaptureReady!()
       if (!this.isRunCurrent(runId)) {
-        await stopCapture().catch(() => { })
+        if (!waitForFirstPcm) await stopCapture().catch(() => { })
         return
       }
 
@@ -1856,10 +1919,12 @@ export class RecorderOrchestrator {
       if (!started) {
         throw new Error('sendStart failed')
       }
+      providerStarted = true
+      for (const chunk of this.run.recordedChunks) this.provider.sendAudio(chunk)
       addRuntimeEvent('info', 'recorder', 'Start sent; audio capture beginning')
 
-      // Audio capture is now active — transition to recording state and show audio bars
-      this.run.recordStartPerf = performance.now()
+      // Keep Stop and Esc available while the overlay is waiting for PCM.
+      if (!waitForFirstPcm) this.run.recordStartPerf = performance.now()
       if (!this.transition('recording')) {
         this.startRecordingLock = false
         this.provider.cancel()
@@ -1872,7 +1937,11 @@ export class RecorderOrchestrator {
       // 若本次会走流式实时显示，录音一开始就让气泡显示占位，避免中途弹出+缩放导致的抖动。
       // 实时读取供应商/WorkspaceId（避免切换供应商后缓存过期，导致非实时模型也弹气泡）。
       void this.applyStreamingActive()
-      this.overlayService.startListeningTicker(runId)
+      if (!waitForFirstPcm || (!this.run.pendingStopWhileStarting && this.run.audioSentSamples > 0)) {
+        startListening()
+      } else if (!this.run.pendingStopWhileStarting) {
+        this.armFirstPcmTimeout(runId, FIRST_PCM_TIMEOUT_MS)
+      }
       if (micPlan.reason !== 'default' && micPlan.reason !== 'explicit') {
         addRuntimeEvent(micPlan.reason === 'virtual_avoided' ? 'info' : 'warn', 'recorder',
           micPlan.reason === 'virtual_avoided'
@@ -1917,10 +1986,6 @@ export class RecorderOrchestrator {
         runId,
         this.micLevel.nextProbeSequence(),
       )
-      // 就绪提示音已触发，稍后再静音系统输出（避免把提示音一起静掉）
-      this.scheduleSystemMuteIfEnabled()
-      armHandsFreeTimer()
-
       // Check if PTT up arrived while we were initializing
       if (this.run.pendingStopWhileStarting) {
         this.run.pendingStopWhileStarting = false
@@ -1930,21 +1995,21 @@ export class RecorderOrchestrator {
       }
 
     } catch (error) {
-      resolveCaptureReady!()
       // 这一代已被取消/替换（Esc、切换模式）时，连接随之被关掉也会走到这里。
       // 锁、悬浮窗、provider 都归新的一代所有，按上面成功分支的 stale 处理只关采集，
       // 否则会把新一代重置掉、还弹一条「启动失败」。
       if (!this.isRunCurrent(runId)) {
         addRuntimeEvent('info', 'recorder', 'Start failed for a stale run; ignored', { runId, error: String(error) })
-        await stopCapture().catch(() => { })
+        if (!waitForFirstPcm) await stopCapture().catch(() => { })
         return
       }
-      this.startRecordingLock = false
+      if (!waitForFirstPcm) this.startRecordingLock = false
       this.run.pendingStopWhileStarting = false
       // 录音启动失败也要恢复系统输出，避免系统一直静音
       this.restoreSystemMuteIfNeeded()
       addRuntimeEvent('error', 'recorder', 'Failed to start recording', { error: String(error) })
       try { await stopCapture() } catch { /* ignore */ }
+      if (waitForFirstPcm && !this.isRunCurrent(runId)) return
       this.finishRun(runId)
       this.provider.cancel()
       // 在悬浮窗显示错误信息，让用户知道发生了什么
@@ -1967,6 +2032,7 @@ export class RecorderOrchestrator {
     }
 
     const runId = this.activeRunId
+    this.clearFirstPcmTimeout()
     this.micLevel.clearAutoCancelTimer()
 
     // Wait for capture setup to complete (getUserMedia + AudioWorklet can take time)
@@ -1984,7 +2050,7 @@ export class RecorderOrchestrator {
     this.overlayService.stopListeningTicker()
     addRuntimeEvent('info', 'recorder', 'Recording stopped')
 
-    try { await stopCapture() } catch (error) {
+    try { await (this.run.earlyCaptureStop ?? stopCapture()) } catch (error) {
       addRuntimeEvent('error', 'recorder', 'Failed to stop audio capture', { error: String(error) })
     }
     // stopCapture 等待期间用户可能按 Esc 使 run 失效；此时绝不能继续 provider.stop。
@@ -2017,7 +2083,7 @@ export class RecorderOrchestrator {
       })
       // 不再丢弃音频，保留以便用户回放和重新识别
     }
-    if (audioDur < 0.5) {
+    if (audioDur < MIN_RECORDING_SEC) {
       addRuntimeEvent('info', 'recorder', 'Recording shorter than 0.5s; canceled provider and discarded audio')
       this.provider.cancel()
       this.finishRun(runId)
@@ -2214,6 +2280,23 @@ export class RecorderOrchestrator {
 
   // ── Toggle / hands-free ──
 
+  private requestStopWhileStarting() {
+    if (this.run.pendingStopWhileStarting) return
+    if (IS_MAC && this.run.intent === 'dictate') {
+      const runId = this.activeRunId
+      if (this.getAudioDurationSec() < MIN_RECORDING_SEC) {
+        void this.cancelRecording(runId, { showCanceled: false })
+        return
+      }
+      this.run.earlyCaptureStop = this.run.captureReadyPromise?.then(async () => {
+        if (this.isRunCurrent(runId)) await stopCapture()
+      }).catch((error) => {
+        addRuntimeEvent('warn', 'recorder', 'Failed to stop capture during setup', { error: String(error) })
+      }) ?? null
+    }
+    this.run.pendingStopWhileStarting = true
+  }
+
   /**
    * @param intent 只在**开始**录音时有意义。录音中按任何一个切换键都是结束这一次 ——
    *   用户按翻译键开的头、按免提键收的尾，这一次仍然是翻译，不会半路变成口述。
@@ -2232,6 +2315,10 @@ export class RecorderOrchestrator {
     this.lastToggleTime = now
 
     if (this.state === 'idle') {
+      if (IS_MAC && this.startRecordingLock && this.run.intent === 'dictate') {
+        this.requestStopWhileStarting()
+        return
+      }
       if (isHandsFree) {
         this.handsFreeMode = true
         this.pttSuppressed = true
