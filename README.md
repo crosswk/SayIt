@@ -18,7 +18,7 @@ Free, open-source voice typing for Windows and macOS, and an alternative to Wisp
 
 <div align="center">
 
-<img src="docs/images/readme/demo-en.gif" width="820" alt="SayIt in action: pressing the shortcut, speaking, and the cleaned-up text appearing at the cursor">
+<img src="docs/images/readme/demo-en.gif" width="760" alt="SayIt in action: pressing the shortcut, speaking, and the cleaned-up text appearing at the cursor">
 
 *Trigger the shortcut, speak, and the cleaned-up text is typed in at your cursor — no window switching.*
 
@@ -61,9 +61,9 @@ Local recognition ships seven GGUF models, with GPU acceleration when available:
 
 <br>
 
-<img src="docs/images/readme/voice-engine-en.png" width="760" alt="Voice engine settings with Local, Cloud API, and Server mode cards above the model list">
+<img src="docs/images/readme/voice-engine-en.png" width="760" alt="Voice engine in Local mode: the three mode cards above the downloaded recognition models, each with speed and accuracy ratings">
 
-*Voice engine — choose Local, Cloud API, or Server mode, then download and switch recognition models. Detected GPUs are used automatically.*
+*Voice engine — choose Local, Cloud API, or Server mode. In Local mode, download a model and click its card to use it. A detected GPU is used automatically.*
 
 <br>
 

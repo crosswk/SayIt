@@ -31,6 +31,8 @@ AI 供应商建议直接使用官方 API。第三方中转站延迟普遍更高�
 
 ![DeepSeek 获取API Key](images/ai/deepseek-api.png)
 
+拿到 API Key 后，在 SayIt 里打开「AI 服务」，点「新建服务」，供应商选 DeepSeek，填入 API Key，点「保存并测试」。
+
 ![SayIt 配置DeepSeek凭据](images/ai/sayit-config-deepseek-api.png)
 
 ### 通义千问

@@ -83,14 +83,16 @@ SayIt 支持使用字节跳动「豆包流式语音识别模型 2.0」作为语�
 ![alt text](images/asr/get-access-token.png)
 
 
-记录下来这两个信息填到 SayIt 软件中。选择 语音引擎 - 云 API 模式 - 选择ASR供应商为豆包 ASR，填写凭证信息后可以保存测试。
+记录下来这两个信息填到 SayIt 软件中：打开「语音引擎」，工作模式选「云 API 模式」，点「新建服务」，供应商选豆包 ASR，控制台版本选「旧版控制台」，填入 App ID 和 Access Token 后点「保存」。保存后可以用页面下方的「识别测试」试一下。
+
+如果你的控制台只给了一个 API Key（新版控制台），控制台版本选「新版控制台」，填这一个 API Key 就行，不需要 App ID。
 
 ![alt text](images/asr/sayit-config-asr.png)
 
 
 豆包开通试用后，半年内有 20 小时的[免费额度](https://www.volcengine.com/docs/6561/1359369?lang=zh)。超出免费额度后，按量计费：豆包流式语音识别模型 2.0 — 1 元/小时。[后付费价格详情](https://www.volcengine.com/docs/6561/1359370?lang=zh)
 
-> **热词支持**：豆包 ASR 已接入 SayIt 的热词功能。在「个性化」里配置的热词会在每次识别时直传给豆包（通过火山引擎的 `context` 热词直传字段），无需在火山控制台单独配置词表，专业术语、人名等识别更准。
+> **热词支持**：豆包 ASR 已接入 SayIt 的热词功能。在「热词」页配置的热词会在每次识别时直传给豆包（通过火山引擎的 `context` 热词直传字段），无需在火山控制台单独配置词表，专业术语、人名等识别更准。
 
 ## 3. 阿里千问 ASR
 
@@ -130,7 +132,7 @@ Omni 都不支持实时字幕（整段说完再出结果）。
 
 - 获取 API Key：[阿里百炼平台](https://bailian.console.aliyun.com/cn-beijing?tab=model#/api-key)
 
-> **热词支持**：千问 ASR 系列也已接入 SayIt 的热词功能。在「个性化」里配置的热词会作为上下文偏置随每次识别一起传给千问（流式版用 `corpus.text`，非流式与 Omni 用 system 上下文），有效提升专业术语、人名等识别准确率。
+> **热词支持**：千问 ASR 系列也已接入 SayIt 的热词功能。在「热词」页配置的热词会作为上下文偏置随每次识别一起传给千问（流式版用 `corpus.text`，非流式与 Omni 用 system 上下文），有效提升专业术语、人名等识别准确率。
 
 
 ## 4. DeepSeek ASR

@@ -25,7 +25,7 @@
 
 <div align="center">
 
-<img src="docs/images/readme/demo-zh.gif" width="820" alt="SayIt 演示：按下快捷键说话，整理后的文字自动插入光标位置">
+<img src="docs/images/readme/demo-zh.gif" width="760" alt="SayIt 演示：按下快捷键说话，整理后的文字自动插入光标位置">
 
 *按下快捷键说话，说完整理好的文字直接落在光标位置，不用切窗口、不用复制粘贴。*
 
@@ -43,9 +43,9 @@
 
 <br>
 
-<img src="docs/images/readme/voice-engine-zh.png" width="760" alt="语音引擎：本地 / 云 API / 服务器三种工作模式与 ASR 服务卡片">
+<img src="docs/images/readme/voice-engine-zh.png" width="760" alt="语音引擎：本地 / 云 API / 服务器三种工作模式，下面是本地模式已下载的识别模型">
 
-*语音引擎 — 在本地、云 API、服务器三种模式间切换，并配置对应的识别服务。卡片上的耗时是用内置测试音频真跑一次测出来的*
+*语音引擎 — 在本地、云 API、服务器三种模式间切换。本地模式下载好模型，点卡片就能换用，有显卡会自动加速*
 
 <br>
 
@@ -177,7 +177,7 @@ cd backend && uvicorn app.main:app --host 0.0.0.0 --port 8000
 - **一个键，按一下或按住都行** — 按一次开始、再按一次结束，或者按住说、松开就停
 - **AI 智能润色** — 口语自动转书面语，去口癖、纠错、分段，Prompt 完全可自定义
 - **上下文感知**（默认关闭）— 开启后会读取光标附近的文本，让新说的话在语气、术语和格式上与前后文衔接；先选中一段文字再开口，说出的话会被当成对它的编辑指令（翻译、精简、改写或提问），处理完直接替换选中内容。选区编辑默认沿用当前 AI 模型，也可在「AI 整理 → 上下文感知」中选择单独的已保存模型。密码框会自动跳过
-- **多种语音识别** — 云端可选豆包、千问、OpenAI、Gemini、xAI Grok、OpenRouter、小米 MiMo、DeepSeek、Groq Whisper，也可以填自己的地址接入任意 OpenAI 兼容服务；本地离线识别有 7 档 GGUF 模型（Parakeet Unified EN、SenseVoice、Fun-ASR Nano、Nemotron 3.5、Qwen3-ASR 三档），可用显卡加速；OpenAI、Groq、xAI 等云端服务可以指定识别语种；中文结果可以统一成简体或繁体
+- **多种语音识别** — 云端可选豆包、千问、OpenAI、Gemini、xAI Grok、OpenRouter、小米 MiMo、DeepSeek、Groq Whisper，也可以填自己的地址接入任意 OpenAI 兼容服务；本地离线识别有 7 档 GGUF 模型（Parakeet Unified EN、SenseVoice、Fun-ASR Nano、Nemotron 3.5、Qwen3-ASR 三档），可用显卡加速；OpenAI、Groq、xAI 等云端服务可以指定识别语言；中文结果可以统一成简体或繁体
 - **中英双语界面** — 默认跟随系统语言，也可以在设置里随时切换
 - **热词增强** — 自定义专业术语词表；豆包、千问、服务器模式会参与 ASR 识别偏置，本地模型和不支持热词的云端服务则通过 AI 整理/文本处理做后处理纠错，热词页会说明当前配置属于哪种
 - **语音翻译** — 给它设一个快捷键，说完直接把译文写进光标处，目标语言可选五十多种
