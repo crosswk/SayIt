@@ -28,6 +28,12 @@ interface SegmentedProps<T> {
   size?: 'xs' | 'sm' | 'md'
   /** 整组禁用（如切换计算后端时正在重载模型） */
   disabled?: boolean
+  /**
+   * plain（默认）：选项直接排在行里，选中的那个有一块淡底。用在设置行右侧。
+   * track：整组垫一条浅灰底，选中的是白色小块。用在页面标题旁、需要看出「这是一组」的地方
+   *（历史的全部/收藏、热词的标签、统计的时间范围）。
+   */
+  variant?: 'plain' | 'track'
   /** Whether option color changes should animate. */
   animated?: boolean
   className?: string
@@ -40,6 +46,7 @@ export function Segmented<T extends string | number>({
   options,
   onChange,
   size = 'md',
+  variant = 'plain',
   disabled,
   animated = true,
   className,
@@ -54,12 +61,21 @@ export function Segmented<T extends string | number>({
       role="radiogroup"
       aria-label={label}
       aria-labelledby={labelledBy}
-      className={cn('relative flex flex-wrap items-center gap-1', className)}
+      className={cn(
+        'relative items-center',
+        // 圆角比按钮大一档（外 12、里 10）：用户 2026-12 觉得 8 / 6 的方块不够圆润
+        variant === 'track' ? 'inline-flex gap-0.5 rounded-xl bg-muted p-0.5' : 'flex flex-wrap gap-1',
+        className,
+      )}
     >
       <span
         ref={indicatorRef}
         aria-hidden
-        className={cn('sliding-indicator bg-foreground/[0.08]', size === 'xs' ? 'rounded-md' : 'rounded-lg')}
+        className={cn(
+          'sliding-indicator',
+          variant === 'track' ? 'rounded-[10px] bg-background shadow-sm' : 'bg-foreground/[0.08]',
+          variant === 'plain' && (size === 'xs' ? 'rounded-lg' : 'rounded-[10px]'),
+        )}
       />
       {options.map((option) => {
         const isActive = option.value === value
@@ -72,14 +88,17 @@ export function Segmented<T extends string | number>({
             disabled={disabled || option.disabled}
             onClick={() => onChange(option.value)}
             className={cn(
-              'relative inline-flex items-center justify-center rounded-lg font-medium outline-none disabled:pointer-events-none disabled:opacity-50',
+              'relative inline-flex items-center justify-center rounded-[10px] font-medium outline-none disabled:pointer-events-none disabled:opacity-50',
               'focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
               animated && 'transition-colors',
-              size === 'xs' ? 'h-6 rounded-md px-2 text-xs' : size === 'sm' ? 'h-7 px-2.5 text-xs' : 'h-8 px-3 text-sm',
+              size === 'xs' ? 'h-6 rounded-lg px-2 text-xs' : size === 'sm' ? 'h-7 px-3 text-xs' : 'h-8 px-3.5 text-sm',
               // 选中项的 hover 叠在滑块上：0.08 + 0.05 ≈ 原来的 0.13。
-              isActive
-                ? 'bg-transparent text-foreground hover:bg-foreground/[0.05]'
-                : 'bg-transparent text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground',
+              // track 样式下选项不画 hover 底：底已经是灰的，再叠一层会糊成一片
+              variant === 'track'
+                ? cn('bg-transparent', isActive ? 'text-foreground' : 'font-normal text-muted-foreground hover:text-foreground')
+                : isActive
+                  ? 'bg-transparent text-foreground hover:bg-foreground/[0.05]'
+                  : 'bg-transparent text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground',
             )}
           >
             {option.label}

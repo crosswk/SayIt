@@ -4,6 +4,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { readLogFile, openLogFolder } from '@/services/bridge'
 import { useT } from '@/i18n/useT'
+import { inputClass } from '@/components/ui/input'
 
 type LogLevel = 'all' | 'error' | 'warn' | 'info'
 type LogSource = 'current' | '1' | '2' | '3'
@@ -57,8 +58,8 @@ const LEVEL_COLORS: Record<string, string> = {
 function LogLine({ entry }: { entry: ParsedLine }) {
   const color = LEVEL_COLORS[entry.level] || 'text-muted-foreground'
   return (
-    <div className="flex gap-2 border-b border-border/30 px-3 py-1 font-mono text-xs leading-5 hover:bg-accent/30">
-      {entry.ts && <span className="shrink-0 text-muted-foreground/60">{entry.ts}</span>}
+    <div className="flex gap-2 border-b border-divider px-3 py-1 font-mono text-xs leading-5 hover:bg-accent/40">
+      {entry.ts && <span className="shrink-0 text-faint">{entry.ts}</span>}
       <span className={`w-12 shrink-0 text-center font-semibold uppercase ${color}`}>{entry.level}</span>
       {entry.module && <span className="shrink-0 text-accent-foreground/70">[{entry.module}]</span>}
       <span className="min-w-0 break-all text-foreground">{entry.message}</span>
@@ -136,15 +137,15 @@ export default function LogViewerPanel() {
       <CardContent className="p-6">
         <div className="mb-4 flex items-start justify-between gap-4">
           <div>
-            <h2 className="text-lg font-semibold">{t('diagnostics.runtimeLog')}</h2>
+            <h2 className="text-base font-semibold">{t('diagnostics.runtimeLog')}</h2>
             <p className="mt-1 text-sm text-muted-foreground">{t('logViewer.desc')}</p>
           </div>
           <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" onClick={() => openLogFolder()}>
+            <Button variant="outline" onClick={() => openLogFolder()}>
               <FolderOpen className="mr-2 h-3.5 w-3.5" />
               {t('logViewer.openDirectory')}
             </Button>
-            <Button variant="outline" size="sm" onClick={() => loadLog(source)} disabled={loading}>
+            <Button variant="outline" onClick={() => loadLog(source)} disabled={loading}>
               <RefreshCw className={`mr-2 h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
               {t('logViewer.refresh')}
             </Button>
@@ -160,7 +161,7 @@ export default function LogViewerPanel() {
                 className={`rounded-md px-2.5 py-1 text-xs transition-colors ${
                   source === opt.value
                     ? 'bg-accent font-medium text-foreground'
-                    : 'text-muted-foreground hover:bg-accent/50'
+                    : 'text-muted-foreground hover:bg-accent/40'
                 }`}
               >
                 {opt.label}
@@ -178,7 +179,7 @@ export default function LogViewerPanel() {
                 className={`rounded-md px-2.5 py-1 text-xs transition-colors ${
                   levelFilter === opt.value
                     ? 'bg-accent font-medium text-foreground'
-                    : 'text-muted-foreground hover:bg-accent/50'
+                    : 'text-muted-foreground hover:bg-accent/40'
                 }`}
               >
                 {opt.label} ({opt.count})
@@ -191,7 +192,7 @@ export default function LogViewerPanel() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder={t('logViewer.search')}
-            className="ml-auto w-48 rounded-md border border-input-border bg-input-bg px-2.5 py-1 text-xs focus:border-input-focus-border focus:outline-none"
+            className={inputClass('ml-auto w-48')}
           />
         </div>
 

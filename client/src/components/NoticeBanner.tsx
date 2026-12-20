@@ -19,18 +19,19 @@ const REFRESH_MS = 3 * 60 * 60 * 1000
 
 const LEVEL_STYLES: Record<NoticeLevel, { wrap: string; accent: string; Icon: typeof Info }> = {
   info: {
-    wrap: 'border-blue-500/40 bg-blue-500/10',
-    accent: 'text-blue-500',
+    // 普通通知用中性灰：这个应用不用蓝色，亮蓝底的一条在首页上比什么都抢眼。警告和错误才带颜色
+    wrap: 'border-border bg-panel',
+    accent: 'text-muted-foreground',
     Icon: Info,
   },
   warning: {
-    wrap: 'border-amber-500/40 bg-amber-500/10',
-    accent: 'text-amber-500',
+    wrap: 'border-warning/25 bg-warning/5',
+    accent: 'text-warning-strong',
     Icon: AlertTriangle,
   },
   critical: {
-    wrap: 'border-red-500/40 bg-red-500/10',
-    accent: 'text-red-500',
+    wrap: 'border-destructive/25 bg-destructive/5',
+    accent: 'text-destructive-strong',
     Icon: Megaphone,
   },
 }
@@ -109,7 +110,7 @@ export default function NoticeBanner() {
         <button
           type="button"
           onClick={handleDismiss}
-          className="shrink-0 rounded-full p-1 text-muted-foreground/60 transition-colors hover:bg-foreground/10 hover:text-foreground"
+          className="shrink-0 rounded-full p-1 text-faint transition-colors hover:bg-foreground/10 hover:text-foreground"
           aria-label={t('notice.dismiss')}
         >
           <X className="h-4 w-4" />

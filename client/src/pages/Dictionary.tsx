@@ -31,6 +31,11 @@ import { useSortable, DragHandle } from '@/components/ui/sortable'
 import { t, type TranslationKey } from '@/i18n'
 import { RichText } from '@/i18n/RichText'
 import { useT } from '@/i18n/useT'
+import { inputClass } from '@/components/ui/input'
+import { Segmented } from '@/components/ui/segmented'
+import { PageHeader } from '@/components/ui/page-header'
+import { IconButton } from '@/components/ui/icon-button'
+import { iconButtonClass } from '@/components/ui/icon-button'
 
 type Tab = 'hotwords' | 'replacement'
 
@@ -59,7 +64,7 @@ function WordChips({
         {shown.map((word) => (
           <span
             key={word}
-            className="inline-flex items-center gap-1 rounded-md border bg-secondary/50 px-2 py-0.5 text-xs"
+            className="inline-flex items-center gap-1 rounded-md border bg-muted px-2 py-0.5 text-xs"
           >
             {word}
             <button
@@ -120,7 +125,11 @@ function deliveryMessageKey(
  * 判据全部来自运行时：工作模式 + 当前 provider + 实时字幕开关，云端那档直接问 Rust
  * （providers/capabilities.rs 是唯一声明处）。前端不再自己存一份清单。
  */
-function HotwordDeliveryNotice({ hotwordCount }: { hotwordCount: number }) {
+/**
+ * position：一切正常时页面顶上什么都不写，「各识别服务的热词支持」这个入口放到页面最下面（bottom）；
+ * 有需要用户知道的情况（不发送、没确定、超过发送上限……）才在顶上（top）显示，入口跟在那句话后面。
+ */
+function HotwordDeliveryNotice({ hotwordCount, position }: { hotwordCount: number; position: 'top' | 'bottom' }) {
   const [tableOpen, setTableOpen] = useState(false)
   const [state, setState] = useState<{
     ui: HotwordUiState
@@ -231,26 +240,30 @@ function HotwordDeliveryNotice({ hotwordCount }: { hotwordCount: number }) {
   }, [])
 
   if (!state) return null
+  const quiet = state.ui === 'sent' && !state.pathDependent && !(state.clientCap !== null && hotwordCount > state.clientCap)
+  if (quiet !== (position === 'bottom')) return null
 
   const tone = state.ui === 'sent'
     ? 'text-muted-foreground'
     : state.ui === 'undecided'
       ? 'text-muted-foreground'
-      : 'text-amber-500'
+      : 'text-warning-strong'
 
   return (
-    <div className={cn('mb-4 -mt-1 space-y-1 text-xs leading-relaxed', tone)}>
+    <div className={cn('space-y-1 text-xs leading-relaxed', position === 'top' ? 'mb-4 -mt-1' : 'mt-4', tone)}>
       {/* 完整对照的入口跟在结论后面，同一行 —— 用户读完"当前这套会不会发送"，
           紧接着最想问的就是"那别的呢"。
           原来这里写的是"完整对照见文档《SayIt 语音识别配置》"，那句话没有落点：
           文档在仓库里，用户在应用内点不到，等于把他推去一个不存在的地方。
           现在改成应用内打开，表格现问 Rust 现渲染（见 HotwordSupportTable）。 */}
       <p>
-        <RichText text={t(deliveryMessageKey(state.ui, state.undecidedReason))} />
+        {/* 一切正常（热词会发送）时不写那句「热词会随每次识别一起发送」：这是默认情况，不用告诉用户。
+            只有不发送、还没确定这类需要他知道的状态才写（用户 2026-12-19：这一页的说明有点乱）。 */}
+        {state.ui !== 'sent' && <><RichText text={t(deliveryMessageKey(state.ui, state.undecidedReason))} />{' '}</>}
         <button
           type="button"
           onClick={() => setTableOpen(true)}
-          className="ml-1.5 text-muted-foreground underline decoration-dotted underline-offset-2 transition-colors hover:text-foreground"
+          className="text-muted-foreground underline decoration-dotted underline-offset-2 transition-colors hover:text-foreground"
         >
           {t('dict.delivery.openTable')}
         </button>
@@ -264,7 +277,7 @@ function HotwordDeliveryNotice({ hotwordCount }: { hotwordCount: number }) {
           clientCap 已经是**当前路径**上那份（见 expectedClientCap）—— 按 provider 取
           一个数会让 OpenAI live 关掉字幕时同时显示"不发送"和"最多发 100 个"。 */}
       {state.clientCap !== null && hotwordCount > state.clientCap && (
-        <p className="text-amber-500">
+        <p className="text-warning-strong">
           <RichText text={t('dict.delivery.clientCap', { cap: state.clientCap, count: hotwordCount })} />
         </p>
       )}
@@ -373,7 +386,7 @@ function HotwordSupportTable({ onClose }: { onClose: () => void }) {
   )
   const stateClass = (state: HotwordUiState) => state === 'sent'
     ? 'text-foreground'
-    : state === 'not_sent' ? 'text-amber-500' : 'text-muted-foreground'
+    : state === 'not_sent' ? 'text-warning-strong' : 'text-muted-foreground'
 
   /** 这一行的「热词」列怎么写：两条路径结论不同的那几家必须分开说。 */
   const renderState = (row: SupportRow) => {
@@ -421,13 +434,13 @@ function HotwordSupportTable({ onClose }: { onClose: () => void }) {
       </p>
 
       {failed && (
-        <p className="mt-4 text-xs text-amber-500">{t('dict.table.unavailable')}</p>
+        <p className="mt-4 text-xs text-warning-strong">{t('dict.table.unavailable')}</p>
       )}
 
       {rows && (
         <table className="mt-3 w-full border-collapse text-xs">
           <thead>
-            <tr className="text-left text-muted-foreground/70">
+            <tr className="text-left text-muted-foreground">
               <th className="pb-1.5 pr-3 font-normal">{t('dict.tableModel')}</th>
               <th className="pb-1.5 pr-3 font-normal">{t('dict.tableHotword')}</th>
               <th className="pb-1.5 font-normal">{t('dict.tableNote')}</th>
@@ -442,18 +455,18 @@ function HotwordSupportTable({ onClose }: { onClose: () => void }) {
                 <Fragment key={`${row.provider}-${row.model}`}>
                   {platformChanged && (
                     <tr>
-                      <td colSpan={3} className="pb-0.5 pt-2.5 text-[11px] font-medium text-muted-foreground">
+                      <td colSpan={3} className="pb-0.5 pt-2.5 text-2xs font-medium text-muted-foreground">
                         {ASR_PLATFORMS[row.platform].label}
                       </td>
                     </tr>
                   )}
                   {/* 当前在用的那一行高亮 —— 用户来查表多半就是想确认自己这一行。
                       原来那张静态表做不到这件事（它压根不知道用户选了谁）。 */}
-                  <tr className={cn('align-top', isCurrent && 'bg-accent/50')}>
+                  <tr className={cn('align-top', isCurrent && 'bg-accent/40')}>
                     <td className="py-1 pr-3">
                       {row.model}
                       {isCurrent && (
-                        <span className="ml-1.5 text-[10px] text-muted-foreground">
+                        <span className="ml-1.5 text-2xs text-muted-foreground">
                           {t('dict.table.current')}
                         </span>
                       )}
@@ -542,58 +555,49 @@ export default function Dictionary() {
   return (
     <div className="mx-auto max-w-4xl">
       {/* 标题栏 + Tab */}
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-4">
-          <h1 className="text-2xl font-semibold">{t('nav.hotwords')}</h1>
-          <div className="flex gap-0.5 rounded-lg bg-muted p-0.5">
-            <button
-              type="button"
-              onClick={() => setTab('hotwords')}
-              className={cn(
-                'rounded-md px-3 py-1 text-xs transition-colors',
-                tab === 'hotwords' ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
-              )}
-            >{t('dict.tabHotwords')}</button>
-            <button
-              type="button"
-              onClick={() => setTab('replacement')}
-              className={cn(
-                'rounded-md px-3 py-1 text-xs transition-colors',
-                tab === 'replacement' ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
-              )}
-            >{t('dict.tabTextProcess')}</button>
-          </div>
-        </div>
-
-        {/* 热词 Tab 的搜索和导出 */}
-        {tab === 'hotwords' && (
-          <div className="flex items-center gap-2">
-            <span className="text-sm text-muted-foreground">
+      <PageHeader
+        title={t('nav.hotwords')}
+        // 「让专有名词和术语识别得更准」和注意事项原来是标题下面单独一行，收进了标题旁的 ⓘ（和别的页一样）
+        info={tab === 'hotwords' ? (
+          <span className="block max-w-[380px] text-left leading-relaxed">
+            <span className="block">{t('dict.intro')}</span>
+            <span className="mt-1.5 block"><RichText text={t('dict.caveat')} /></span>
+          </span>
+        ) : undefined}
+        beside={
+          <Segmented
+            variant="track"
+            size="sm"
+            label={t('nav.hotwords')}
+            value={tab}
+            options={[
+              { value: 'hotwords', label: t('dict.tabHotwords') },
+              { value: 'replacement', label: t('dict.tabTextProcess') },
+            ]}
+            onChange={setTab}
+          />
+        }
+        // 搜索和导出只属于热词 Tab
+        actions={tab === 'hotwords' && (
+          <>
+            <span className="text-xs tabular-nums text-muted-foreground">
               {hotwords.length} / {MAX_HOTWORDS}
             </span>
             <div className="relative">
-              <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder={t('dict.searchPlaceholder')}
-                className="h-8 w-52 rounded-md border border-input-border bg-input-bg pl-8 pr-3 text-sm"
+                className={inputClass('w-52 pl-8 pr-3')}
               />
             </div>
-            <Tooltip content={t('history.export')}>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8 text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
-                onClick={() => void handleExport()}
-                aria-label={t('history.export')}
-              >
-                <Download className="h-4 w-4" />
-              </Button>
-            </Tooltip>
-          </div>
+            <IconButton label={t('history.export')} size="md" onClick={() => void handleExport()}>
+              <Download />
+            </IconButton>
+          </>
         )}
-      </div>
+      />
 
       {exportMessage && tab === 'hotwords' && (
         <p className="mb-2 text-sm text-muted-foreground">{exportMessage}</p>
@@ -602,7 +606,7 @@ export default function Dictionary() {
       {/* ===== 文本处理 Tab ===== */}
       {tab === 'replacement' && (
         // 「输出繁体中文」挪到了设置 → 通用 → 语言变体（用户 2026-12）。两组和设置页同一套分组样式，不再是卡片
-        <div className="mt-6 space-y-9">
+        <div className="mt-6 space-y-10">
           <TextFormatSection />
           <TextReplacementSection />
         </div>
@@ -611,36 +615,22 @@ export default function Dictionary() {
       {/* ===== 热词 Tab ===== */}
       {tab === 'hotwords' && (
         <>
-          <p className="mb-4 flex items-center gap-1.5 text-sm text-muted-foreground">
-            <span>{t('dict.intro')}</span>
-            <Tooltip
-              variant="light"
-              content={
-                <p className="max-w-[380px] text-left leading-relaxed">
-                  <RichText text={t('dict.caveat')} />
-                </p>
-              }
-            >
-              <Info className="h-3.5 w-3.5 shrink-0 cursor-help text-muted-foreground/50 transition-colors hover:text-muted-foreground" />
-            </Tooltip>
-          </p>
-
           {/* 当前这套配置拿热词做什么。
               取代了原来那张硬编码的「各模型对热词的支持」表：那张表漏了 6 家云服务，
               而且永远显示同一份内容、不看用户选的是谁（issue #67）。用户在这一页要
               回答的问题只有一个 —— 我配的热词现在有用吗。全模型对照移到了
               docs/SayIt 语音识别配置.md，那是做选型时才看的东西。 */}
-          <HotwordDeliveryNotice hotwordCount={hotwords.length} />
+          <HotwordDeliveryNotice hotwordCount={hotwords.length} position="top" />
 
           {hotwords.length > HOTWORD_SOFT_LIMIT && !warnDismissed && (
-            <div className="mb-4 -mt-2 flex items-start gap-2 text-xs text-amber-500">
+            <div className="mb-4 -mt-2 flex items-start gap-2 text-xs text-warning-strong">
               <p>
                 <RichText text={t('dict.countHint', { count: hotwords.length })} />
               </p>
               <button
                 type="button"
                 onClick={() => setWarnDismissed(true)}
-                className="shrink-0 rounded p-0.5 text-amber-500/70 transition-colors hover:bg-amber-500/10 hover:text-amber-500"
+                className="shrink-0 rounded p-0.5 text-warning-strong/70 transition-colors hover:bg-warning/10 hover:text-warning-strong"
                 aria-label={t('dict.dismissHint')}
               >
                 <X className="h-3 w-3" />
@@ -661,14 +651,13 @@ export default function Dictionary() {
                 }
               }}
               placeholder={t('dict.newCategoryPlaceholder')}
-              className="h-8 flex-1 rounded-md border border-input-border bg-input-bg px-3 text-sm"
+              className={inputClass('flex-1')}
             />
             <Button
               onClick={() => void addTheme()}
-              size="sm"
               variant="outline"
               disabled={!newThemeName.trim()}
-              className="h-8 shrink-0 px-3 text-xs"
+              size="sm" className="shrink-0"
             >
               {t('dict.add')}
             </Button>
@@ -679,13 +668,13 @@ export default function Dictionary() {
           ) : (
             <div>
               {customThemes.length > 1 && !search && (
-                <p className="mb-2 text-xs text-muted-foreground/70">
+                <p className="mb-2 text-xs text-muted-foreground">
                   {t('dict.orderHint')}
                 </p>
               )}
 
               {/* 分类之间一条浅线，不再一类一张卡（用户 2026-12：热词页还都是卡片）。关着的分类只是变淡，不用虚线框 */}
-              <div className="divide-y divide-border/60 border-y border-border/60">
+              <div className="divide-y divide-divider border-y border-divider">
                 {/* 自定义分类 */}
                 {visibleCustomThemes.map((theme, themeIndex) => {
                   const canSort = !search && customThemes.length > 1
@@ -742,14 +731,13 @@ export default function Dictionary() {
                                 }
                               }}
                               placeholder={t('dict.addWordsPlaceholder')}
-                              className="h-8 flex-1 rounded-md border border-input-border bg-input-bg px-3 text-sm"
+                              className={inputClass('flex-1')}
                             />
                             <Button
                               onClick={() => void addWordsToTheme(theme.id)}
-                              size="sm"
                               variant="outline"
                               disabled={!(themeInputs[theme.id] || '').trim()}
-                              className="h-8 shrink-0 px-3 text-xs"
+                              size="sm" className="shrink-0"
                             >
                               {t('dict.add')}
                             </Button>
@@ -811,7 +799,7 @@ export default function Dictionary() {
                                   type="button"
                                   disabled={!modified}
                                   onClick={() => setResetArmedKey(key)}
-                                  className="rounded p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
+                                  className={iconButtonClass('sm', 'disabled:opacity-35')}
                                   aria-label={resetTip}
                                 >
                                   <RotateCcw className="h-3.5 w-3.5" />
@@ -841,14 +829,13 @@ export default function Dictionary() {
                                 }
                               }}
                               placeholder={t('dict.addWordsPlaceholder')}
-                              className="h-8 flex-1 rounded-md border border-input-border bg-input-bg px-3 text-sm"
+                              className={inputClass('flex-1')}
                             />
                             <Button
                               onClick={() => void addWordsToBuiltinSet(key)}
-                              size="sm"
                               variant="outline"
                               disabled={!(themeInputs[inputKey] || '').trim()}
-                              className="h-8 shrink-0 px-3 text-xs"
+                              size="sm" className="shrink-0"
                             >
                               {t('dict.add')}
                             </Button>
@@ -903,6 +890,7 @@ export default function Dictionary() {
               )}
             </div>
           )}
+          <HotwordDeliveryNotice hotwordCount={hotwords.length} position="bottom" />
         </>
       )}
     </div>

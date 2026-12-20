@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Loader2, Pencil, Sparkles, Trash2 } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Feedback } from '@/components/ui/feedback'
 import { describeProviderError } from '@/lib/errorMessages'
 import { isPromptWriterAvailable, writePresetPrompt } from '@/services/promptWriter'
@@ -17,6 +17,10 @@ import { useT } from '@/i18n/useT'
 import { promptPresetDisplayName } from '@/i18n/displayNames'
 import { IS_MAC } from '@/lib/platform'
 import type { TranslationKey } from '@/i18n'
+import { inputClass, textareaClass } from '@/components/ui/input'
+import { choiceCardClass, SelectedCheck } from '@/components/ui/choice-card'
+import { cn } from '@/lib/utils'
+import { iconButtonClass } from '@/components/ui/icon-button'
 
 /** 内置润色模式的一句话说明（按 id）。用户改过内置提示词也还是这个模式，说明不变。 */
 const BUILTIN_PRESET_DESC: Record<string, TranslationKey> = {
@@ -159,7 +163,7 @@ export default function PromptPresetSection({
               value={editingPreset.builtin ? editingPresetName : editingPreset.name}
               onChange={(event) => onEditingPresetChange({ ...editingPreset, name: event.target.value })}
               placeholder={t('promptPreset.namePlaceholder')}
-              className="h-9 w-full rounded-md border border-input-border bg-input-bg px-3 text-sm"
+              className={inputClass()}
               disabled={editingPreset.builtin}
             />
           </div>
@@ -181,15 +185,14 @@ export default function PromptPresetSection({
                     aria-label={t('promptPreset.aiWriteTitle')}
                     rows={2}
                     disabled={writing}
-                    className="mt-2 w-full resize-y rounded-md border border-input-border bg-input-bg px-3 py-2 text-xs leading-normal"
+                    className={textareaClass('default', 'mt-2')}
                   />
                   <div className="mt-2 flex items-center justify-between gap-3">
                     <p className="min-w-0 text-xs text-muted-foreground">
                       {writing ? t('promptPreset.aiWriting') : t('promptPreset.aiWriteHint')}
                     </p>
                     <Button
-                      size="sm"
-                      className="h-8 shrink-0 gap-1.5 text-xs"
+                      size="sm" className="shrink-0"
                       disabled={writing || !aiDescription.trim()}
                       onClick={() => void handleWritePrompt()}
                     >
@@ -238,11 +241,11 @@ export default function PromptPresetSection({
               onChange={(event) => onEditingPresetChange({ ...editingPreset, systemPrompt: event.target.value })}
               placeholder={t('promptPreset.systemPromptPlaceholder')}
               rows={8}
-              className="w-full resize-y rounded-md border border-input-border bg-input-bg px-3 py-2 text-xs leading-normal"
+              className={textareaClass()}
             />
           </div>
 
-          <div className="border-t border-border/60 pt-3">
+          <div className="border-t border-divider pt-3">
             <ComboShortcutInput
               value={editingShortcut}
               onChange={onEditingShortcutChange}
@@ -279,14 +282,14 @@ export default function PromptPresetSection({
 
             <button
               onClick={onCancelEditing}
-              className="rounded-md border px-3 py-1 text-xs transition-colors hover:bg-accent"
+              className={buttonVariants({ variant: 'outline', size: 'xs' })}
             >
               {t('promptPreset.cancel')}
             </button>
             <button
               disabled={missingName || missingPrompt}
               onClick={() => onSavePreset(editingPreset)}
-              className="rounded-md bg-primary px-3 py-1 text-xs text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
+              className={buttonVariants({ size: 'xs' })}
             >
               {t('promptPreset.save')}
             </button>
@@ -306,42 +309,32 @@ export default function PromptPresetSection({
             <div
               key={preset.id}
               {...(canMove ? presetSortable.rowProps(customIndex) : {})}
-              className={`group relative flex min-h-[4.5rem] cursor-pointer flex-col rounded-xl border px-3.5 py-3 transition-colors ${active
-                ? 'border-primary/40 bg-primary/5'
-                : 'border-border bg-card hover:border-foreground/20 hover:bg-accent/40'
-                } ${canMove ? presetSortable.rowClassName(customIndex) : ''}`}
+              className={choiceCardClass(active, cn('group relative flex min-h-[4.25rem] cursor-pointer flex-col px-3.5 py-3', canMove && presetSortable.rowClassName(customIndex)))}
               onClick={() => onSelectPreset(preset.id)}
             >
               <div className="flex items-center gap-2 pr-14">
-                <div
-                  className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 ${active ? 'border-primary' : 'border-muted-foreground/40'}`}
-                >
-                  {active && <div className="h-2 w-2 rounded-full bg-primary" />}
-                </div>
+                {/* 选中标记和别的卡片一样：标题前一个绿色对勾。这里先后用过单选圈、「使用中」胶囊，都换掉了 */}
+                {active && <SelectedCheck label={t('promptPreset.inUse')} />}
                 <p className="min-w-0 truncate text-sm font-medium">{presetName}</p>
-                {/* 「使用中」比单选圈更好认：卡片一多，圈圈要逐个看过去才知道选的是哪个 */}
-                {active && (
-                  <span className="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">{t('promptPreset.inUse')}</span>
-                )}
               </div>
 
               {/* 原来显示提示词原文的前 60 个字，看不出几个模式的区别。内置模式是一句说明；自建模式没有说明。
                   「内置」标签去掉了：有这句说明的就是内置的，自建的会显示删除按钮。 */}
               {BUILTIN_PRESET_DESC[preset.id] && (
-                <p className="mt-1 line-clamp-2 pl-6 text-xs leading-relaxed text-muted-foreground">{t(BUILTIN_PRESET_DESC[preset.id])}</p>
+                <p className="mt-1 line-clamp-2 text-xs leading-normal text-muted-foreground">{t(BUILTIN_PRESET_DESC[preset.id])}</p>
               )}
 
               {(preset.builtinPromptModified || presetShortcuts[preset.id]) && (
-                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 pl-6">
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                   {preset.builtinPromptModified && (
-                    <span className="rounded border border-warning/40 bg-warning/10 px-1 text-[11px] text-warning-strong">
+                    <span className="rounded border border-warning/40 bg-warning/10 px-1 text-2xs text-warning-strong">
                       {preset.builtinPromptUpdateAvailable
                         ? t('promptPreset.updateAvailable')
                         : t('promptPreset.modified')}
                     </span>
                   )}
                   {presetShortcuts[preset.id] && (
-                    <span className="rounded border border-border bg-card px-1.5 text-[11px] text-muted-foreground">
+                    <span className="rounded border border-border bg-card px-1.5 text-2xs text-muted-foreground">
                       {displayAccelerator(presetShortcuts[preset.id]).join(' ')}
                     </span>
                   )}
@@ -362,7 +355,7 @@ export default function PromptPresetSection({
                     event.stopPropagation()
                     onStartEditing({ ...preset })
                   }}
-                  className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                  className={iconButtonClass('sm')}
                   aria-label={t('promptPreset.edit')}
                   title={t('promptPreset.edit')}
                 >

@@ -41,6 +41,14 @@ export interface ThemeVars {
   '--input-focus-ring': string
   '--input-placeholder': string
 
+  // 层级色：文字三级（foreground / muted-foreground / faint-foreground），
+  // 线两级（border 给控件和卡片，divider 给分割线），panel 是浅灰面板底色。
+  // 页面里不要再用 text-faint、border-divider、bg-panel 这类带透明度的写法，
+  // 用 text-faint、border-divider、bg-panel（scripts/check-ui.mjs 会拦）。
+  '--faint-foreground': string
+  '--divider': string
+  '--panel': string
+
   // 状态色
   //
   // 每种状态有三个变量，用途不同，别混用：

@@ -10,6 +10,8 @@ import { pickVoiceDurationSec } from '@/services/timeModel'
 import { getLocale, t, type TranslationKey } from '@/i18n'
 import { useT } from '@/i18n/useT'
 import { recordedAppDisplayName, recordedPromptPresetDisplayName } from '@/i18n/displayNames'
+import { PageHeader } from '@/components/ui/page-header'
+import { Segmented } from '@/components/ui/segmented'
 
 type TimeRange = 'today' | '7d' | '30d' | 'all'
 
@@ -150,21 +152,21 @@ function HourChart({ buckets }: { buckets: number[] }) {
               className="w-full rounded-sm bg-primary/20 transition-colors group-hover:bg-primary/30"
               style={{ height: `${Math.max(count > 0 ? 4 : 1, (count / max) * 60)}px` }}
             />
-            <div className="pointer-events-none absolute -top-7 left-1/2 -translate-x-1/2 rounded bg-foreground px-1.5 py-0.5 text-[10px] text-background opacity-0 transition-opacity group-hover:opacity-100 whitespace-nowrap">
+            <div className="pointer-events-none absolute -top-7 left-1/2 -translate-x-1/2 rounded bg-foreground px-1.5 py-0.5 text-2xs text-background opacity-0 transition-opacity group-hover:opacity-100 whitespace-nowrap">
               {t('stats.hourTooltip', { hour, count })}
             </div>
           </div>
         ))}
       </div>
-      <div className="flex justify-between text-[10px] text-muted-foreground px-0.5">
+      <div className="flex justify-between text-2xs text-muted-foreground px-0.5">
         <span>0</span><span>6</span><span>12</span><span>18</span><span>24</span>
       </div>
       <div className="grid grid-cols-4 gap-2">
         {periods.map((p) => (
-          <div key={p.label} className="rounded-lg bg-muted/30 px-2.5 py-2 text-center">
-            <p className="text-[11px] text-muted-foreground">{p.label}</p>
+          <div key={p.label} className="rounded-lg bg-panel px-2.5 py-2 text-center">
+            <p className="text-2xs text-muted-foreground">{p.label}</p>
             <p className="text-sm font-medium">{p.sum}</p>
-            <p className="text-[10px] text-muted-foreground">{Math.round((p.sum / totalSum) * 100)}%</p>
+            <p className="text-2xs text-muted-foreground">{Math.round((p.sum / totalSum) * 100)}%</p>
           </div>
         ))}
       </div>
@@ -181,7 +183,7 @@ function DistributionList({ entries }: { entries: [string, number][] }) {
       {entries.map(([label, count]) => (
         <div key={label} className="flex items-center gap-3">
           <span className="w-20 shrink-0 truncate text-sm">{label}</span>
-          <div className="relative h-6 flex-1 overflow-hidden rounded-md bg-muted/20">
+          <div className="relative h-6 flex-1 overflow-hidden rounded-md bg-panel">
             <div
               className="absolute inset-y-0 left-0 rounded-md bg-primary/15"
               style={{ width: `${Math.max((count / maxCount) * 100, 3)}%` }}
@@ -256,23 +258,19 @@ export default function PersonalizationPage() {
 
   return (
     <div className="mx-auto max-w-4xl p-8">
-      <div className="mb-7">
-        <h1 className="text-2xl font-semibold">{t('stats.title')}</h1>
-        <div className="mt-3 inline-flex gap-0.5 rounded-lg bg-muted p-0.5">
-          {RANGE_OPTIONS.map((opt) => (
-            <button
-              key={opt.value}
-              onClick={() => setRange(opt.value)}
-              className={`rounded-md px-3 py-1 text-xs transition-all ${range === opt.value
-                ? 'bg-background font-medium text-foreground shadow-sm'
-                : 'text-muted-foreground hover:text-foreground'
-                }`}
-            >
-              {t(opt.labelKey)}
-            </button>
-          ))}
-        </div>
-      </div>
+      <PageHeader
+        title={t('stats.title')}
+        beside={
+          <Segmented
+            variant="track"
+            size="sm"
+            label={t('stats.title')}
+            value={range}
+            options={RANGE_OPTIONS.map((opt) => ({ value: opt.value, label: t(opt.labelKey) }))}
+            onChange={setRange}
+          />
+        }
+      />
 
       <div className="space-y-5">
         {/* 核心数据 4 列 */}
@@ -288,23 +286,23 @@ export default function PersonalizationPage() {
             <div className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
               <div>
                 <p className="text-xs text-muted-foreground">{t('stats.totalChars')}</p>
-                <p className="mt-0.5 text-xl font-semibold">{stats.totalChars.toLocaleString()}</p>
+                <p className="mt-0.5 text-2xl font-semibold">{stats.totalChars.toLocaleString()}</p>
               </div>
               <div>
                 <p className="text-xs text-muted-foreground">{t('stats.historyRecords')}</p>
-                <p className="mt-0.5 text-xl font-semibold">{t('stats.recordsValue', { count: stats.recordCount.toLocaleString() })}</p>
+                <p className="mt-0.5 text-2xl font-semibold">{t('stats.recordsValue', { count: stats.recordCount.toLocaleString() })}</p>
               </div>
               <div>
                 <p className="text-xs text-muted-foreground">{t('stats.dictationTime')}</p>
-                <p className="mt-0.5 text-xl font-semibold">{formatDuration(stats.totalDurationSec)}</p>
+                <p className="mt-0.5 text-2xl font-semibold">{formatDuration(stats.totalDurationSec)}</p>
               </div>
               <div>
                 <p className="text-xs text-muted-foreground">{t('stats.savedTime')}</p>
-                <p className="mt-0.5 text-xl font-semibold">{formatDuration(stats.savedTimeSec)}</p>
+                <p className="mt-0.5 text-2xl font-semibold">{formatDuration(stats.savedTimeSec)}</p>
               </div>
             </div>
 
-            <div className="mt-4 grid grid-cols-2 gap-x-6 gap-y-3 border-t border-border/60 pt-4 sm:grid-cols-4">
+            <div className="mt-4 grid grid-cols-2 gap-x-6 gap-y-3 border-t border-divider pt-4 sm:grid-cols-4">
               <div>
                 <span className="text-xs text-muted-foreground">{t('stats.avgChars')}</span>
                 <p className="text-sm font-medium">{stats.avgCharsPerSession}</p>
@@ -329,7 +327,7 @@ export default function PersonalizationPage() {
         {stats.recordCount > 0 && (
           <Card>
             <CardContent className="p-6">
-              <h2 className="mb-4 text-lg font-semibold">{t('stats.timeOfDay')}</h2>
+              <h2 className="mb-4 text-base font-semibold">{t('stats.timeOfDay')}</h2>
               <HourChart buckets={stats.hourBuckets} />
             </CardContent>
           </Card>
@@ -341,7 +339,7 @@ export default function PersonalizationPage() {
             {workModeEntries.length > 0 && (
               <Card>
                 <CardContent className="p-6">
-                  <h2 className="mb-3 text-lg font-semibold">{t('stats.workMode')}</h2>
+                  <h2 className="mb-3 text-base font-semibold">{t('stats.workMode')}</h2>
                   <DistributionList entries={workModeEntries} />
                 </CardContent>
               </Card>
@@ -349,7 +347,7 @@ export default function PersonalizationPage() {
             {presetEntries.length > 0 && (
               <Card>
                 <CardContent className="p-6">
-                  <h2 className="mb-3 text-lg font-semibold">{t('stats.promptPreset')}</h2>
+                  <h2 className="mb-3 text-base font-semibold">{t('stats.promptPreset')}</h2>
                   <DistributionList entries={presetEntries} />
                 </CardContent>
               </Card>
@@ -361,7 +359,7 @@ export default function PersonalizationPage() {
         {appUsageEntries.length > 0 && (
           <Card>
             <CardContent className="p-6">
-              <h2 className="mb-3 text-lg font-semibold">{t('stats.appUsage')}</h2>
+              <h2 className="mb-3 text-base font-semibold">{t('stats.appUsage')}</h2>
               <div className="space-y-2">
                 {appUsageEntries.map(([appName, count]) => {
                   const maxCount = appUsageEntries[0][1]
@@ -370,7 +368,7 @@ export default function PersonalizationPage() {
                   return (
                     <div key={appName} className="flex items-center gap-3">
                       <span className="w-28 shrink-0 truncate text-sm">{appName}</span>
-                      <div className="relative h-6 flex-1 overflow-hidden rounded-md bg-muted/20">
+                      <div className="relative h-6 flex-1 overflow-hidden rounded-md bg-panel">
                         <div
                           className="absolute inset-y-0 left-0 rounded-md bg-primary/15"
                           style={{ width: `${pct}%` }}

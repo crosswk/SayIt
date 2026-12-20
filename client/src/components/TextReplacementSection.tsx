@@ -9,6 +9,7 @@ import { SettingsGroup } from '@/features/settings/SettingsLayout'
 import { useSortable, DragHandle, moveItem } from '@/components/ui/sortable'
 import { t } from '@/i18n'
 import { useT } from '@/i18n/useT'
+import { inputClass, textareaClass } from '@/components/ui/input'
 import {
   getTextReplacements,
   saveTextReplacements,
@@ -132,9 +133,8 @@ export default function TextReplacementSection() {
           <InfoTip content={t('textReplace.orderHint')} label={t('textReplace.title')} />
           {!batchMode && (
             <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+              variant="outline"
+              size="xs"
               onClick={() => { setBatchMode(true); setBatchHint('') }}
             >
               {t('textReplace.batch')}
@@ -157,7 +157,7 @@ export default function TextReplacementSection() {
                 }
               }}
               placeholder={t('textReplace.from')}
-              className="h-8 w-0 flex-1 rounded-md border border-input-border bg-input-bg px-3 text-sm"
+              className={inputClass('w-0 flex-1')}
             />
             <input
               value={toInput}
@@ -169,14 +169,13 @@ export default function TextReplacementSection() {
                 }
               }}
               placeholder={t('textReplace.to')}
-              className="h-8 w-0 flex-1 rounded-md border border-input-border bg-input-bg px-3 text-sm"
+              className={inputClass('w-0 flex-1')}
             />
             <Button
               onClick={() => void addRule()}
-              size="sm"
               variant="outline"
               disabled={!fromInput.trim()}
-              className="h-8 shrink-0 px-3 text-xs"
+              size="sm" className="shrink-0"
             >
               {t('textReplace.add')}
             </Button>
@@ -185,7 +184,7 @@ export default function TextReplacementSection() {
 
         {/* 批量添加 */}
         {batchMode && (
-          <div className="rounded-lg bg-muted/40 p-3">
+          <div className="rounded-lg bg-panel p-3">
             <p className="mb-2 text-xs text-muted-foreground">
               {/* 按 {arrow} 占位切分，让 <code>=&gt;</code> 落在译文决定的位置上 */}
               {t('textReplace.batchHelp').split('{arrow}').map((part, i) => (
@@ -203,25 +202,23 @@ export default function TextReplacementSection() {
               onChange={(e) => setBatchText(e.target.value)}
               rows={6}
               placeholder={t('textReplace.batchPlaceholder')}
-              className="w-full resize-y rounded-md border border-input-border bg-input-bg px-3 py-2 text-sm leading-relaxed"
+              className={textareaClass('lg')}
             />
             <div className="mt-2 flex items-center justify-between gap-2">
               <span className="text-xs text-muted-foreground">{batchHint}</span>
               <div className="flex shrink-0 gap-2">
                 <Button
                   onClick={() => { setBatchMode(false); setBatchText(''); setBatchHint('') }}
-                  size="sm"
+                  size="xs"
                   variant="ghost"
-                  className="h-7 px-2.5 text-xs"
                 >
                   {t('textReplace.done')}
                 </Button>
                 <Button
                   onClick={() => void importBatch()}
-                  size="sm"
+                  size="xs"
                   variant="outline"
                   disabled={!batchText.trim()}
-                  className="h-7 px-2.5 text-xs"
                 >
                   {t('textReplace.import')}
                 </Button>
@@ -234,29 +231,22 @@ export default function TextReplacementSection() {
         {rules.length > 0 && (
           // 不再套外框：列头 + 行之间一条浅线，和设置页的分隔线同色
           <div className="mt-4">
-            {/* 列头 */}
-            <div className="flex items-center px-3 pb-1.5">
-              <span className="w-[22px] shrink-0" />
-              <span className="flex-1 pl-2 text-xs text-muted-foreground">{t('textReplace.from')}</span>
-              <span className="mx-3 h-3 w-px shrink-0 bg-border" />
-              <span className="flex-1 text-xs text-muted-foreground">{t('textReplace.toShort')}</span>
-              <span className="ml-3 w-7 shrink-0" />
-              <span className="w-8 shrink-0" />
-            </div>
+            {/* 原来这里有一行列头「原文 | 替换为」。上面两个输入框的占位字写的就是这两个词，重复了，去掉（2026-12-19 精简） */}
             {rules.map((rule, index) => (
               <div
                 key={rule.id}
                 {...sortable.rowProps(index)}
-                className={`group flex items-center border-t border-border/60 px-3 py-2 transition-colors hover:bg-accent/40 ${!rule.enabled ? 'opacity-50' : ''
+                className={`group flex items-center border-t border-divider px-3 py-2 transition-colors hover:bg-accent/40 ${!rule.enabled ? 'opacity-50' : ''
                   } ${sortable.rowClassName(index)}`}
               >
                 <DragHandle {...sortable.handleProps(index, t('textReplace.dragHandle', { name: rule.from }))} />
-                <span className={`flex-1 truncate pl-2 text-sm ${!rule.enabled ? 'line-through text-muted-foreground' : ''}`}>
+                {/* 关掉的规则整行已经变淡了，不再给原文画删除线（用户 2026-12-19） */}
+                <span className="flex-1 truncate pl-2 text-sm">
                   {rule.from}
                 </span>
-                <span className="mx-3 h-4 w-px shrink-0 bg-border/50" />
+                <span className="mx-3 h-4 w-px shrink-0 bg-divider" />
                 <span className="flex-1 truncate text-sm text-muted-foreground">
-                  {rule.to || <span className="italic text-muted-foreground/50">{t('textReplace.deleteMark')}</span>}
+                  {rule.to || <span className="italic text-faint">{t('textReplace.deleteMark')}</span>}
                 </span>
                 {/* 开关放在右侧，和全软件一致 */}
                 <Switch

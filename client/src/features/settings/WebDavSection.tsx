@@ -58,9 +58,9 @@ import {
 import { formatBytes } from '@/lib/utils'
 import type { TranslationKey } from '@/i18n'
 import { useT } from '@/i18n/useT'
+import { inputClass as fieldClass } from '@/components/ui/input'
 
-const inputClass =
-  'h-9 w-full rounded-md border border-input-border bg-input-bg px-3 text-sm transition-colors focus:border-input-focus-border'
+const inputClass = fieldClass()
 
 /**
  * 卡上图标按钮，与「AI 供应商」服务卡上的那几颗同一套样式。
@@ -320,7 +320,7 @@ export default function WebDavSection() {
             />
           </div>
         ) : (
-          <Button variant="outline" size="sm" className="h-7 gap-1.5 px-2.5 text-xs" onClick={() => setServerOpen(true)}>
+          <Button variant="outline" size="xs" onClick={() => setServerOpen(true)}>
             <Settings2 className="h-3.5 w-3.5" />
             {t('webdav.configure')}
           </Button>
@@ -337,7 +337,7 @@ export default function WebDavSection() {
               className={cn(
                 // 不再画边框：这一行已经有分隔线，框里再套框就是卡片套卡片（用户 2026-12）
                 'rounded-lg p-3',
-                enabled ? 'bg-primary/5' : 'bg-muted/40',
+                enabled ? 'bg-primary/5' : 'bg-panel',
               )}
             >
               <div className="flex items-center gap-2">
@@ -346,7 +346,7 @@ export default function WebDavSection() {
                 </span>
                 <span
                   className={cn(
-                    'inline-flex shrink-0 items-center rounded-md px-1.5 py-0.5 text-[11px] font-medium tabular-nums',
+                    'inline-flex shrink-0 items-center rounded-md px-1.5 py-0.5 text-2xs font-medium tabular-nums',
                     chip.box,
                   )}
                 >
@@ -358,7 +358,7 @@ export default function WebDavSection() {
                   原先是卡片下面三颗并排的文字按钮：一个实心加两个 ghost，宽窄不齐、
                   又和卡片抢层级，而它们本来就是「对这台服务器做的三件事」，属于这张卡。 */}
               <div className="mt-1 flex items-center gap-2">
-                <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">
+                <span className="min-w-0 flex-1 truncate text-2xs text-muted-foreground">
                   {uploading && progress ? t(phaseLabelKeys[progress.phase]) : metaParts.join(' · ')}
                 </span>
                 <div className="flex shrink-0 items-center gap-0.5">
@@ -421,7 +421,7 @@ export default function WebDavSection() {
                   成功和失败都要能看见 —— 少了失败那一半，一个静默失败几个月的
                   备份在界面上和一个正常工作的备份长得一模一样。 */}
               {!uploading && lastResult && !lastResult.ok && (
-                <p className="mt-1.5 text-[11px] text-destructive">
+                <p className="mt-1.5 text-2xs text-destructive">
                   {describeWebDavError(lastResult.error ?? '')}
                   {/* 翻成中文后原始报错放进「详情」，排查时还能看到 */}
                   {webDavErrorDetail(lastResult.error ?? '') && (
@@ -432,7 +432,7 @@ export default function WebDavSection() {
                 </p>
               )}
 
-              {actionError && <p className="mt-1.5 text-[11px] text-destructive">{actionError}</p>}
+              {actionError && <p className="mt-1.5 text-2xs text-destructive">{actionError}</p>}
             </div>
           </>
         )}
@@ -447,7 +447,7 @@ export default function WebDavSection() {
         >
           <div className="space-y-4">
             <div>
-              <label htmlFor="webdav-url" className="mb-1 block text-sm text-muted-foreground">
+              <label htmlFor="webdav-url" className="mb-1.5 block text-sm text-muted-foreground">
                 {t('webdav.url')}
               </label>
               <input
@@ -461,12 +461,12 @@ export default function WebDavSection() {
               />
               {urlWarning
                 ? <FormatHint text={urlWarning} />
-                : <p className="mt-1 text-[11px] text-muted-foreground">{t('webdav.urlHint')}</p>}
+                : <p className="mt-1 text-2xs text-muted-foreground">{t('webdav.urlHint')}</p>}
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
-                <label htmlFor="webdav-username" className="mb-1 block text-sm text-muted-foreground">
+                <label htmlFor="webdav-username" className="mb-1.5 block text-sm text-muted-foreground">
                   {t('webdav.username')}
                 </label>
                 <input
@@ -479,7 +479,7 @@ export default function WebDavSection() {
                 />
               </div>
               <div data-modal-autofocus>
-                <label htmlFor="webdav-password" className="mb-1 block text-sm text-muted-foreground">
+                <label htmlFor="webdav-password" className="mb-1.5 block text-sm text-muted-foreground">
                   {t('webdav.password')}
                 </label>
                 <PasswordInput
@@ -494,13 +494,13 @@ export default function WebDavSection() {
             </div>
 
             {/* 坚果云是目前验证过的服务商，它那个必踩的点（要用应用密码）值得占一行。 */}
-            <p className="text-[11px] text-muted-foreground">{t('webdav.jianguoyunHint')}</p>
+            <p className="text-2xs text-muted-foreground">{t('webdav.jianguoyunHint')}</p>
           </div>
 
           {/* ── 备份内容 ──
               三项全部列出，配置那一项标「始终包含」而不是不显示：「会同步哪些文件」
               这个问题需要一个看得见的完整答案，而不是从两个开关反推。 */}
-          <div className="mt-5 border-t border-border/60 pt-4">
+          <div className="mt-5 border-t border-divider pt-4">
             <p className="text-sm font-medium">{t('webdav.contentTitle')}</p>
 
             <div className="mt-3 flex items-center justify-between gap-3">
@@ -533,7 +533,7 @@ export default function WebDavSection() {
           </div>
 
           {/* ── 频率与保留 ── */}
-          <div className="mt-4 space-y-3 border-t border-border/60 pt-4">
+          <div className="mt-4 space-y-3 border-t border-divider pt-4">
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
               <label className="text-sm text-muted-foreground">{t('webdav.intervalLabel')}</label>
               <Segmented
@@ -557,7 +557,7 @@ export default function WebDavSection() {
               </div>
               {/* 「保留份数」本身说不清会不会删东西。每次备份是一个新文件、不覆盖旧的，
                   所以必须明说超出的那些会被删掉 —— 用户拿这个数做决定，就得知道代价。 */}
-              <p className="mt-1 text-[11px] text-muted-foreground">{t('webdav.keepHint')}</p>
+              <p className="mt-1 text-2xs text-muted-foreground">{t('webdav.keepHint')}</p>
             </div>
           </div>
 
@@ -568,7 +568,6 @@ export default function WebDavSection() {
             </span>
             <Button
               variant="outline"
-              size="sm"
               className="shrink-0 gap-1.5"
               onClick={() => void handleTest()}
               disabled={busy === 'test' || !configured}
@@ -576,7 +575,7 @@ export default function WebDavSection() {
               {busy === 'test' && <Loader2 className="h-4 w-4 animate-spin" />}
               {t('webdav.test')}
             </Button>
-            <Button size="sm" className="shrink-0" onClick={closeServerDialog}>
+            <Button className="shrink-0" onClick={closeServerDialog}>
               {t('webdav.done')}
             </Button>
           </div>
@@ -604,7 +603,7 @@ export default function WebDavSection() {
             </ul>
           )}
           <div className="mt-5 flex justify-end">
-            <Button variant="outline" size="sm" onClick={() => setRestoreList(null)}>
+            <Button variant="outline" onClick={() => setRestoreList(null)}>
               {t('common.cancel')}
             </Button>
           </div>
@@ -617,10 +616,10 @@ export default function WebDavSection() {
             {t('webdav.restoreConfirmBody', { name: restoreTarget.name })}
           </p>
           <div className="mt-5 flex justify-end gap-2">
-            <Button variant="outline" size="sm" onClick={() => setRestoreTarget(null)}>
+            <Button variant="outline" onClick={() => setRestoreTarget(null)}>
               {t('common.cancel')}
             </Button>
-            <Button size="sm" onClick={() => void handleRestore()}>
+            <Button onClick={() => void handleRestore()}>
               {t('webdav.restoreConfirmOk')}
             </Button>
           </div>

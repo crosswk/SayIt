@@ -4,6 +4,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import * as bridge from '@/services/bridge'
 import type { PlatformPermissions } from '@/services/bridge'
 import { useT } from '@/i18n/useT'
+import { buttonVariants } from '@/components/ui/button'
 
 /**
  * macOS 权限面板：辅助功能（全局快捷键、插字、读光标上下文）与麦克风。
@@ -85,7 +86,7 @@ export function MacPermissionsPanel({ compact = false }: { compact?: boolean }) 
               <p className="mt-0.5 text-xs text-muted-foreground">{desc}</p>
             </div>
             {granted ? (
-              <span className="flex shrink-0 items-center gap-1 text-xs text-emerald-600">
+              <span className="flex shrink-0 items-center gap-1 text-xs text-success-strong">
                 <CheckCircle2 className="h-4 w-4" />
                 {t('permissions.granted')}
               </span>
@@ -93,7 +94,7 @@ export function MacPermissionsPanel({ compact = false }: { compact?: boolean }) 
               <button
                 type="button"
                 onClick={() => { void onClick() }}
-                className="shrink-0 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+                className={buttonVariants({ size: 'xs', className: 'shrink-0' })}
               >
                 {action}
               </button>
@@ -109,13 +110,13 @@ export function MacPermissionsPanel({ compact = false }: { compact?: boolean }) 
         </p>
       )}
       {status.secureInput && (
-        <p className="flex items-start gap-1.5 text-left text-xs text-amber-600">
+        <p className="flex items-start gap-1.5 text-left text-xs text-warning-strong">
           <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           {t('permissions.secureInput')}
         </p>
       )}
       {status.translocated && (
-        <p className="flex items-start gap-1.5 text-left text-xs text-amber-600">
+        <p className="flex items-start gap-1.5 text-left text-xs text-warning-strong">
           <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           {t('permissions.translocated')}
         </p>

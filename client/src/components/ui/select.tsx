@@ -1,4 +1,4 @@
-import { forwardRef, useState, useRef, useEffect } from 'react'
+import { Fragment, forwardRef, useState, useRef, useEffect } from 'react'
 import { ChevronDown, Check } from 'lucide-react'
 import { useT } from '@/i18n/useT'
 import { cn } from '@/lib/utils'
@@ -14,6 +14,11 @@ export interface SelectOption {
   title?: string
   /** 列表里跟在 label 后面的灰色次要信息（如供应商名），与 label 同一行。触发器上不显示。 */
   hint?: string
+  /**
+   * 分组名。相邻的同组选项上面出一行小标题（云端模型按厂商分组）。
+   * 选项要按组排好再传进来，这里不重排。
+   */
+  group?: string
 }
 
 export interface SelectProps {
@@ -27,7 +32,7 @@ export interface SelectProps {
   /** 关联可见标题的 id。触发器是个 <button>，屏幕阅读器只会念它内部的当前值，
    *  旁边那行 <label> 文本不会自动关联（没有 htmlFor 可指）。与 Segmented 同款。 */
   labelledBy?: string
-  /** sm：设置行右侧那种紧凑下拉（h-8、12px 字、选项行更矮）。 */
+  /** 已无区别：下拉框只有一档（32px 高、14px 字）。保留这个属性只为不改旧调用处。 */
   size?: 'default' | 'sm'
   /**
    * 弹出列表的宽度。stretch（默认）= 与触发器同宽；end = 右对齐、按内容撑开，
@@ -38,8 +43,7 @@ export interface SelectProps {
 }
 
 const Select = forwardRef<HTMLDivElement, SelectProps>(
-  ({ value, onChange, options, children, className, placeholder, disabled = false, labelledBy, size = 'default', menuAlign = 'stretch' }, ref) => {
-    const sm = size === 'sm'
+  ({ value, onChange, options, children, className, placeholder, disabled = false, labelledBy, menuAlign = 'stretch' }, ref) => {
     const t = useT()
     const [isOpen, setIsOpen] = useState(false)
     const containerRef = useRef<HTMLDivElement>(null)
@@ -90,9 +94,9 @@ const Select = forwardRef<HTMLDivElement, SelectProps>(
           aria-haspopup="listbox"
           aria-expanded={isOpen}
           className={cn(
-            'flex w-full items-center justify-between rounded-md border border-input-border bg-input-bg text-foreground transition-colors',
-            sm ? 'h-8 px-2.5 text-xs' : 'h-9 px-3 text-sm',
-            'hover:border-muted-foreground/40 focus:border-input-focus-border focus:outline-none focus:ring-2 focus:ring-input-focus-ring/20',
+            'flex w-full items-center justify-between rounded-lg border border-input-border bg-input-bg text-foreground transition-colors',
+            'h-8 px-3 text-sm',
+            'hover:border-foreground/20 focus:border-input-focus-border focus:outline-none focus:ring-2 focus:ring-input-focus-ring/20',
             'disabled:cursor-not-allowed disabled:opacity-50',
             isOpen && 'border-input-focus-border ring-2 ring-input-focus-ring/20',
           )}
@@ -107,7 +111,7 @@ const Select = forwardRef<HTMLDivElement, SelectProps>(
           <ChevronDown
             className={cn(
               'shrink-0 text-muted-foreground transition-transform',
-              sm ? 'ml-1.5 h-3.5 w-3.5' : 'ml-2 h-4 w-4',
+              'ml-1.5 h-3.5 w-3.5',
               isOpen && 'rotate-180',
             )}
           />
@@ -116,19 +120,22 @@ const Select = forwardRef<HTMLDivElement, SelectProps>(
         {isOpen && (
           <div
             className={cn(
-              'absolute z-50 mt-1 rounded-md border border-border bg-card shadow-lg',
+              'absolute z-50 mt-1 rounded-lg border border-border bg-card shadow-lg',
               menuAlign === 'end' ? 'right-0 w-max min-w-full max-w-xs' : 'w-full',
             )}
           >
-            <div className={cn('custom-scrollbar max-h-60 overflow-y-auto', sm ? 'p-1' : 'py-1')}>
-              {parsedOptions.map((option) => (
+            <div className={'custom-scrollbar max-h-60 overflow-y-auto p-1'}>
+              {parsedOptions.map((option, index) => (
+                <Fragment key={option.value}>
+                {option.group && option.group !== parsedOptions[index - 1]?.group && (
+                  <div className={cn('px-2 pb-1 text-2xs text-muted-foreground', index === 0 ? 'pt-1' : 'pt-2.5')}>{option.group}</div>
+                )}
                 <button
-                  key={option.value}
                   type="button"
                   onClick={() => handleSelect(option.value)}
                   className={cn(
                     'flex w-full items-center justify-between text-left transition-colors',
-                    sm ? 'rounded px-2 py-1.5 text-xs' : 'px-3 py-2 text-sm',
+                    'rounded-md px-2 py-1.5 text-sm',
                     option.value === value
                       ? 'bg-primary/5 text-primary font-medium'
                       : 'text-foreground hover:bg-accent',
@@ -137,11 +144,12 @@ const Select = forwardRef<HTMLDivElement, SelectProps>(
                   <span className="min-w-0 truncate" title={option.title}>
                     {option.label}
                     {option.hint && (
-                      <span className={cn('ml-1.5 font-normal text-muted-foreground', sm && 'text-[11px]')}>{option.hint}</span>
+                      <span className={'ml-1.5 text-2xs font-normal text-muted-foreground'}>{option.hint}</span>
                     )}
                   </span>
-                  {option.value === value && <Check className={cn('shrink-0', sm ? 'ml-2 h-3.5 w-3.5' : 'ml-2 h-4 w-4')} />}
+                  {option.value === value && <Check className={'ml-2 h-3.5 w-3.5 shrink-0'} />}
                 </button>
+                </Fragment>
               ))}
             </div>
           </div>

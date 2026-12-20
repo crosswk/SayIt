@@ -10,6 +10,7 @@ import DiagnosticsPage from './DiagnosticsPage'
 import DataBackupPage from './DataBackupPage'
 import type { TranslationKey } from '@/i18n'
 import { useT } from '@/i18n/useT'
+import { iconButtonClass } from '@/components/ui/icon-button'
 
 type SettingsView = 'general' | 'appearance' | 'data' | 'personalization' | 'diagnostics'
 
@@ -42,7 +43,7 @@ export default function SettingsDialog() {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
       {...backdropDismiss}
     >
       <div
@@ -52,7 +53,7 @@ export default function SettingsDialog() {
         {/* 关闭按钮 */}
         <button
           onClick={handleClose}
-          className="absolute right-3 top-3 z-10 rounded-md p-1.5 text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          className={iconButtonClass('sm', 'absolute right-3 top-3 z-10 outline-none focus-visible:ring-2 focus-visible:ring-ring')}
           aria-label={t('window.close')}
         >
           <X className="h-4 w-4" />
@@ -69,7 +70,7 @@ export default function SettingsDialog() {
                   'flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-all',
                   activeView === id
                     ? 'bg-accent font-medium text-foreground'
-                    : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground',
+                    : 'text-muted-foreground hover:bg-accent/40 hover:text-foreground',
                 )}
               >
                 <Icon className="h-[18px] w-[18px] shrink-0" />

@@ -17,6 +17,7 @@ import { useT } from '@/i18n/useT'
 import { useRecordingPlayback } from './useRecordingPlayback'
 import { AudioProgressBar } from './AudioProgressBar'
 import { AsrDiffPreview } from './AsrDiffPreview'
+import { textareaClass } from '@/components/ui/input'
 
 /**
  * 「纠正识别」面板。
@@ -157,8 +158,8 @@ export function AsrCorrectionDialog({
       <div className="mt-3 space-y-3">
         {/* 录音 */}
         {audioState === 'missing' ? (
-          <div className="flex items-start gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-2 text-xs text-muted-foreground">
-            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" aria-hidden />
+          <div className="flex items-start gap-2 rounded-md border border-border bg-panel px-2.5 py-2 text-xs text-muted-foreground">
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning-strong" aria-hidden />
             <span>{t('asrCorrection.audioMissing')}</span>
           </div>
         ) : (
@@ -199,7 +200,7 @@ export function AsrCorrectionDialog({
               type="button"
               onClick={() => setCorrectedText(originalText)}
               disabled={!changed || submitted || submitting}
-              className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+              className="flex items-center gap-1 rounded px-1.5 py-0.5 text-2xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
             >
               <RotateCcw className="h-3 w-3" aria-hidden />
               {t('asrCorrection.reset')}
@@ -215,14 +216,14 @@ export function AsrCorrectionDialog({
             onChange={(e) => setCorrectedText(e.target.value)}
             disabled={submitted || submitting}
             rows={1}
-            className="w-full resize-none overflow-y-auto rounded-md border border-input-border bg-input-bg px-2.5 py-2 text-sm leading-relaxed focus:border-input-focus-border focus:outline-none disabled:opacity-60"
+            className={textareaClass('lg', 'resize-none')}
           />
-          <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">{t('asrCorrection.correctedHint')}</p>
+          <p className="mt-1 text-2xs leading-relaxed text-muted-foreground">{t('asrCorrection.correctedHint')}</p>
         </div>
 
         {/* 同意：首次提交必须勾；之后只留一个信息图标 */}
         {!submitted && (consentNeeded ? (
-          <label className="flex cursor-pointer items-start gap-2 rounded-md border border-border bg-muted/30 px-2.5 py-2 text-xs leading-relaxed">
+          <label className="flex cursor-pointer items-start gap-2 rounded-md border border-border bg-panel px-2.5 py-2 text-xs leading-relaxed">
             <input
               type="checkbox"
               checked={consentChecked}
@@ -234,7 +235,7 @@ export function AsrCorrectionDialog({
             </span>
           </label>
         ) : (
-          <div className="flex items-start gap-1.5 text-[11px] leading-relaxed text-muted-foreground">
+          <div className="flex items-start gap-1.5 text-2xs leading-relaxed text-muted-foreground">
             <Info className="mt-0.5 h-3 w-3 shrink-0" aria-hidden />
             <span>{t('asrCorrection.consent', { days: ASR_CORRECTION_WITHDRAW_DAYS })}</span>
           </div>
@@ -249,18 +250,18 @@ export function AsrCorrectionDialog({
                 <Check className="h-3.5 w-3.5" aria-hidden />
                 {t('asrCorrection.submittedWithId', { id: record.asrCorrectionId || '' })}
               </span>
-              <Button variant="outline" size="sm" onClick={() => { void handleWithdraw() }} disabled={withdrawing}>
+              <Button variant="outline" onClick={() => { void handleWithdraw() }} disabled={withdrawing}>
                 {withdrawing && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" aria-hidden />}
                 {t('asrCorrection.withdraw')}
               </Button>
-              <Button size="sm" onClick={onClose}>{t('common.close')}</Button>
+              <Button onClick={onClose}>{t('common.close')}</Button>
             </>
           ) : (
             <>
-              <Button variant="ghost" size="sm" onClick={onClose} disabled={submitting}>
+              <Button variant="ghost" onClick={onClose} disabled={submitting}>
                 {t('common.cancel')}
               </Button>
-              <Button size="sm" onClick={() => { void handleSubmit() }} disabled={!canSubmit}>
+              <Button onClick={() => { void handleSubmit() }} disabled={!canSubmit}>
                 {submitting && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" aria-hidden />}
                 {t('asrCorrection.submit')}
               </Button>

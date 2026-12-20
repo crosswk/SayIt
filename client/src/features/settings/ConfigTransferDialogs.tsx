@@ -38,7 +38,7 @@ function IconTile({ children, tone = 'default' }: { children: ReactNode; tone?: 
   const warning = tone === 'warning'
   return (
     <span
-      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${warning ? 'border-warning/25 bg-warning/10 text-warning' : 'border-border/70 bg-muted/60 text-foreground/70'
+      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${warning ? 'border-warning/25 bg-warning/10 text-warning' : 'border-divider bg-muted text-foreground/75'
         }`}
     >
       {children}
@@ -84,14 +84,14 @@ function DialogShell({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={`animate-fade-in-scale relative flex ${width} max-h-[82vh] flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl`}
+        className={`animate-fade-in-scale relative flex ${width} max-h-[82vh] flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl`}
         onClick={(event) => event.stopPropagation()}
       >
         <header className="shrink-0 px-6 pb-4 pt-5">
           <div className="flex items-start gap-3">
             {icon}
             <div className="min-w-0 flex-1 pt-0.5">
-              <h3 className="text-[15px] font-semibold leading-snug">{title}</h3>
+              <h3 className="text-md font-semibold leading-snug">{title}</h3>
               {description && (
                 <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{description}</p>
               )}
@@ -100,7 +100,7 @@ function DialogShell({
               type="button"
               onClick={onClose}
               aria-label={t('configTransfer.close')}
-              className="-mr-1.5 -mt-1 shrink-0 rounded-lg p-1.5 text-muted-foreground/50 transition-colors hover:bg-accent hover:text-foreground"
+              className="-mr-1.5 -mt-1 shrink-0 rounded-lg p-1.5 text-faint transition-colors hover:bg-accent hover:text-foreground"
             >
               <X className="h-4 w-4" />
             </button>
@@ -109,7 +109,7 @@ function DialogShell({
 
         <div className="custom-scrollbar min-h-0 flex-1 overflow-y-auto px-6 pb-5">{children}</div>
 
-        <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-border/70 bg-muted/20 px-6 py-3.5">
+        <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-divider bg-panel px-6 py-3.5">
           {footer}
         </footer>
       </div>
@@ -128,7 +128,7 @@ function SegmentedTabs<T extends string>({
   onChange: (next: T) => void
 }) {
   return (
-    <div className="flex gap-0.5 rounded-lg bg-muted/70 p-0.5">
+    <div className="flex gap-0.5 rounded-lg bg-muted p-0.5">
       {options.map((option) => {
         const active = value === option.value
         return (
@@ -152,7 +152,7 @@ function SegmentedTabs<T extends string>({
 /** 条目面板：一组同类条目共用一块面板 + 发丝分割线。 */
 function Panel({ children }: { children: ReactNode }) {
   return (
-    <div className="overflow-hidden rounded-xl border border-border/70 divide-y divide-border/60">{children}</div>
+    <div className="overflow-hidden rounded-xl border border-divider divide-y divide-divider">{children}</div>
   )
 }
 
@@ -182,7 +182,7 @@ function TextButton({ onClick, children }: { onClick: () => void; children: Reac
     <button
       type="button"
       onClick={onClick}
-      className="shrink-0 rounded text-xs text-muted-foreground/70 transition-colors hover:text-foreground"
+      className="shrink-0 rounded text-xs text-muted-foreground transition-colors hover:text-foreground"
     >
       {children}
     </button>
@@ -203,10 +203,10 @@ function InfoRow({
 }) {
   return (
     <div className="flex items-center gap-3 px-3.5 py-2.5">
-      <span className="shrink-0 text-muted-foreground/60">{icon}</span>
+      <span className="shrink-0 text-faint">{icon}</span>
       <span className="min-w-0 flex-1 truncate text-sm">{title}</span>
       {badge}
-      {meta && <span className="shrink-0 text-xs tabular-nums text-muted-foreground/80">{meta}</span>}
+      {meta && <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{meta}</span>}
     </div>
   )
 }
@@ -224,7 +224,7 @@ function ChoiceRow({
   meta?: string
 }) {
   return (
-    <label className="group flex cursor-pointer items-center gap-3 px-3.5 py-2.5 transition-colors hover:bg-muted/40">
+    <label className="group flex cursor-pointer items-center gap-3 px-3.5 py-2.5 transition-colors hover:bg-panel">
       <input
         type="checkbox"
         className="peer sr-only"
@@ -235,7 +235,7 @@ function ChoiceRow({
         aria-hidden="true"
         className={`flex h-[17px] w-[17px] shrink-0 items-center justify-center rounded-[5px] border transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-ring peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-card ${checked
           ? 'border-primary bg-primary text-primary-foreground'
-          : 'border-muted-foreground/30 group-hover:border-muted-foreground/60'
+          : 'border-faint group-hover:border-faint'
           }`}
       >
         {checked && <Check className="h-3 w-3" strokeWidth={3} />}
@@ -246,13 +246,13 @@ function ChoiceRow({
       >
         {title}
       </span>
-      {meta && <span className="shrink-0 text-xs tabular-nums text-muted-foreground/70">{meta}</span>}
+      {meta && <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{meta}</span>}
     </label>
   )
 }
 
 function EmptyRow({ children }: { children: ReactNode }) {
-  return <p className="px-3.5 py-3 text-xs text-muted-foreground/70">{children}</p>
+  return <p className="px-3.5 py-3 text-xs text-muted-foreground">{children}</p>
 }
 
 /** 警示条，只在真正需要提醒时出现。 */
@@ -267,7 +267,7 @@ function WarningNote({ children }: { children: ReactNode }) {
 
 function Badge({ children }: { children: ReactNode }) {
   return (
-    <span className="shrink-0 rounded-md bg-warning/10 px-1.5 py-0.5 text-[11px] font-medium text-warning">
+    <span className="shrink-0 rounded-md bg-warning/10 px-1.5 py-0.5 text-2xs font-medium text-warning">
       {children}
     </span>
   )
@@ -371,11 +371,10 @@ export function ConfigExportDialog({
                 : t('configTransfer.nothingSelected')}
       </p>
       <div className="flex shrink-0 gap-2">
-        <Button size="sm" variant="ghost" onClick={onClose}>
+        <Button variant="ghost" onClick={onClose}>
           {t('configTransfer.cancel')}
         </Button>
         <Button
-          size="sm"
           className="gap-1.5"
           onClick={isAll ? onExportAll : isFull ? () => onExport({ mode: 'full' }) : exportSelected}
           disabled={!isAll && !isFull && (loading || Boolean(loadError) || selectedCount === 0)}
@@ -416,7 +415,7 @@ export function ConfigExportDialog({
             <InfoRow icon={<History className="h-4 w-4" />} title={t('configTransfer.allDataHistory')} />
             <InfoRow icon={<AudioLines className="h-4 w-4" />} title={t('configTransfer.allDataAudio')} />
           </Panel>
-          <p className="px-0.5 text-xs leading-relaxed text-muted-foreground/70">
+          <p className="px-0.5 text-xs leading-relaxed text-muted-foreground">
             {t('configTransfer.allDataHint')}
           </p>
         </div>
@@ -455,7 +454,7 @@ export function ConfigExportDialog({
             />
           </Panel>
           <WarningNote>{t('configTransfer.keyWarning')}</WarningNote>
-          <p className="px-0.5 text-xs leading-relaxed text-muted-foreground/70">
+          <p className="px-0.5 text-xs leading-relaxed text-muted-foreground">
             {t('configTransfer.noHistory')}
           </p>
         </div>
@@ -546,7 +545,7 @@ export function ConfigExportDialog({
             </Panel>
           </section>
 
-          <p className="px-0.5 text-xs leading-relaxed text-muted-foreground/70">
+          <p className="px-0.5 text-xs leading-relaxed text-muted-foreground">
             {hasSelectable
               ? t('configTransfer.safeToShare')
               : t('configTransfer.nothingToShare')}
@@ -576,10 +575,10 @@ export function ConfigImportDialog({
     <>
       <p className="min-w-0 truncate text-xs text-muted-foreground">{t('configTransfer.restartAfterImport')}</p>
       <div className="flex shrink-0 gap-2">
-        <Button size="sm" variant="ghost" onClick={onClose}>
+        <Button variant="ghost" onClick={onClose}>
           {t('configTransfer.cancel')}
         </Button>
-        <Button size="sm" variant={isSelected ? 'default' : 'destructive'} onClick={onConfirm}>
+        <Button variant={isSelected ? 'default' : 'destructive'} onClick={onConfirm}>
           {isSelected ? t('configTransfer.confirmImport') : t('configTransfer.overwriteImport')}
         </Button>
       </div>
@@ -603,8 +602,8 @@ export function ConfigImportDialog({
       onClose={onClose}
       width="w-[500px]"
     >
-      <div className="flex items-center gap-2 rounded-xl border border-border/70 bg-muted/30 px-3.5 py-2.5">
-        <FileJson className="h-4 w-4 shrink-0 text-muted-foreground/60" />
+      <div className="flex items-center gap-2 rounded-xl border border-divider bg-panel px-3.5 py-2.5">
+        <FileJson className="h-4 w-4 shrink-0 text-faint" />
         <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={filePath}>
           {fileName}
         </span>
@@ -616,7 +615,7 @@ export function ConfigImportDialog({
             <div key={section.kind} className="flex items-center gap-3 px-3.5 py-2.5">
               <span className="min-w-0 flex-1 truncate text-sm">{sectionLabel(section.kind, t)}</span>
               {isSelected ? (
-                <span className="shrink-0 text-xs tabular-nums text-muted-foreground/80">
+                <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                   {t('configTransfer.changeSummary', {
                     added: section.added,
                     updated: section.updated,
@@ -624,7 +623,7 @@ export function ConfigImportDialog({
                   })}
                 </span>
               ) : (
-                <span className="shrink-0 text-xs text-muted-foreground/80">{t('configTransfer.willOverwrite')}</span>
+                <span className="shrink-0 text-xs text-muted-foreground">{t('configTransfer.willOverwrite')}</span>
               )}
             </div>
           ))}
@@ -679,18 +678,18 @@ export function FullImportConfirmDialog({
         <>
           <p className="min-w-0 truncate text-xs text-muted-foreground">{t('configTransfer.restartAfterImport')}</p>
           <div className="flex shrink-0 gap-2">
-            <Button size="sm" variant="ghost" onClick={onClose}>
+            <Button variant="ghost" onClick={onClose}>
               {t('configTransfer.cancel')}
             </Button>
-            <Button size="sm" variant="destructive" onClick={onConfirm}>
+            <Button variant="destructive" onClick={onConfirm}>
               {t('configTransfer.overwriteImport')}
             </Button>
           </div>
         </>
       }
     >
-      <div className="flex items-center gap-2 rounded-xl border border-border/70 bg-muted/30 px-3.5 py-2.5">
-        <Archive className="h-4 w-4 shrink-0 text-muted-foreground/60" />
+      <div className="flex items-center gap-2 rounded-xl border border-divider bg-panel px-3.5 py-2.5">
+        <Archive className="h-4 w-4 shrink-0 text-faint" />
         <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={filePath}>
           {fileName}
         </span>
@@ -707,11 +706,11 @@ export function ImportDoneDialog() {
   const t = useT()
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/60 p-6 backdrop-blur-sm">
-      <div className="animate-fade-in-scale w-[320px] rounded-2xl border border-border bg-card p-6 text-center shadow-2xl">
+      <div className="animate-fade-in-scale w-[320px] rounded-xl border border-border bg-card p-6 text-center shadow-2xl">
         <span className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-success/10">
           <Check className="h-5 w-5 text-success" strokeWidth={2.5} />
         </span>
-        <h3 className="mt-3 text-[15px] font-semibold">{t('configTransfer.importDone')}</h3>
+        <h3 className="mt-3 text-md font-semibold">{t('configTransfer.importDone')}</h3>
         <p className="mt-1.5 flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
           <Loader2 className="h-3 w-3 animate-spin" />
           {t('configTransfer.restarting')}

@@ -49,6 +49,11 @@
     --input-focus-ring: 0 0% 11%;
     --input-placeholder: 0 0% 64%;
 
+    /* 层级色 — 与 light.ts 保持一致 */
+    --faint-foreground: 0 0% 62%;
+    --divider: 0 0% 94.5%;
+    --panel: 0 0% 98%;
+
     /* 状态色。-strong 是画在页面底色上的文字色（白底 ≥4.5:1），
        不带后缀的是色块本体（圆点 / 进度条 / 10% 淡底）。见 src/themes/types.ts */
     --success: 142 76% 36%;

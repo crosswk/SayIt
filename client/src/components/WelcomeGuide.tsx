@@ -99,7 +99,7 @@ function KeyboardHint({ activeKeys, pressed }: { activeKeys: string[]; pressed?:
                   ? 'bg-foreground text-background font-bold shadow-lg ring-2 ring-foreground/30 scale-110'
                   : isActive
                     ? 'bg-primary text-primary-foreground font-semibold shadow-sm ring-2 ring-primary/30'
-                    : 'border border-border/60 bg-muted/30 text-muted-foreground'
+                    : 'border border-divider bg-panel text-muted-foreground'
                   }`}
                 style={{
                   width: isActive ? (key.w || 30) + 4 : key.w || 30,
@@ -144,7 +144,7 @@ function ReadyHint({ template, keyLabel }: { template: string; keyLabel: string 
   return (
     <>
       {before}
-      <span className="rounded border border-border bg-muted/50 px-1.5 py-0.5 font-medium text-foreground">{keyLabel}</span>
+      <span className="rounded border border-border bg-panel px-1.5 py-0.5 font-medium text-foreground">{keyLabel}</span>
       {after}
     </>
   )
@@ -349,7 +349,7 @@ export default function WelcomeGuide({ onComplete }: WelcomeGuideProps) {
             <img src={appIcon} alt="SayIt" className="mb-6 h-20 w-20 rounded-2xl" />
             <h1 className="text-3xl font-bold tracking-tight" style={{ fontFamily: "'Nunito', sans-serif", fontWeight: 800 }}>{t('welcome.title')}</h1>
             <p className="mt-3 text-base text-muted-foreground">{t('welcome.tagline')}</p>
-            <p className="mt-1.5 text-sm text-muted-foreground/70">{t('welcome.subtitle')}</p>
+            <p className="mt-1.5 text-sm text-muted-foreground">{t('welcome.subtitle')}</p>
           </div>
         )
 
@@ -360,9 +360,9 @@ export default function WelcomeGuide({ onComplete }: WelcomeGuideProps) {
             <h2 className="mb-5 text-center text-xl font-bold">{t('welcome.featuresTitle')}</h2>
             <div className="space-y-3">
               {[
-                { icon: Mic, title: t('welcome.feature.handsFree.title'), desc: t('welcome.feature.handsFree.desc'), color: 'text-blue-500 bg-blue-500/10' },
-                { icon: Sparkles, title: t('welcome.feature.ai.title'), desc: t('welcome.feature.ai.desc'), color: 'text-amber-500 bg-amber-500/10' },
-                { icon: Globe, title: t('welcome.feature.deploy.title'), desc: t('welcome.feature.deploy.desc'), color: 'text-emerald-500 bg-emerald-500/10' },
+                { icon: Mic, title: t('welcome.feature.handsFree.title'), desc: t('welcome.feature.handsFree.desc'), color: 'text-info-strong bg-info/10' },
+                { icon: Sparkles, title: t('welcome.feature.ai.title'), desc: t('welcome.feature.ai.desc'), color: 'text-warning-strong bg-warning/10' },
+                { icon: Globe, title: t('welcome.feature.deploy.title'), desc: t('welcome.feature.deploy.desc'), color: 'text-success-strong bg-success/10' },
               ].map(({ icon: Icon, title, desc, color }) => (
                 <Card key={title}>
                   <CardContent className="flex items-center gap-4 p-4">
@@ -410,7 +410,7 @@ export default function WelcomeGuide({ onComplete }: WelcomeGuideProps) {
                 className={`inline-flex items-center justify-center rounded-xl border-2 px-8 py-4 text-lg font-bold transition-all ${isPressing
                   ? 'border-foreground bg-foreground text-background scale-105 shadow-xl'
                   : keyConfirmed
-                    ? 'border-emerald-500 bg-emerald-500/10 text-emerald-600'
+                    ? 'border-success bg-success/10 text-success-strong'
                     : 'border-primary/40 bg-primary/5 text-primary animate-pulse'
                   }`}
               >
@@ -421,7 +421,7 @@ export default function WelcomeGuide({ onComplete }: WelcomeGuideProps) {
             {/* 键盘位置示意 */}
             {showKeyboardHint && (
               <div className="w-full rounded-xl border bg-card p-3">
-                <p className="mb-2 text-[11px] text-muted-foreground">{t('welcome.keyPosition')}</p>
+                <p className="mb-2 text-2xs text-muted-foreground">{t('welcome.keyPosition')}</p>
                 <KeyboardHint activeKeys={hintActiveKeys} pressed={isPressing} />
               </div>
             )}
@@ -431,7 +431,7 @@ export default function WelcomeGuide({ onComplete }: WelcomeGuideProps) {
               <p role="alert" className="mt-4 text-xs text-destructive">{captureError}</p>
             )}
             {!keyConfirmed && !captureError && (
-              <p className="mt-4 text-xs text-muted-foreground/60">
+              <p className="mt-4 text-xs text-faint">
                 {t(IS_MAC ? 'welcome.supportedKeysMac' : 'welcome.supportedKeys')}
               </p>
             )}
@@ -480,7 +480,7 @@ export default function WelcomeGuide({ onComplete }: WelcomeGuideProps) {
                     {serverOk === null ? (
                       <span className="text-xs text-muted-foreground">{t('common.checking')}</span>
                     ) : serverOk ? (
-                      <><CheckCircle2 className="h-4 w-4 text-emerald-500" /><span className="text-xs text-emerald-600">{t('welcome.connected')}</span></>
+                      <><CheckCircle2 className="h-4 w-4 text-success-strong" /><span className="text-xs text-success-strong">{t('welcome.connected')}</span></>
                     ) : (
                       <><AlertCircle className="h-4 w-4 text-destructive" /><span className="text-xs text-destructive">{t('welcome.notConnected')}</span></>
                     )}
@@ -504,7 +504,7 @@ export default function WelcomeGuide({ onComplete }: WelcomeGuideProps) {
                   placeholder={canTest
                     ? t('welcome.testPlaceholder', { key: hfLabel })
                     : t('welcome.testUnavailable')}
-                  className="w-full resize-none rounded-lg border border-input-border bg-input-bg p-3 text-sm leading-relaxed placeholder:text-muted-foreground/40 focus:border-input-focus-border focus:outline-none"
+                  className="w-full resize-none rounded-lg border border-input-border bg-input-bg p-3 text-sm leading-relaxed placeholder:text-faint focus:border-input-focus-border focus:outline-none"
                   rows={4}
                   readOnly={!canTest}
                 />
@@ -522,14 +522,14 @@ export default function WelcomeGuide({ onComplete }: WelcomeGuideProps) {
       case 'done':
         return (
           <div className="flex flex-col items-center text-center">
-            <div className="mb-6 flex h-16 w-16 items-center justify-center rounded-full bg-emerald-500/10">
-              <CheckCircle2 className="h-8 w-8 text-emerald-500" />
+            <div className="mb-6 flex h-16 w-16 items-center justify-center rounded-full bg-success/10">
+              <CheckCircle2 className="h-8 w-8 text-success-strong" />
             </div>
             <h2 className="text-xl font-bold">{t('welcome.readyTitle')}</h2>
             <p className="mt-3 text-sm text-muted-foreground">
               <ReadyHint template={t('welcome.readyHint')} keyLabel={hfLabel} />
             </p>
-            <p className="mt-1.5 text-xs text-muted-foreground/70">{t('welcome.readySubHint')}</p>
+            <p className="mt-1.5 text-xs text-muted-foreground">{t('welcome.readySubHint')}</p>
           </div>
         )
 

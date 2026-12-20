@@ -17,6 +17,8 @@ import {
 } from '@/services/contextAware'
 import { useT } from '@/i18n/useT'
 import ContextSelectionModelSetting from './ContextSelectionModelSetting'
+import { textareaClass } from '@/components/ui/input'
+import { buttonVariants } from '@/components/ui/button'
 
 export default function ContextAwareSection() {
   const t = useT()
@@ -107,7 +109,7 @@ export default function ContextAwareSection() {
               >
                 <Info
                   aria-label={t('settings.contextAware.infoAria')}
-                  className="h-3.5 w-3.5 shrink-0 cursor-help text-muted-foreground/50 transition-colors hover:text-muted-foreground"
+                  className="h-3.5 w-3.5 shrink-0 cursor-help text-faint transition-colors hover:text-muted-foreground"
                 />
               </Tooltip>
             </div>
@@ -163,7 +165,7 @@ export default function ContextAwareSection() {
             aria-label={t('settings.contextAware.promptEditorAria')}
             spellCheck={false}
             rows={14}
-            className="mt-4 w-full resize-y rounded-md border border-input-border bg-input-bg px-3 py-2 text-xs leading-normal"
+            className={textareaClass('default', 'mt-4')}
           />
           <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
             <button
@@ -180,7 +182,7 @@ export default function ContextAwareSection() {
                 type="button"
                 onClick={() => setPromptOpen(false)}
                 disabled={promptSaving}
-                className="rounded-md border px-3 py-1 text-xs transition-colors hover:bg-accent disabled:opacity-50"
+                className={buttonVariants({ variant: 'outline', size: 'xs' })}
               >
                 {t('common.cancel')}
               </button>
@@ -188,7 +190,7 @@ export default function ContextAwareSection() {
                 type="button"
                 onClick={() => void savePrompt()}
                 disabled={promptSaving || !promptDraft.trim()}
-                className="rounded-md bg-primary px-3 py-1 text-xs text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
+                className={buttonVariants({ size: 'xs' })}
               >
                 {promptSaving ? t('settings.contextAware.savingPrompt') : t('common.save')}
               </button>

@@ -43,7 +43,7 @@ function ShortcutLabel({ label, help }: { label: string; help: string }) {
       <Tooltip variant="light" content={help}>
         <Info
           aria-label={t('settings.helpAria', { label })}
-          className="h-3.5 w-3.5 shrink-0 cursor-help text-muted-foreground/50 transition-colors hover:text-muted-foreground"
+          className="h-3.5 w-3.5 shrink-0 cursor-help text-faint transition-colors hover:text-muted-foreground"
         />
       </Tooltip>
     </span>
@@ -215,28 +215,6 @@ export default function GeneralSettingsPage() {
 
   return (
     <SettingsPage title={t('settingsNav.general')}>
-      {/* 麦克风排在最前（用户 2026-12 定）：它是录音链路的入口，选错设备什么都录不到。 */}
-      <SettingsGroup icon={Mic} title={t('settings.groups.recording')}>
-        <MicrophoneSection mics={mics} selectedMic={selectedMic} testing={testing} volumeLevel={volumeLevel}
-          virtualDefaultNote={!selectedMic && micPlan?.reason === 'virtual_avoided'
-            ? t('mic.virtualDefaultNote', { virtual: micPlan.avoidedName, device: micPlan.chosenName })
-            : ''}
-          autoDeviceName={!selectedMic && micPlan?.reason === 'virtual_avoided' ? micPlan.chosenName : ''}
-          onCanvasRef={(node) => { canvasRef.current = node }} onMicChange={handleMicChange} onTestMic={testMic} errorMessage={micError} />
-        <SettingsRow
-          titleId="ready-sound-label"
-          title={t('settings.prefs.readySound')}
-          description={t('settings.prefs.readySoundDesc')}
-          control={<Switch checked={readySoundEnabled} onChange={() => void toggleReadySound()} labelledBy="ready-sound-label" noAnimation={!animate} hidden={!ready} />}
-        />
-        <SettingsRow
-          titleId="mute-system-audio-label"
-          title={t('settings.prefs.muteSystemAudio')}
-          description={t('settings.prefs.muteSystemAudioDesc')}
-          control={<Switch checked={muteSystemAudio} onChange={() => void toggleMuteSystemAudio()} labelledBy="mute-system-audio-label" noAnimation={!animate} hidden={!ready} />}
-        />
-      </SettingsGroup>
-
       {/* macOS：辅助功能 / 麦克风授权。没有它们热键和插字都用不了，所以排在前面 */}
       {IS_MAC && (
         <SettingsGroup icon={ShieldCheck} title={t('settings.macPermissions.title')}>
@@ -266,6 +244,28 @@ export default function GeneralSettingsPage() {
         {/* 语音翻译 / 随便问：设了快捷键就是开启，没设时是「添加快捷键」的空位。
             「AI 整理快捷键」0.2.8 去掉了（用户 2026-12 定）：标题栏和托盘里都有开关，Rust 启动时清掉存量值（main.rs） */}
         <VoiceActionsSection />
+      </SettingsGroup>
+
+      {/* 录音排在快捷键后面（用户 2026-12-19 改的；之前定过麦克风排最前）：快捷键是每天都要看的，麦克风一般选一次就不动了。 */}
+      <SettingsGroup icon={Mic} title={t('settings.groups.recording')}>
+        <MicrophoneSection mics={mics} selectedMic={selectedMic} testing={testing} volumeLevel={volumeLevel}
+          virtualDefaultNote={!selectedMic && micPlan?.reason === 'virtual_avoided'
+            ? t('mic.virtualDefaultNote', { virtual: micPlan.avoidedName, device: micPlan.chosenName })
+            : ''}
+          autoDeviceName={!selectedMic && micPlan?.reason === 'virtual_avoided' ? micPlan.chosenName : ''}
+          onCanvasRef={(node) => { canvasRef.current = node }} onMicChange={handleMicChange} onTestMic={testMic} errorMessage={micError} />
+        <SettingsRow
+          titleId="ready-sound-label"
+          title={t('settings.prefs.readySound')}
+          description={t('settings.prefs.readySoundDesc')}
+          control={<Switch checked={readySoundEnabled} onChange={() => void toggleReadySound()} labelledBy="ready-sound-label" noAnimation={!animate} hidden={!ready} />}
+        />
+        <SettingsRow
+          titleId="mute-system-audio-label"
+          title={t('settings.prefs.muteSystemAudio')}
+          description={t('settings.prefs.muteSystemAudioDesc')}
+          control={<Switch checked={muteSystemAudio} onChange={() => void toggleMuteSystemAudio()} labelledBy="mute-system-audio-label" noAnimation={!animate} hidden={!ready} />}
+        />
       </SettingsGroup>
 
       <SettingsGroup icon={ClipboardPaste} title={t('settings.groups.insert')}>

@@ -12,8 +12,8 @@ export type MicVolumeLevel = 'idle' | 'silent' | 'low' | 'normal'
 const VOLUME_CONFIG: Record<MicVolumeLevel, { labelKey: TranslationKey | null; color: string; descKey: TranslationKey | null }> = {
   idle: { labelKey: null, color: '', descKey: null },
   silent: { labelKey: 'mic.level.silent', color: 'text-destructive', descKey: 'mic.level.silentDesc' },
-  low: { labelKey: 'mic.level.low', color: 'text-amber-500', descKey: 'mic.level.lowDesc' },
-  normal: { labelKey: 'mic.level.normal', color: 'text-emerald-500', descKey: 'mic.level.normalDesc' },
+  low: { labelKey: 'mic.level.low', color: 'text-warning-strong', descKey: 'mic.level.lowDesc' },
+  normal: { labelKey: 'mic.level.normal', color: 'text-success-strong', descKey: 'mic.level.normalDesc' },
 }
 
 /**
@@ -68,32 +68,37 @@ export default function MicrophoneSection({
   const vol = VOLUME_CONFIG[volumeLevel]
 
   return (
-    <div className="py-3">
-      <div className="flex items-center gap-2">
-        <p id="mic-section-heading" className="text-sm font-medium">{t('mic.title')}</p>
-      </div>
-      <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-        {virtualDefaultNote || t('mic.desc')}
-      </p>
-      <div className="mt-3 flex items-center gap-2">
-        {/* 读屏的名字由 labelledBy 指向这一行的标题 */}
-        <Select
-          size="sm"
-          value={selectedMic}
-          onChange={onMicChange}
-          options={micOptions}
-          labelledBy="mic-section-heading"
-          className="min-w-0 flex-1"
-        />
-        <Button variant="outline" size="sm" onClick={onTestMic} disabled={testing} className="h-8 shrink-0 gap-1.5 px-3 text-xs">
-          <Mic className="h-3.5 w-3.5" aria-hidden />
-          {testing ? t('mic.testing') : t('mic.test')}
-        </Button>
+    // 标准的一行：名称和说明在左，下拉框和「测试麦克风」在右（用户 2026-12-20 在对比页上选的方案 B）。
+    // 原来下拉框单独占一整行，和这一页别的行排法不一样。下拉框比别的行宽（260px）：设备名普遍很长，
+    // 放不下的截断，列表里和悬停提示能看到全名。
+    <div className="py-3.5">
+      <div className="flex items-center justify-between gap-6">
+        <div className="min-w-0 flex-1">
+          <p id="mic-section-heading" className="text-sm font-medium leading-5">{t('mic.title')}</p>
+          <p className="mt-1 text-note text-muted-foreground">
+            {virtualDefaultNote || t('mic.desc')}
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          {/* 读屏的名字由 labelledBy 指向这一行的标题 */}
+          <Select
+            value={selectedMic}
+            onChange={onMicChange}
+            options={micOptions}
+            labelledBy="mic-section-heading"
+            menuAlign="end"
+            className="w-[260px] max-w-[36vw]"
+          />
+          <Button variant="outline" onClick={onTestMic} disabled={testing} className="shrink-0">
+            <Mic className="h-3.5 w-3.5" aria-hidden />
+            {testing ? t('mic.testing') : t('mic.test')}
+          </Button>
+        </div>
       </div>
 
       {testing && (
         // 波形和结果居中排在一条里（以前就是居中的；左对齐时整条右半边是空的，用户 2026-12 指出）
-        <div className="mt-3 flex flex-col items-center gap-1.5 rounded-lg bg-muted/50 px-3 py-2.5">
+        <div className="mt-3 flex flex-col items-center gap-1.5 rounded-lg bg-panel px-3 py-2.5">
           {/* 波形是固定 24 根条（waveform.ts），画布拉宽只会把条拉变形，所以保持原尺寸 */}
           <canvas
             ref={onCanvasRef}

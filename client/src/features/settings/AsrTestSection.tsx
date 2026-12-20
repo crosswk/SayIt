@@ -213,14 +213,13 @@ export default function AsrTestSection({ workMode }: { workMode: WorkMode }) {
         description={t('asrTest.desc')}
         control={(
           <div className="flex items-center gap-2">
-            <Button size="sm" variant="outline" className="h-7 gap-1.5 px-2.5 text-xs" onClick={() => void handlePlay()}>
+            <Button size="sm" variant="outline" onClick={() => void handlePlay()}>
               {playing ? <Pause className="h-3.5 w-3.5" aria-hidden /> : <Play className="h-3.5 w-3.5" aria-hidden />}
               {playing ? t('asrTest.pause') : t('asrTest.play')}
             </Button>
             <Button
               size="sm"
               variant="outline"
-              className="h-7 px-2.5 text-xs"
               onClick={() => void handleTest()}
               disabled={testing || draftDirty}
             >
@@ -246,7 +245,7 @@ export default function AsrTestSection({ workMode }: { workMode: WorkMode }) {
           )}
 
           {result && (
-            <div className="rounded-lg border border-border bg-muted/30 p-3">
+            <div className="rounded-lg border border-border bg-panel p-3">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                 <span className="rounded bg-primary/10 px-2 py-0.5 text-primary">
                   {t(result.mode === 'local' ? 'asrTest.modeLocal' : result.mode === 'cloud_api' ? 'asrTest.modeCloudApi' : 'asrTest.modeServer')}

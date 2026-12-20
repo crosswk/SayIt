@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react'
-import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Github, Loader2, CheckCircle } from 'lucide-react'
 import { open as shellOpen } from '@tauri-apps/plugin-shell'
@@ -8,6 +7,7 @@ import { RELEASE_HIGHLIGHTS } from '@/features/update/releaseHighlights'
 import appIcon from '@/assets/icon-128.png'
 import { getLocale, t } from '@/i18n'
 import { useT } from '@/i18n/useT'
+import { PageHeader } from '@/components/ui/page-header'
 
 const currentVersion = __APP_VERSION__
 
@@ -54,26 +54,27 @@ export default function About() {
 
   return (
     <div className="mx-auto max-w-4xl">
-      <h1 className="mb-7 text-2xl font-semibold">{t('about.title')}</h1>
+      <PageHeader title={t('about.title')} />
 
-      <Card>
-        <CardContent className="p-6">
+      {/* 不套卡片：品牌、更新、本次更新三段，用分割线隔开（和设置页同一种画法） */}
+      <div>
+        <div>
           {/* 品牌 */}
           <div className="flex items-center gap-4">
-            <img src={appIcon} alt="SayIt" className="h-16 w-16 rounded-2xl" />
+            <img src={appIcon} alt="SayIt" className="h-16 w-16 rounded-xl" />
             <div>
               <h2 className="text-2xl font-semibold tracking-tight" style={{ fontFamily: "'Nunito', sans-serif", fontWeight: 800 }}>
                 SayIt
               </h2>
               <p className="text-sm text-muted-foreground">{t('about.tagline')}</p>
-              <p className="mt-0.5 text-xs text-muted-foreground/60">by Liu Qianglong & Claude</p>
+              <p className="mt-0.5 text-xs text-faint">by Liu Qianglong & Claude</p>
               <div className="mt-1.5 flex items-center gap-2">
                 {/* 版本号做成和右边 GitHub 图标同一种药丸按钮：点开 releases 页，
                     想看历史版本或某一版改了什么的人第一反应就是点这里的版本号。 */}
                 <button
                   type="button"
                   onClick={() => void shellOpen(RELEASES_URL)}
-                  className="flex h-6 items-center rounded-full bg-muted/50 px-2.5 text-xs text-muted-foreground transition-colors hover:bg-foreground/15 hover:text-foreground"
+                  className="flex h-6 items-center rounded-full bg-panel px-2.5 text-xs text-muted-foreground transition-colors hover:bg-foreground/15 hover:text-foreground"
                   title={t('about.viewReleases')}
                   aria-label={t('about.viewReleases')}
                 >
@@ -82,7 +83,7 @@ export default function About() {
                 <button
                   type="button"
                   onClick={() => void shellOpen(REPO_URL)}
-                  className="flex h-6 w-6 items-center justify-center rounded-full bg-muted/50 text-muted-foreground transition-colors hover:bg-foreground/15 hover:text-foreground"
+                  className="flex h-6 w-6 items-center justify-center rounded-full bg-panel text-muted-foreground transition-colors hover:bg-foreground/15 hover:text-foreground"
                   title="GitHub"
                   aria-label="GitHub"
                 >
@@ -93,26 +94,26 @@ export default function About() {
           </div>
 
           {/* 更新 */}
-          <div className="mt-5 border-t border-border/60 pt-5">
+          <div className="mt-6 border-t border-divider pt-5">
             {/* 标题和状态放在左列、按钮在右，和设置页的行一个结构。原来标题单独占一行、按钮在下一行靠右，
                 状态还没回来时中间空一大块（2026-12 排查时发现） */}
             <div className="flex items-center justify-between gap-4">
               <div className="min-w-0 space-y-0.5">
-                <h3 className="text-sm font-medium">{t('about.updateSection')}</h3>
+                <h3 className="text-sm font-semibold">{t('about.updateSection')}</h3>
                 {updateStatusText && (
                   <p className={`text-xs ${hasUpdate || ready ? 'text-primary font-medium' : 'text-muted-foreground'}`}>
                     {updateStatusText}
                   </p>
                 )}
                 {error && (
-                  <p className="text-xs text-red-500">{error}</p>
+                  <p className="text-xs text-destructive-strong">{error}</p>
                 )}
                 {/* 待安装时补一句"不装也会装上"：用户在这一页才有机会知道退出兜底那条路 */}
                 {ready && (
-                  <p className="text-xs text-muted-foreground/60">{t('about.readyHint')}</p>
+                  <p className="text-xs text-faint">{t('about.readyHint')}</p>
                 )}
                 {checkedAt && (
-                  <p className="text-xs text-muted-foreground/60">{t('about.lastChecked', { time: formatTimestamp(checkedAt) })}</p>
+                  <p className="text-xs text-faint">{t('about.lastChecked', { time: formatTimestamp(checkedAt) })}</p>
                 )}
               </div>
               <div className="flex items-center gap-2">
@@ -120,7 +121,7 @@ export default function About() {
                     看完状态说明之后才按下这个按钮的，「立即安装」四个字本身就是确认。
                     上方 about.readyHint 已经说过"不装的话关闭应用时也会自动完成"。 */}
                 {ready && (
-                  <Button size="sm" onClick={() => void installPendingUpdate()}>
+                  <Button onClick={() => void installPendingUpdate()}>
                     <CheckCircle className="mr-1.5 h-3.5 w-3.5" aria-hidden />
                     {t('about.installNow')}
                   </Button>
@@ -128,19 +129,19 @@ export default function About() {
                 {/* 下载中。没有单独的「下载更新」按钮了：发现新版就自动下载，
                     下载失败时按「检查更新」会重来一遍。 */}
                 {downloading && (
-                  <Button size="sm" disabled>
+                  <Button disabled>
                     <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
                     {t('about.downloadingShort')}
                   </Button>
                 )}
                 {installing && (
-                  <Button size="sm" disabled>
+                  <Button disabled>
                     <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
                     {t('about.installingShort')}
                   </Button>
                 )}
                 {!downloading && !installing && !ready && (
-                  <Button variant="outline" size="sm" onClick={() => void checkForUpdateNow()} disabled={checking}>
+                  <Button variant="outline" onClick={() => void checkForUpdateNow()} disabled={checking}>
                     {checking ? t('about.checkingShort') : t('about.checkUpdate')}
                   </Button>
                 )}
@@ -150,20 +151,20 @@ export default function About() {
 
           {/* 本次更新 */}
           {RELEASE_HIGHLIGHTS.version === currentVersion && RELEASE_HIGHLIGHTS.items.length > 0 && (
-            <div className="mt-6">
-              <h3 className="mb-3 text-sm font-medium">{t('about.releaseNotes', { version: RELEASE_HIGHLIGHTS.version })}</h3>
+            <div className="mt-5 border-t border-divider pt-5">
+              <h3 className="mb-3 text-sm font-semibold">{t('about.releaseNotes', { version: RELEASE_HIGHLIGHTS.version })}</h3>
               <ul className="space-y-1.5">
                 {RELEASE_HIGHLIGHTS.items.map((item, index) => (
-                  <li key={index} className="flex gap-2 text-sm text-muted-foreground">
-                    <span className="mt-2 h-1 w-1 shrink-0 rounded-full bg-muted-foreground/50" />
+                  <li key={index} className="flex gap-2 text-xs leading-relaxed text-muted-foreground">
+                    <span className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-faint" />
                     <span>{item}</span>
                   </li>
                 ))}
               </ul>
             </div>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </div>
     </div>
   )
 }

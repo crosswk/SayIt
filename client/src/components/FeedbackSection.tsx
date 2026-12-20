@@ -77,19 +77,20 @@ export default function FeedbackSection() {
 
   return (
     <div>
-      <h2 className="mb-3 text-lg font-semibold">{t('feedback.title')}</h2>
+      {/* 和别的分组标题一个样（灰色、不加粗）。原来是黑色粗体，全应用只有这一个 */}
+      <h2 className="mb-3 text-base font-medium text-muted-foreground">{t('feedback.title')}</h2>
 
       <div className="rounded-xl border border-border p-4">
         {/* 转录引用块 — 可删除 */}
         {showTranscript && lastTranscript && (
           <div className="relative mb-3">
-            <div className="rounded-lg bg-muted/70 px-3 py-2 pr-8">
+            <div className="rounded-lg bg-muted px-3 py-2 pr-8">
               <p className="text-sm text-muted-foreground">{t('feedback.lastTranscript')}</p>
-              <p className="mt-1 truncate border-l-2 border-muted-foreground/30 pl-2 text-sm text-muted-foreground/70">{lastTranscript}</p>
+              <p className="mt-1 truncate border-l-2 border-faint pl-2 text-sm text-muted-foreground">{lastTranscript}</p>
             </div>
             <button
               onClick={() => setShowTranscript(false)}
-              className="absolute right-2 top-2 rounded p-0.5 text-muted-foreground/50 transition-colors hover:text-muted-foreground"
+              className="absolute right-2 top-2 rounded p-0.5 text-faint transition-colors hover:text-muted-foreground"
               aria-label={t('feedback.removeTranscript')}
             >
               <X className="h-3.5 w-3.5" />
@@ -109,7 +110,7 @@ export default function FeedbackSection() {
           placeholder={t('feedback.placeholder')}
           rows={1}
           maxLength={1000}
-          className="w-full resize-none border-0 bg-transparent p-0 text-sm outline-none placeholder:text-muted-foreground/50"
+          className="w-full resize-none border-0 bg-transparent p-0 text-sm outline-none placeholder:text-faint"
           style={{ fieldSizing: 'content' as never, minHeight: '1.5rem', maxHeight: '6rem' }}
         />
 
@@ -118,7 +119,7 @@ export default function FeedbackSection() {
           <div className="min-h-[1.25rem] flex-1 text-xs leading-relaxed">
             {submitted ? (
               <p className="text-muted-foreground">
-                <span className="text-green-600 dark:text-green-400">{t('feedback.sent')}</span>
+                <span className="text-success-strong">{t('feedback.sent')}</span>
                 {t('feedback.sentAfter')}{' '}
                 <button
                   onClick={handleOpenFeedbackPage}
@@ -131,7 +132,7 @@ export default function FeedbackSection() {
               </p>
             ) : (
               message && (
-                <p className={message.ok ? 'text-green-600 dark:text-green-400' : 'text-destructive'}>
+                <p className={message.ok ? 'text-success-strong' : 'text-destructive'}>
                   {message.text}
                 </p>
               )

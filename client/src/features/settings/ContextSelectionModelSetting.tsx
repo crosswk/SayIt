@@ -87,7 +87,7 @@ export default function ContextSelectionModelSetting() {
   // 和卡片标题那一行同一个结构：左边名称 + 一行说明，右边控件。下拉框固定窄宽度，
   // 列表右对齐往左展开（menuAlign="end"），长模型名不会把控件撑宽。
   return (
-    <div className="mt-4 border-t border-border/60 pt-4">
+    <div className="mt-4 border-t border-divider pt-4">
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
         <div className="min-w-0 flex-[1_1_16rem]">
           <p id="context-selection-ai-label" className="text-sm text-foreground">

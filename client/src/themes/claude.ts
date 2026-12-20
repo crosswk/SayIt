@@ -56,6 +56,12 @@ const claude: ThemeDefinition = {
     '--input-focus-ring': '22 85% 38%',
     '--input-placeholder': '25 6% 62%',
 
+    // 层级色（规范见 .kiro/design/app-ui.md）：弱文字只用于占位符、禁用、装饰性图标；
+    // 分割线比控件边框淡一档；panel 是浅灰面板的底色
+    '--faint-foreground': '28 8% 66%',
+    '--divider': '38 20% 89%',
+    '--panel': '38 26% 94%',
+
     // 状态色（-strong 为米白底上达标的文字色，色相向暖侧靠，与主题一致）
     '--success': '142 76% 36%',
     '--success-foreground': '0 0% 100%',

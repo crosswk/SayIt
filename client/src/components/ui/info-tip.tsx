@@ -14,18 +14,8 @@ export function InfoTip({ content, label }: { content: ReactNode; label: string 
     <Tooltip variant="light" content={content}>
       <Info
         aria-label={t('settings.helpAria', { label })}
-        className="h-3.5 w-3.5 shrink-0 cursor-help text-muted-foreground/50 transition-colors hover:text-muted-foreground"
+        className="h-3.5 w-3.5 shrink-0 cursor-help text-faint transition-colors hover:text-muted-foreground"
       />
     </Tooltip>
-  )
-}
-
-/** 页面大标题。原来标题下面都跟一句副标题，现在副标题收进 ⓘ。 */
-export function PageTitle({ title, info }: { title: string; info?: ReactNode }) {
-  return (
-    <div className="mb-7 flex items-center gap-2">
-      <h1 className="text-2xl font-semibold">{title}</h1>
-      {info && <InfoTip content={info} label={title} />}
-    </div>
   )
 }

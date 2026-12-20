@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronUp, Trash2, Crosshair } from 'lucide-react'
 import * as bridge from '@/services/bridge'
-import { Button } from '@/components/ui/button'
-import { SettingsPanel, SettingsRow } from './SettingsLayout'
+import { Button, buttonVariants } from '@/components/ui/button'
+import { SettingsRow } from './SettingsLayout'
 import { Select } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { useSortable, DragHandle } from '@/components/ui/sortable'
@@ -14,6 +14,7 @@ import { useT } from '@/i18n/useT'
 import { appPromptRuleDisplayName, promptPresetDisplayName } from '@/i18n/displayNames'
 import { InfoTip } from '@/components/ui/info-tip'
 import { IS_MAC } from '@/lib/platform'
+import { inputClass, textareaClass } from '@/components/ui/input'
 
 /**
  * 「检测当前应用」的倒计时秒数。
@@ -226,7 +227,8 @@ export default function AppPromptRulesSection({
   // 这一块比整页其余部分加起来还长（用户 2026-12 嫌 AI 整理页太复杂）。点「管理规则」才展开列表。
   return (
     <div className="space-y-3">
-      <SettingsPanel>
+      {/* 外面的 SettingsGroup 已经画了标题下那条线，这里不再套 SettingsPanel（套了就是两条线） */}
+      <div>
         <SettingsRow
           title={(
             <span className="inline-flex items-center gap-1.5">
@@ -245,7 +247,7 @@ export default function AppPromptRulesSection({
           )}
           description={t('appPrompt.shortDesc')}
           control={(
-            <Button variant="outline" size="sm" className="h-7 px-2.5 text-xs" aria-expanded={managing} onClick={() => setManaging(!managing)}>
+            <Button variant="outline" size="xs" aria-expanded={managing} onClick={() => setManaging(!managing)}>
               {managing ? t('aiPage.rulesDone') : t('aiPage.manageRules')}
             </Button>
           )}
@@ -254,7 +256,7 @@ export default function AppPromptRulesSection({
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="mr-0.5 text-xs text-muted-foreground">{t('aiPage.rulesOn')}</span>
               {enabledRules.map((rule) => (
-                <span key={rule.id} className="rounded-full border border-border bg-muted/40 px-2.5 py-0.5 text-xs">
+                <span key={rule.id} className="rounded-full border border-border bg-panel px-2.5 py-0.5 text-xs">
                   {appPromptRuleDisplayName(rule)}
                 </span>
               ))}
@@ -263,7 +265,7 @@ export default function AppPromptRulesSection({
             <p className="text-xs text-muted-foreground">{t('aiPage.rulesNone')}</p>
           )}
         </SettingsRow>
-      </SettingsPanel>
+      </div>
 
       {managing && (
         <div className="space-y-3">
@@ -288,7 +290,7 @@ export default function AppPromptRulesSection({
                       value={newRule.name}
                       onChange={(event) => setNewRule({ ...newRule, name: event.target.value })}
                       placeholder={t('appPrompt.appNamePlaceholder')}
-                      className="w-full rounded-md border border-input-border bg-input-bg px-3 py-1.5 text-sm"
+                      className={inputClass()}
                     />
                   </div>
                   <div className="space-y-1.5">
@@ -298,10 +300,9 @@ export default function AppPromptRulesSection({
                         value={newRule.processName}
                         onChange={(event) => setNewRule({ ...newRule, processName: event.target.value })}
                         placeholder={t(IS_MAC ? 'appPrompt.processPlaceholderMac' : 'appPrompt.processPlaceholder')}
-                        className="w-0 flex-1 rounded-md border border-input-border bg-input-bg px-3 py-1.5 text-sm"
+                        className={inputClass('w-0 flex-1')}
                       />
                       <Button
-                        size="sm"
                         variant="outline"
                         className="shrink-0 gap-1.5"
                         disabled={countdown > 0}
@@ -345,7 +346,7 @@ export default function AppPromptRulesSection({
                     value={newRule.promptAppend}
                     onChange={(event) => setNewRule({ ...newRule, promptAppend: event.target.value })}
                     rows={2}
-                    className="w-full resize-none rounded-md border border-input-border bg-input-bg px-3 py-2 text-xs leading-normal"
+                    className={textareaClass('default', 'resize-none')}
                     placeholder={t('appPrompt.appendPlaceholderNew')}
                   />
                 </div>
@@ -353,14 +354,14 @@ export default function AppPromptRulesSection({
                 <div className="flex justify-end gap-2">
                   <button
                     onClick={() => { setNewRule(null); setDetectHint(null) }}
-                    className="rounded-md border bg-card px-3 py-1.5 text-xs transition-colors hover:bg-accent"
+                    className={buttonVariants({ variant: 'outline', size: 'xs' })}
                   >
                     {t('appPrompt.cancel')}
                   </button>
                   <button
                     disabled={!newRule.name.trim() || !newRule.processName.trim()}
                     onClick={() => void handleCreate()}
-                    className="rounded-md bg-primary px-3 py-1.5 text-xs text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
+                    className={buttonVariants({ size: 'xs' })}
                   >
                     {t('appPrompt.add')}
                   </button>
@@ -383,7 +384,7 @@ export default function AppPromptRulesSection({
                 >
                   {/* 标题栏 */}
                   <div
-                    className="flex cursor-pointer items-center justify-between gap-4 rounded-t-lg bg-muted/30 px-4 py-2.5"
+                    className="flex cursor-pointer items-center justify-between gap-4 rounded-t-lg bg-panel px-4 py-2.5"
                     onClick={() => toggleExpanded(rule.id)}
                   >
                     <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -402,8 +403,8 @@ export default function AppPromptRulesSection({
                       </div>
 
                       <p className="text-sm font-medium">{appPromptRuleDisplayName(rule)}</p>
-                      <span className="rounded border px-1.5 py-0.5 text-xs text-muted-foreground/50">{rule.builtin ? t('appPrompt.builtin') : t('appPrompt.custom')}</span>
-                      <p className="ml-1 truncate text-xs text-muted-foreground/50">{formatMatcher(rule, t)}</p>
+                      <span className="rounded border px-1.5 py-0.5 text-xs text-faint">{rule.builtin ? t('appPrompt.builtin') : t('appPrompt.custom')}</span>
+                      <p className="ml-1 truncate text-xs text-faint">{formatMatcher(rule, t)}</p>
                     </div>
 
                     <div onClick={(e) => e.stopPropagation()}>
@@ -431,7 +432,7 @@ export default function AppPromptRulesSection({
                                 })
                               }}
                               placeholder={t(IS_MAC ? 'appPrompt.processPlaceholderMac' : 'appPrompt.processPlaceholder')}
-                              className="w-full rounded-md border border-input-border bg-input-bg px-3 py-1.5 text-sm"
+                              className={inputClass()}
                             />
                           </div>
                         )}
@@ -451,7 +452,7 @@ export default function AppPromptRulesSection({
                             value={draft.promptAppend}
                             onChange={(event) => updateDraft(rule.id, { promptAppend: event.target.value })}
                             rows={1}
-                            className="w-full resize-none rounded-md border border-input-border bg-input-bg px-3 py-2 text-xs leading-normal"
+                            className={textareaClass('default', 'resize-none')}
                             style={{ fieldSizing: 'content' as never, minHeight: '2.25rem', maxHeight: '7rem' }}
                             placeholder={t('appPrompt.appendPlaceholder')}
                           />
@@ -461,7 +462,7 @@ export default function AppPromptRulesSection({
                           {rule.builtin ? (
                             <button
                               onClick={() => void onResetRule(rule.id)}
-                              className="rounded-md border bg-card px-3 py-1.5 text-xs transition-colors hover:bg-accent"
+                              className={buttonVariants({ variant: 'outline', size: 'xs' })}
                             >
                               {t('appPrompt.restoreDefault')}
                             </button>
@@ -469,7 +470,7 @@ export default function AppPromptRulesSection({
                             <>
                               <button
                                 onClick={() => setDeletingId(null)}
-                                className="rounded-md border bg-card px-3 py-1.5 text-xs transition-colors hover:bg-accent"
+                                className={buttonVariants({ variant: 'outline', size: 'xs' })}
                               >
                                 {t('appPrompt.cancel')}
                               </button>
@@ -492,7 +493,7 @@ export default function AppPromptRulesSection({
                           <button
                             disabled={!dirty || savingId === rule.id}
                             onClick={() => void handleSave(rule.id)}
-                            className="rounded-md bg-primary px-3 py-1.5 text-xs text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
+                            className={buttonVariants({ size: 'xs' })}
                           >
                             {savingId === rule.id ? t('appPrompt.saving') : t('appPrompt.saveRule')}
                           </button>

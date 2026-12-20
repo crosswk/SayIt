@@ -56,6 +56,12 @@ const tealDark: ThemeDefinition = {
     '--input-focus-ring': '174 65% 47%',
     '--input-placeholder': '170 3% 40%',
 
+    // 层级色（规范见 .kiro/design/app-ui.md）：弱文字只用于占位符、禁用、装饰性图标；
+    // 分割线比控件边框淡一档；panel 是浅灰面板的底色
+    '--faint-foreground': '170 3% 42%',
+    '--divider': '180 4% 16.5%',
+    '--panel': '180 4% 12.5%',
+
     // 状态色（暗底，-strong 略提亮，见 types.ts）
     '--success': '160 45% 52%',
     '--success-foreground': '0 0% 100%',

@@ -56,6 +56,12 @@ const light: ThemeDefinition = {
     '--input-focus-ring': '0 0% 11%',
     '--input-placeholder': '0 0% 64%',
 
+    // 层级色（规范见 .kiro/design/app-ui.md）：弱文字只用于占位符、禁用、装饰性图标；
+    // 分割线比控件边框淡一档；panel 是浅灰面板的底色
+    '--faint-foreground': '0 0% 62%',
+    '--divider': '0 0% 94.5%',
+    '--panel': '0 0% 98%',
+
     // 状态色（-strong 为白底上达标的文字色，见 types.ts 的说明）
     '--success': '142 76% 36%',
     '--success-foreground': '0 0% 100%',

@@ -13,7 +13,7 @@ export function AudioProgressBar({ playback, className = '' }: { playback: Recor
 
   return (
     <div className={`flex items-center gap-2 ${className}`}>
-      <span className="w-[72px] shrink-0 text-[11px] tabular-nums text-muted-foreground">
+      <span className="w-[72px] shrink-0 text-2xs tabular-nums text-muted-foreground">
         {formatElapsed(currentTime)} / {formatElapsed(duration)}
       </span>
       <div className="relative h-3 min-w-0 flex-1 overflow-visible">
@@ -39,7 +39,7 @@ export function AudioProgressBar({ playback, className = '' }: { playback: Recor
             key={rate}
             type="button"
             onClick={() => changeRate(rate)}
-            className={`rounded px-1.5 py-0.5 text-[11px] transition-colors ${playbackRate === rate
+            className={`rounded px-1.5 py-0.5 text-2xs transition-colors ${playbackRate === rate
               ? 'bg-foreground text-background font-medium'
               : 'text-muted-foreground hover:bg-accent'
               }`}

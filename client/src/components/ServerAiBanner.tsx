@@ -31,7 +31,7 @@ export default function ServerAiBanner() {
     <button
       type="button"
       onClick={dismissServerAiBanner}
-      className="shrink-0 rounded-full p-1 text-muted-foreground/60 transition-colors hover:bg-foreground/10 hover:text-foreground"
+      className="shrink-0 rounded-full p-1 text-faint transition-colors hover:bg-foreground/10 hover:text-foreground"
       aria-label={t('notice.dismiss')}
     >
       <X className="h-4 w-4" />
@@ -40,8 +40,8 @@ export default function ServerAiBanner() {
 
   if (availability.switchedTo !== null) {
     return (
-      <div className="mb-6 flex items-start gap-3 rounded-xl border border-blue-500/40 bg-blue-500/10 px-4 py-3.5">
-        <Info className="mt-0.5 h-5 w-5 shrink-0 text-blue-500" />
+      <div className="mb-6 flex items-start gap-3 rounded-xl border border-border bg-panel px-4 py-3.5">
+        <Info className="mt-0.5 h-5 w-5 shrink-0 text-muted-foreground" />
         <div className="min-w-0 flex-1">
           <p className="text-sm font-semibold text-foreground">{t('serverAi.switchedTitle')}</p>
           <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
@@ -57,19 +57,19 @@ export default function ServerAiBanner() {
   if (!aiEnabled || getRuntimeServerAiSource() !== 'managed') return null
 
   return (
-    <div className="mb-6 flex items-start gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3.5">
-      <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-500" />
+    <div className="mb-6 flex items-start gap-3 rounded-xl border border-warning/25 bg-warning/5 px-4 py-3.5">
+      <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-warning-strong" />
       <div className="min-w-0 flex-1">
         <p className="text-sm font-semibold text-foreground">{t('serverAi.unavailableTitle')}</p>
         <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{t('serverAi.unavailableBody')}</p>
         <div className="mt-3 flex flex-wrap gap-2">
-          <Button size="sm" className="h-7 px-3 text-xs" onClick={() => navigate('/ai-service')}>
+          <Button size="xs" className="px-3" onClick={() => navigate('/ai-service')}>
             {t('serverAi.configure')}
           </Button>
           <Button
-            size="sm"
+            size="xs"
             variant="outline"
-            className="h-7 px-3 text-xs"
+            className="px-3"
             // 关掉 AI 整理：开关就和实际效果一致了，横幅也随之消失
             onClick={() => void setAiEnabled(false)}
           >

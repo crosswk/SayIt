@@ -25,6 +25,7 @@ import {
 import { formatBytes } from '@/lib/utils'
 import type { TranslationKey } from '@/i18n'
 import { useT } from '@/i18n/useT'
+import { iconButtonClass } from '@/components/ui/icon-button'
 
 type ImportKind = 'config' | 'full'
 
@@ -56,16 +57,16 @@ function SavedPath({
 }) {
   const t = useT()
   return (
-    <div className={`mt-2 flex min-w-0 items-center gap-2 rounded-md px-3 py-2 text-xs ${success ? 'bg-success/10 text-success' : 'bg-muted/50 text-muted-foreground'}`}>
+    <div className={`mt-2 flex min-w-0 items-center gap-2 rounded-md px-3 py-2 text-xs ${success ? 'bg-success/10 text-success' : 'bg-panel text-muted-foreground'}`}>
       {success && <Check className="h-3.5 w-3.5 shrink-0" />}
       <span className="shrink-0">{label}</span>
-      <span className="min-w-0 flex-1 truncate text-foreground/80" title={path}>{path}</span>
+      <span className="min-w-0 flex-1 truncate text-foreground/75" title={path}>{path}</span>
       <Tooltip content={t('backup.openFolder')}>
         <button
           type="button"
           onClick={onOpen}
           aria-label={t('backup.openFolder')}
-          className="shrink-0 rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          className={iconButtonClass('xs')}
         >
           <FolderOpen className="h-3.5 w-3.5" />
         </button>
@@ -87,7 +88,7 @@ function ExportProgress({ progress }: { progress: BackupExportProgress }) {
     : progress.currentFile || t('backup.pleaseWait')
 
   return (
-    <div className="mt-3 rounded-md border border-border bg-muted/30 px-3 py-2.5">
+    <div className="mt-3 rounded-md border border-border bg-panel px-3 py-2.5">
       <div className="flex items-center justify-between gap-3 text-xs">
         <span className="font-medium text-foreground">{t(phaseLabelKeys[progress.phase])}</span>
         <span className="tabular-nums text-muted-foreground">{Math.round(percent)}%</span>
@@ -106,7 +107,7 @@ function ExportProgress({ progress }: { progress: BackupExportProgress }) {
         />
       </div>
       <p className="mt-1.5 truncate text-xs text-muted-foreground" title={detail}>{detail}</p>
-      <p className="mt-1 truncate text-[11px] text-muted-foreground/80" title={progress.filePath}>
+      <p className="mt-1 truncate text-2xs text-muted-foreground" title={progress.filePath}>
         {t('backup.savedTo', { path: progress.filePath })}
       </p>
     </div>
@@ -230,11 +231,11 @@ export default function BackupSection() {
         description={t('backup.rowDesc')}
         control={(
           <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" className="h-7 gap-1.5 px-2.5 text-xs" onClick={() => setConfigExportOpen(true)} disabled={isBusy}>
+            <Button variant="outline" size="xs" onClick={() => setConfigExportOpen(true)} disabled={isBusy}>
               {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
               {exporting ? t(busyAction === 'exportFull' ? 'backup.packing' : 'backup.exporting') : t('backup.export')}
             </Button>
-            <Button variant="outline" size="sm" className="h-7 gap-1.5 px-2.5 text-xs" onClick={() => void handleImport()} disabled={isBusy}>
+            <Button variant="outline" size="xs" onClick={() => void handleImport()} disabled={isBusy}>
               {importing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
               {importing ? t('backup.importing') : t('backup.import')}
             </Button>

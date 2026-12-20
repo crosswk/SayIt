@@ -16,6 +16,7 @@ import { Cpu, Cloud, Server, CheckCircle2, Layers, type LucideIcon } from 'lucid
 import type { WorkMode } from '@/services/transcription'
 import type { TranslationKey } from '@/i18n'
 import { useT } from '@/i18n/useT'
+import { choiceCardClass, SelectedCheck } from '@/components/ui/choice-card'
 
 // 模块级常量只求值一次，所以存 key、渲染时才翻。
 const modes: Array<{ value: WorkMode; labelKey: TranslationKey; descKey: TranslationKey; privacyKey: TranslationKey; icon: LucideIcon }> = [
@@ -126,10 +127,7 @@ export default function WorkModeSection({ value, onChange }: Props) {
                 role="radio"
                 aria-checked={isActive}
                 onClick={() => onChange(m.value)}
-                className={`relative rounded-lg border p-4 text-left transition-colors ${isActive
-                  ? 'border-primary/40 bg-primary/5'
-                  : 'border-border bg-card hover:border-foreground/20 hover:bg-accent/40'
-                  }`}
+                className={choiceCardClass(isActive, 'relative p-4')}
               >
                 <Icon
                   className={`absolute right-3 top-3 h-5 w-5 transition-colors ${isActive ? 'text-primary' : 'text-muted-foreground'}`}
@@ -143,7 +141,7 @@ export default function WorkModeSection({ value, onChange }: Props) {
                     图标保持 aria-hidden：选中状态已经由外层 role="radio" 的 aria-checked
                     如实报给读屏，再给图标加一个 label 只会让它念两遍。 */}
                 <div className="flex items-center gap-1.5 pr-7 text-sm font-medium">
-                  {isActive && <CheckCircle2 className="h-4 w-4 shrink-0 text-success-strong" aria-hidden />}
+                  {isActive && <SelectedCheck />}
                   {t(m.labelKey)}
                 </div>
                 <div className="mt-1 text-xs text-muted-foreground">{t(m.descKey)}</div>
@@ -151,10 +149,8 @@ export default function WorkModeSection({ value, onChange }: Props) {
             )
           })}
         </div>
-        {/* 「数据去哪儿」原来三张卡各写一段，一屏六段字。只写当前选中的那个，放在卡组下面 */}
-        <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
-          {t(modes.find((m) => m.value === value)?.privacyKey ?? 'workMode.server.privacy')}
-        </p>
+        {/* 卡组下面原来有一句「数据去哪儿」（当前模式的 privacyKey），用户 2026-12 说不需要，去掉了。
+            文案键还在 locale 里，官网和 README 讲的是同一件事。 */}
       </div>
     </SettingsGroup>
   )

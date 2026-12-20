@@ -57,6 +57,12 @@ const teal: ThemeDefinition = {
     '--input-focus-ring': '182 80% 26%',
     '--input-placeholder': '220 6% 58%',
 
+    // 层级色（规范见 .kiro/design/app-ui.md）：弱文字只用于占位符、禁用、装饰性图标；
+    // 分割线比控件边框淡一档；panel 是浅灰面板的底色
+    '--faint-foreground': '220 8% 64%',
+    '--divider': '37 22% 89.5%',
+    '--panel': '41 20% 92.5%',
+
     // 状态色（-strong 为浅底上达标的文字色，见 types.ts）
     '--success': '160 60% 38%',            // 与青绿协调的绿
     '--success-foreground': '0 0% 100%',

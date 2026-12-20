@@ -20,7 +20,7 @@ export type FeedbackTone = 'success' | 'error' | 'warning' | 'info'
  * 配色为什么这么淡：这个应用整体是中性灰白，页面上最重的色块只是一枚状态圆点。
  * 一开始这里用的是 10% 饱和度色铺满整块（info 更是纯天蓝），结果它比页面上任何
  * 东西都响，跟周围格格不入。现在的分工是：
- *   - 底和描边尽量中性，沿用应用里既有的提示块写法（border-border + bg-muted/40）；
+ *   - 底和描边尽量中性，沿用应用里既有的提示块写法（border-border + bg-panel）；
  *   - 只有需要被立刻注意到的 warning / error 才带一点点色（5% 底 + 25% 描边）；
  *   - 「是成功还是失败」由**图标的颜色和形状**承担，不靠整块底色喊。
  * 文字统一用 foreground，保证在任何主题下都读得清。
@@ -30,7 +30,7 @@ const TONE_STYLES: Record<
   { box: string; text: string; icon: string; Icon: typeof Info }
 > = {
   success: {
-    box: 'border-border bg-muted/40',
+    box: 'border-border bg-panel',
     text: 'text-foreground',
     icon: 'text-success-strong',
     Icon: CheckCircle2,
@@ -48,7 +48,7 @@ const TONE_STYLES: Record<
     Icon: AlertTriangle,
   },
   info: {
-    box: 'border-border bg-muted/40',
+    box: 'border-border bg-panel',
     text: 'text-muted-foreground',
     icon: 'text-muted-foreground',
     Icon: Info,
@@ -75,7 +75,7 @@ interface FeedbackProps {
 /**
  * 行内格式提示（贴在输入框下面的一行小字）。
  *
- * 原来两处各写了一遍 `text-amber-500`：白底约 2.15:1，是全页最不可读的一行，
+ * 原来两处各写了一遍 `text-warning-strong`：白底约 2.15:1，是全页最不可读的一行，
  * 而它偏偏是"你可能粘错了"这种最该被看见的话；同时绕过了主题系统，
  * 第三个注册主题拿到的是从没为它设计过的颜色。
  */

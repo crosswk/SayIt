@@ -29,7 +29,7 @@ import {
   type BuiltinPromptLanguage,
   type PromptPreset,
 } from '@/services/store'
-import { AppWindow, SlidersHorizontal, Sparkles, Wand2 } from 'lucide-react'
+import { Plus, SlidersHorizontal, Sparkles, Wand2 } from 'lucide-react'
 import AIProofreadToggle, { AiMinDurationRow, AiModelRow } from './AIProofreadToggle'
 import HotwordPromptInjectToggle from './HotwordPromptInjectToggle'
 import ContextAwareSection from './ContextAwareSection'
@@ -38,8 +38,8 @@ import PromptPresetSection from './PromptPresetSection'
 import { SettingsCollapsibleGroup, SettingsGroup } from './SettingsLayout'
 import { useAiEnabled } from '@/hooks/useAiEnabled'
 import { useT } from '@/i18n/useT'
-import { PageTitle } from '@/components/ui/info-tip'
 import { Button } from '@/components/ui/button'
+import { PageHeader } from '@/components/ui/page-header'
 
 export default function AIInstructionsPage() {
   const t = useT()
@@ -243,10 +243,11 @@ export default function AIInstructionsPage() {
   // 润色模式是最常用的，排第二；按应用切换收成一行；不常动的三项收进默认折叠的「高级」。
   return (
     <div className="mx-auto max-w-4xl">
-      <PageTitle title={t('nav.aiInstructions')} info={t('aiInstructions.subtitle')} />
+      <PageHeader title={t('nav.aiInstructions')} info={t('aiInstructions.subtitle')} />
 
-      <div className="space-y-9">
-        <SettingsGroup icon={Sparkles} title={t('titleBar.aiCleanup')}>
+      <div className="space-y-10">
+        {/* 第一组不要标题：页标题就叫「AI 整理」，下面再来一个同名的组标题是重复 */}
+        <SettingsGroup>
           <AIProofreadToggle />
           {aiEnabled && <AiModelRow />}
         </SettingsGroup>
@@ -256,16 +257,11 @@ export default function AIInstructionsPage() {
             <SettingsGroup
               icon={Wand2}
               title={t('promptPreset.title')}
-              description={t('promptPreset.desc')}
               bare
               // 「新建」原来是列表末尾的一张卡，用户 2026-12 说应该是标题上的按钮，和「新建服务」一个样
               action={editingPreset ? undefined : (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground"
-                  onClick={handleNewPreset}
-                >
+                <Button variant="outline" size="xs" className="shrink-0" onClick={handleNewPreset}>
+                  <Plus className="h-3.5 w-3.5" aria-hidden />
                   {t('promptPreset.newPreset')}
                 </Button>
               )}
@@ -290,7 +286,9 @@ export default function AIInstructionsPage() {
 
             </SettingsGroup>
 
-            <SettingsGroup icon={AppWindow} title={t('aiPage.appRulesGroup')} bare>
+            {/* 「应用规则」原来单独一组「按应用切换」，组里只有它一行，标题和这一行说的是同一件事。
+                挪进「高级」的第一行（用户 2026-12-20 同意）。 */}
+            <SettingsCollapsibleGroup icon={SlidersHorizontal} title={t('aiPage.advanced')} summary={t('aiPage.advancedSummary')}>
               <AppPromptRulesSection
                 presets={presets}
                 rules={appPromptRules}
@@ -301,9 +299,6 @@ export default function AIInstructionsPage() {
                 onCreateRule={handleCreateAppRule}
                 onDeleteRule={handleDeleteAppRule}
               />
-            </SettingsGroup>
-
-            <SettingsCollapsibleGroup icon={SlidersHorizontal} title={t('aiPage.advanced')} summary={t('aiPage.advancedSummary')}>
               <ContextAwareSection />
               <HotwordPromptInjectToggle />
               <AiMinDurationRow />

@@ -9,6 +9,8 @@ import ServerAiBanner from '@/components/ServerAiBanner'
 import { displayShortcut } from '@/lib/shortcutKeys'
 import { getLocale } from '@/i18n'
 import { useT } from '@/i18n/useT'
+import { PageHeader } from '@/components/ui/page-header'
+import { Kbd } from '@/components/ui/kbd'
 
 /**
  * 把带 `{key}` 占位的文案渲染成「文字 + 键帽 + 文字」。
@@ -17,16 +19,15 @@ import { useT } from '@/i18n/useT'
  * 位置不同（"按下 X 开始…" vs "Press X to start…"）。按占位符切分，位置就由
  * 译文自己决定，不用为每种语言各写一份 JSX。
  */
-function WithKeyChip({ template, keyLabel, chipClassName }: {
+function WithKeyChip({ template, keyLabel }: {
   template: string
   keyLabel: string
-  chipClassName: string
 }) {
   const [before, after = ''] = template.split('{key}')
   return (
     <>
       {before}
-      <span className={chipClassName}>{keyLabel}</span>
+      <Kbd size="text">{keyLabel}</Kbd>
       {after}
     </>
   )
@@ -110,14 +111,10 @@ export default function Home() {
 
   return (
     <div className="max-w-4xl mx-auto">
-      <h1 className="mb-2 text-2xl font-semibold">{t('home.title')}</h1>
-      <p className="mb-7 text-sm text-muted-foreground">
-        <WithKeyChip
-          template={t('home.subtitle')}
-          keyLabel={handsFreeKeyLabel}
-          chipClassName="px-1.5 py-0.5 text-muted-foreground bg-secondary border border-border rounded"
-        />
-      </p>
+      <PageHeader
+        title={t('home.title')}
+        description={<WithKeyChip template={t('home.subtitle')} keyLabel={handsFreeKeyLabel} />}
+      />
 
       {/* 服务器不提供 AI 整理时的提示由客户端按服务端 ready 里的 llm 判断（ServerAiBanner），
           只给受影响的人看；服务器公告那条（dev-notes/notice-server-ai-retired.json）只留给 ≤0.2.6 的旧版本，

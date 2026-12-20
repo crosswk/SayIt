@@ -198,7 +198,7 @@ function PickDot({ color, label, active, empty, onChange }: {
         className={cn(
           'inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full', ringClass(active),
           'aria-expanded:ring-[1.5px] aria-expanded:ring-foreground/50 aria-expanded:ring-offset-2 aria-expanded:ring-offset-background',
-          empty && 'border border-dashed border-muted-foreground/50 text-muted-foreground',
+          empty && 'border border-dashed border-faint text-muted-foreground',
         )}
         style={empty ? undefined : { background: color }}
       >

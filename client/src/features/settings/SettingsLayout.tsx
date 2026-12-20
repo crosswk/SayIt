@@ -17,7 +17,7 @@ import { cn } from '@/lib/utils'
  * 这一列里的控件统一 h-8、12px 字（Select / Button 的 sm 尺寸）：h-9、14px 和左边 14px 的标题
  * 一样重，用户 2026-12 嫌「框都大了一点」。新加控件照这个尺寸来，别混用。
  */
-export const SETTINGS_CONTROL_CLASS = 'w-48'
+export const SETTINGS_CONTROL_CLASS = 'w-[200px]'
 
 /**
  * 页面宽度：和「热词」页一致（max-w-4xl）。主页面（AI 整理、语音引擎、AI 供应商……）和设置弹窗里的页面
@@ -34,7 +34,7 @@ export function SettingsPage({ title, description, children }: { title: string; 
     <div className={cn('mx-auto p-8', SETTINGS_PAGE_WIDTH)}>
       <h1 className="text-2xl font-semibold">{title}</h1>
       {description && <p className="mt-1.5 text-sm text-muted-foreground">{description}</p>}
-      <div className="mt-7 space-y-9">{children}</div>
+      <div className="mt-7 space-y-10">{children}</div>
     </div>
   )
 }
@@ -46,9 +46,10 @@ export function SettingsPage({ title, description, children }: { title: string; 
  */
 function GroupHeading({ id, icon: Icon, title }: { id: string; icon: LucideIcon; title: string }) {
   return (
-    <div className="flex min-w-0 items-center gap-2">
+    // shrink-0 + nowrap：窗口窄、右侧操作区又宽时，标题不能被挤成一个字一行（操作区自己换行）
+    <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
       <Icon className="h-[18px] w-[18px] shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden />
-      <h2 id={id} className="text-[15px] font-medium leading-6 text-muted-foreground">{title}</h2>
+      <h2 id={id} className="text-base font-medium leading-6 text-muted-foreground">{title}</h2>
     </div>
   )
 }
@@ -67,8 +68,9 @@ export function SettingsGroup({
   bare = false,
   children,
 }: {
-  icon: LucideIcon
-  title: string
+  icon?: LucideIcon
+  /** 不传标题：页面的第一组和页标题说的是同一件事时（「AI 整理」页的第一组），只留那条线 */
+  title?: string
   description?: ReactNode
   action?: ReactNode
   bare?: boolean
@@ -76,13 +78,27 @@ export function SettingsGroup({
 }) {
   const headingId = useId()
   return (
-    <section aria-labelledby={headingId}>
-      <div className="mb-3 flex min-h-7 items-center justify-between gap-4">
-        <GroupHeading id={headingId} icon={icon} title={title} />
-        {action && <div className="shrink-0">{action}</div>}
-      </div>
-      {description && <p className="-mt-1.5 mb-3 text-xs leading-relaxed text-muted-foreground">{description}</p>}
-      {bare ? children : <SettingsPanel>{children}</SettingsPanel>}
+    <section aria-labelledby={title ? headingId : undefined}>
+      {title && icon && (
+        <div className="mb-4 flex min-h-7 flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <GroupHeading id={headingId} icon={icon} title={title} />
+          {action && <div className="min-w-0">{action}</div>}
+        </div>
+      )}
+      {/* 组的说明放在分割线下面、12px：原来紧贴在标题下面，和标题都是灰字、字号又接近，
+          用户 2026-12-19 说分不出哪个是标题。现在标题和说明之间隔着一条线，字号差两档。
+          bare 的组（内容是一排卡片）原来标题下没有线，为此也补上，所有组一个样。 */}
+      {bare ? (
+        <div className={cn('border-t pt-4', SETTINGS_DIVIDER)}>
+          {description && <p className="-mt-1 mb-3 text-xs leading-relaxed text-muted-foreground">{description}</p>}
+          {children}
+        </div>
+      ) : (
+        <SettingsPanel>
+          {description && <p className="pb-1 pt-2 text-xs leading-relaxed text-muted-foreground">{description}</p>}
+          {children}
+        </SettingsPanel>
+      )}
     </section>
   )
 }
@@ -91,7 +107,7 @@ export function SettingsGroup({
  * 设置页里的分隔线颜色。用全局 border 色的 60%：100% 的 border 在白底上偏重，
  * 用户 2026-12 对比 Typeless 说「我们的分割线太醒目」。设置页里新加的线都用这个。
  */
-export const SETTINGS_DIVIDER = 'border-border/60'
+export const SETTINGS_DIVIDER = 'border-divider'
 
 /**
  * 一组里的行：只在组标题下面画一条线，行与行之间靠间距分开（和 Typeless 一样）。
@@ -128,7 +144,7 @@ export function SettingsCollapsibleGroup({
         onClick={() => setOpen(!open)}
         aria-expanded={open}
         aria-controls={panelId}
-        className="group mb-3 flex min-h-7 w-full items-center gap-3 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="group mb-4 flex min-h-7 w-full items-center gap-3 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <GroupHeading id={headingId} icon={icon} title={title} />
         {!open && <span className="min-w-0 truncate text-xs text-muted-foreground">{summary}</span>}
@@ -170,11 +186,16 @@ export function SettingsRow({
   children?: ReactNode
 }) {
   return (
-    <div className="py-3">
+    // 说明必须比标题小一档（12 对 14）。试过照 Typeless 把两者都做成 14px：微软雅黑下深色的标题反而显得比灰色的说明小，
+    // 用户 2026-12-19 说「标题比下面的描述还小，非常奇怪」。别再把说明调到和标题一样大。
+    // 方案 D（用户 2026-12-20 在对比页上选的）：行上下各 14px，说明 13px。
+    // 标题后面的 ⓘ 平时不显示，鼠标移到这一行才出来：每行都挂一个小圆圈很碎，Typeless 一个都没有；
+    // 但里面的说明不能删（用户说过删了遇到问题没处查），所以留着、只是平时收起来。
+    <div className="group/row py-3.5 [&_.lucide-info]:opacity-0 [&_.lucide-info]:transition-opacity hover:[&_.lucide-info]:opacity-100 focus-within:[&_.lucide-info]:opacity-100">
       <div className="flex items-center justify-between gap-6">
         <div className="min-w-0 flex-1">
-          <div id={titleId} className={cn('text-sm font-medium', muted && 'text-muted-foreground')}>{title}</div>
-          {description && <div className="mt-1 text-xs leading-relaxed text-muted-foreground">{description}</div>}
+          <div id={titleId} className={cn('text-sm font-medium leading-5', muted && 'text-muted-foreground')}>{title}</div>
+          {description && <div className="mt-1 text-note text-muted-foreground">{description}</div>}
         </div>
         {control && (
           <div

@@ -47,7 +47,7 @@ export default function DirectInsertAppsRow() {
     >
       {apps.length > 0 && <div className="flex flex-wrap gap-2">
         {apps.map((app) => (
-          <span key={app} className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/40 py-0.5 pl-2 pr-1 text-xs">
+          <span key={app} className="inline-flex items-center gap-1 rounded-md border border-border bg-panel py-0.5 pl-2 pr-1 text-xs">
             {app}
             <button
               type="button"

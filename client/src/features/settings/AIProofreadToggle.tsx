@@ -18,6 +18,7 @@ import { getServerAiAvailability, subscribeServerAiAvailability } from '@/servic
 import { loadAiProfiles, saveAiProfiles } from './aiProfileStore'
 import { isProfileComplete, profileSubtitle, profileTitle, type AiProfile } from './aiProviderCatalog'
 import { SettingsRow } from './SettingsLayout'
+import { inputClass } from '@/components/ui/input'
 
 /** 「整理识别结果」开关那一行。 */
 export default function AIProofreadToggle() {
@@ -214,7 +215,7 @@ export function AiMinDurationRow() {
             value={minDurationSec}
             placeholder={t('aiProofread.minDurationOff')}
             onChange={(event) => handleMinDurationChange(event.target.value, event.currentTarget)}
-            className="h-8 w-16 rounded-md border border-input bg-background px-2 text-right text-xs tabular-nums outline-none transition-colors placeholder:text-muted-foreground focus:border-primary focus:ring-2 focus:ring-primary/20"
+            className={inputClass('w-16 text-right tabular-nums')}
             aria-labelledby="ai-min-duration-label"
             aria-describedby="ai-min-duration-effect ai-min-duration-desc"
           />

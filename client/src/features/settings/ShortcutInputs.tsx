@@ -4,6 +4,8 @@ import { Children, type ReactNode, useCallback, useEffect, useRef, useState } fr
 import { X } from 'lucide-react'
 import { t } from '@/i18n'
 import { SettingsRow } from './SettingsLayout'
+import { iconButtonClass } from '@/components/ui/icon-button'
+import { Kbd } from '@/components/ui/kbd'
 import {
   displayAccelerator,
   getSingleKeyDisplay,
@@ -107,7 +109,7 @@ function ClearShortcutButton({ visible, onClear }: { visible: boolean; onClear: 
     <button
       type="button"
       onClick={onClear}
-      className="rounded p-1 hover:bg-accent"
+      className={iconButtonClass('xs')}
       title={t('shortcutInput.clear')}
       aria-label={t('shortcutInput.clear')}
       aria-hidden={!visible}
@@ -248,7 +250,7 @@ export function PTTShortcutInput({
             }}
             className={`${SHORTCUT_BOX_CLASS} ${recording
               ? 'border-primary bg-primary/5 ring-2 ring-primary/20'
-              : 'border-input bg-muted hover:bg-accent'
+              : 'border-input-border bg-muted hover:bg-accent'
               }`}
           >
             {recording && !tempValue ? (
@@ -272,10 +274,10 @@ export function PTTShortcutInput({
         <p className="mt-1.5 text-xs text-destructive">{validateError}</p>
       )}
       {shortcutWarning && (
-        <p className="mt-1.5 text-xs text-amber-500">{shortcutWarning}</p>
+        <p className="mt-1.5 text-xs text-warning-strong">{shortcutWarning}</p>
       )}
       {showMiddleHint && value === 'MButton' && (
-        <p className="mt-1.5 text-xs text-amber-500">
+        <p className="mt-1.5 text-xs text-warning-strong">
           {t('shortcutInput.middleMouseWarning')}
         </p>
       )}
@@ -315,8 +317,8 @@ function ShortcutField({
   const stateClass = recording
     ? 'border-primary bg-primary/5 ring-2 ring-primary/15'
     : empty
-      ? 'border-input bg-card text-muted-foreground hover:border-foreground/30 hover:text-foreground'
-      : 'border-input bg-muted/40 hover:border-foreground/30'
+      ? 'border-input-border bg-card text-muted-foreground hover:border-foreground/30 hover:text-foreground'
+      : 'border-input-border bg-panel hover:border-foreground/30'
   return (
     <div className={`group relative flex h-8 items-center rounded-md border text-xs transition-colors ${stateClass} ${className ?? ''}`}>
       <button
@@ -331,12 +333,8 @@ function ShortcutField({
           <span>{t('shortcutInput.add')}</span>
         ) : (
           keys.map((key, index) => (
-            <kbd
-              key={`${key}-${index}`}
-              className="rounded border border-border bg-card px-1.5 py-px font-sans text-[11px] font-medium leading-4 text-foreground shadow-sm"
-            >
-              {key}
-            </kbd>
+            // 快捷键框本身是灰底，键帽用白底黑字才分得开
+            <Kbd key={`${key}-${index}`} className="bg-card text-foreground">{key}</Kbd>
           ))
         )}
       </button>
@@ -531,7 +529,7 @@ export function ComboShortcutInput({
     <>
       {conflict && <p className="text-xs text-destructive">{conflict}</p>}
       {showMiddleHint && value === 'MButton' && (
-        <p className="text-xs text-amber-500">{t('shortcutInput.middleMouseWarning')}</p>
+        <p className="text-xs text-warning-strong">{t('shortcutInput.middleMouseWarning')}</p>
       )}
     </>
   ) : null

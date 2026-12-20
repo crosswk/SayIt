@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { open } from '@tauri-apps/plugin-dialog'
-import { FolderOpen, Copy, Check, CheckCircle2, ChevronDown, Cpu, Download, HardDrive, Loader2, Info, Trash2 } from 'lucide-react'
+import { FolderOpen, Copy, Check, CheckCircle2, ChevronDown, Cpu, Download, Loader2, Info, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { SettingsGroup, SettingsRow } from './SettingsLayout'
 import alibabaCloudLogo from '@/assets/vendors/alibabacloud-color.svg'
@@ -22,6 +22,11 @@ import { describeDownloadError } from '@/lib/errorMessages'
 import { getLocale, t } from '@/i18n'
 import { IS_MAC } from '@/lib/platform'
 import { useT } from '@/i18n/useT'
+import { choiceCardClass, SelectedCheck } from '@/components/ui/choice-card'
+import { iconButtonClass } from '@/components/ui/icon-button'
+import { cn } from '@/lib/utils'
+import { IconButton } from '@/components/ui/icon-button'
+import { InfoTip } from '@/components/ui/info-tip'
 import {
   localModelDisplayDescription,
   localModelDisplayLanguages,
@@ -156,9 +161,9 @@ function sourceLabel(source: string): string {
  */
 function MiniRating({ label, value, tone }: { label: string; value: number; tone: 'speed' | 'accuracy' }) {
   const pct = Math.max(0, Math.min(100, (value / 10) * 100))
-  const bar = tone === 'speed' ? 'bg-sky-600/45' : 'bg-emerald-600/45'
+  const bar = tone === 'speed' ? 'bg-info/45' : 'bg-success/45'
   return (
-    <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[11px] text-muted-foreground">
+    <span className="flex min-w-0 flex-1 items-center gap-1.5 text-2xs text-muted-foreground">
       <span className="shrink-0">{label}</span>
       <span className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-muted">
         <span className={`block h-full rounded-full ${bar}`} style={{ width: `${pct}%` }} />
@@ -187,7 +192,7 @@ function modelVendor(id: string): { logo: string | null; name: string; mark: str
 function CopyLink({ url, label }: { url: string; label: string }) {
   const [copied, setCopied] = useState(false)
   return (
-    <div className="rounded-md bg-muted/30 px-3 py-2">
+    <div className="rounded-md bg-panel px-3 py-2">
       <div className="flex items-center gap-2">
         <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{label}</span>
         {/* 纯图标按钮必须自带 aria-label：Tooltip 只响应鼠标悬停，键盘和读屏用户拿不到它 */}
@@ -200,7 +205,7 @@ function CopyLink({ url, label }: { url: string; label: string }) {
               setCopied(true)
               setTimeout(() => setCopied(false), 1500)
             }}
-            className="shrink-0 rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            className={iconButtonClass('xs')}
           >
             {copied
               ? <Check className="h-3.5 w-3.5 text-success-strong" aria-hidden />
@@ -208,7 +213,7 @@ function CopyLink({ url, label }: { url: string; label: string }) {
           </button>
         </Tooltip>
       </div>
-      <code className="mt-1 block select-all break-all text-[11px] leading-relaxed text-muted-foreground">{url}</code>
+      <code className="mt-1 block select-all break-all text-2xs leading-relaxed text-muted-foreground">{url}</code>
     </div>
   )
 }
@@ -230,23 +235,15 @@ function OfflineGuideDialog({ models, onClose }: { models: ModelInfo[]; onClose:
         </div>
 
         {/* 源切换 */}
-        <div role="radiogroup" aria-label={t('local.downloadSourceAria')} className="mt-4 flex gap-0.5 rounded-lg bg-muted p-0.5">
-          {sourceNames.map((name, i) => (
-            <button
-              key={name}
-              type="button"
-              role="radio"
-              aria-checked={selectedSource === i}
-              onClick={() => setSelectedSource(i)}
-              className={`flex-1 rounded-md px-2 py-1.5 text-xs transition-colors ${selectedSource === i
-                ? 'bg-background font-medium text-foreground shadow-sm'
-                : 'text-muted-foreground hover:text-foreground'
-                }`}
-            >
-              {sourceLabel(name)}
-            </button>
-          ))}
-        </div>
+        <Segmented
+          variant="track"
+          size="sm"
+          label={t('local.downloadSourceAria')}
+          value={selectedSource}
+          options={sourceNames.map((name, i) => ({ value: i, label: sourceLabel(name) }))}
+          onChange={setSelectedSource}
+          className="mt-4 flex w-full [&>button]:flex-1"
+        />
 
         {/* 模型文件链接 */}
         <div className="mt-4 space-y-4">
@@ -260,7 +257,7 @@ function OfflineGuideDialog({ models, onClose }: { models: ModelInfo[]; onClose:
               <div key={model.id}>
                 <div className="mb-2 flex items-center gap-2">
                   <span className="text-sm font-medium">{modelName}</span>
-                  <code className="rounded bg-muted/50 px-1.5 py-0.5 text-xs text-muted-foreground">{model.id}/</code>
+                  <code className="rounded bg-panel px-1.5 py-0.5 text-xs text-muted-foreground">{model.id}/</code>
                   <Tooltip content={t('local.openModelFolder')}>
                     <button
                       type="button"
@@ -333,45 +330,45 @@ function ModelsDirSection({ onChanged }: { onChanged: () => void }) {
     }
   }
 
-  // 「高级设置」面板里的一行（原来单独一张卡）。路径占满整行，和麦克风、服务地址一个写法。
+  // 「高级设置」面板里的一行（原来单独一张卡）。
   return (
-    <div className="py-3">
-      <div className="flex items-center gap-1.5">
-        <p className="text-sm font-medium">{t('local.storageTitle')}</p>
-        <Tooltip variant="light" content={t('local.storageHelp')}>
-          <Info className="h-3.5 w-3.5 cursor-help text-muted-foreground/50 transition-colors hover:text-muted-foreground" />
-        </Tooltip>
-        {info?.is_custom && (
-          <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">{t('local.storageCustom')}</span>
+    <div>
+      {/* 一行：名称在左；右边是白底的路径框（放不下就截断，悬停看全）、打开目录、「更改位置」。
+          用户 2026-12-20 在对比页上选的方案 B。之前试过路径单独占一整行、路径做成名称下面的小字，都换掉了。 */}
+      <SettingsRow
+        title={(
+          <span className="inline-flex items-center gap-1.5">
+            {t('local.storageTitle')}
+            <InfoTip content={t('local.storageHelp')} label={t('local.storageTitle')} />
+          </span>
         )}
-      </div>
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <div className="flex h-8 min-w-[12rem] flex-1 items-center gap-1.5 rounded-md border border-input-border bg-muted/30 pl-2.5 pr-1">
-          <code className="min-w-0 flex-1 select-all truncate text-xs text-muted-foreground" title={info?.current}>
-            {info?.current || t('common.loading')}
-          </code>
-          <Tooltip content={t('local.openDir')}>
-            <button
-              type="button"
-              aria-label={t('local.openDirAria')}
-              onClick={() => void invoke<string>('open_models_folder')}
-              className="shrink-0 rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-            >
-              <FolderOpen className="h-3.5 w-3.5" aria-hidden />
-            </button>
-          </Tooltip>
-        </div>
-        <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => void pickDir()} disabled={busy}>
-          {t('local.changeLocation')}
-        </Button>
-        {info?.is_custom && (
-          <Button size="sm" variant="ghost" className="h-8 text-xs" onClick={requestResetDefault} disabled={busy}>
+        // 改过位置之后才有「恢复默认」，做成名称下面的一个文字链接
+        description={info?.is_custom ? (
+          <button
+            type="button"
+            onClick={requestResetDefault}
+            disabled={busy}
+            className="underline decoration-dotted underline-offset-2 transition-colors hover:text-foreground disabled:opacity-50"
+          >
             {t('local.restoreDefault')}
-          </Button>
+          </button>
+        ) : undefined}
+        control={(
+          <div className="flex min-w-0 items-center gap-2">
+            <div className="flex h-8 w-[340px] min-w-0 max-w-[40vw] items-center rounded-lg border border-input-border bg-input-bg px-3 text-sm text-muted-foreground">
+              <span className="mac-selectable select-text truncate" title={info?.current}>{info?.current || t('common.loading')}</span>
+            </div>
+            <IconButton label={t('local.openDir')} size="md" onClick={() => void invoke<string>('open_models_folder')}>
+              <FolderOpen />
+            </IconButton>
+            <Button size="sm" variant="outline" onClick={() => void pickDir()} disabled={busy}>
+              {t('local.changeLocation')}
+            </Button>
+          </div>
         )}
-      </div>
-
-      {error && <Feedback className="mt-3" tone="error" message={t('local.dirOpFailed')} detail={error} />}
+      >
+        {error && <Feedback tone="error" message={t('local.dirOpFailed')} detail={error} />}
+      </SettingsRow>
 
       {pending && (
         <Modal
@@ -388,8 +385,8 @@ function ModelsDirSection({ onChanged }: { onChanged: () => void }) {
               {t('local.migrateNote')}
             </p>
             <div className="mt-5 flex justify-end gap-2">
-              <Button size="sm" variant="outline" onClick={() => setPending(null)} disabled={busy}>{t('common.cancel')}</Button>
-              <Button size="sm" onClick={() => void applyChange()} disabled={busy}>
+              <Button variant="outline" onClick={() => setPending(null)} disabled={busy}>{t('common.cancel')}</Button>
+              <Button onClick={() => void applyChange()} disabled={busy}>
                 {busy ? (<><Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" aria-hidden />{t('common.processing')}</>) : t('common.confirm')}
               </Button>
             </div>
@@ -412,6 +409,9 @@ export default function LocalModeSection() {
   const [downloading, setDownloading] = useState<Record<string, DownloadProgress>>({})
   // 「更多模型」折叠。默认只展示 featured 的小/中/大三个，其余点开才看到。
   const [showMore, setShowMore] = useState(false)
+  // 排在前面的模型：进页面那一刻「在用的」和「已下载的」。只在加载时定一次 ——
+  // 跟着选中状态实时重排的话，点一下「使用」卡片就从鼠标底下跑掉了。
+  const [frontOrder, setFrontOrder] = useState<{ inUse: string; downloaded: string[] }>({ inUse: '', downloaded: [] })
   // 模型清单的加载状态。原来 loadData 的 catch 是空的，list_available_models 失败时
   // 页面只剩标题 + 下载源一行 + 下面一片空白，看起来像"本地模式坏了"。
   const [listState, setListState] = useState<'loading' | 'ready' | 'error'>('loading')
@@ -444,12 +444,14 @@ export default function LocalModeSection() {
 
   async function loadData() {
     let available: ModelInfo[] = []
+    let downloadedList: LocalModelInfo[] = []
     try {
       const [a, downloaded] = await Promise.all([
         invoke<ModelInfo[]>('list_available_models'),
         invoke<LocalModelInfo[]>('list_downloaded_models'),
       ])
       available = a
+      downloadedList = downloaded
       setAvailableModels(a)
       setDownloadedModels(downloaded)
       setListState('ready')
@@ -478,9 +480,10 @@ export default function LocalModeSection() {
     const defaultSource = getLocale() === 'en' ? 'HuggingFace' : 'HuggingFace Mirror'
     setDownloadSource(await getSetting('localAsr.downloadSource', defaultSource) as string)
 
-    // 当前选中的模型在折叠区时自动展开，避免"当前模型在列表里找不到"
-    const selectedInfo = available.find((m) => m.id === selected)
-    if (selectedInfo && !selectedInfo.featured) setShowMore(true)
+    // 在用的排第一，其次是已下载的（用户 2026-12）。在用的模型即使不在默认展示的那几个里也会排到最前，
+    // 所以不用再为它展开「更多模型」。
+    const completeIds = downloadedList.filter((m) => m.complete).map((m) => m.id)
+    setFrontOrder({ inUse: completeIds.includes(selected) ? selected : '', downloaded: completeIds })
   }
 
   async function refreshDownloaded() {
@@ -492,7 +495,10 @@ export default function LocalModeSection() {
 
   async function handleDownload(modelId: string) {
     try {
-      await invoke('download_model', { modelId, source: downloadSource })
+      // 下载源现在在高级设置里改（另一个组件），所以每次下载前读一遍设置，不能只信这里的 state
+      const source = await getSetting('localAsr.downloadSource', downloadSource) as string
+      if (source !== downloadSource) setDownloadSource(source)
+      await invoke('download_model', { modelId, source })
       // 下载完成后自动选中并预加载
       setSelectedModelId(modelId)
       await setSetting('localAsr.modelId', modelId)
@@ -583,8 +589,11 @@ export default function LocalModeSection() {
   const featuredModels = availableModels.some((m) => m.featured)
     ? availableModels.filter((m) => m.featured)
     : availableModels
-  const moreModels = availableModels.filter((m) => !featuredModels.includes(m))
-  const visibleModels = showMore ? [...featuredModels, ...moreModels] : featuredModels
+  const moreModels = availableModels.filter((m) => !featuredModels.includes(m) && m.id !== frontOrder.inUse)
+  const modelRank = (m: ModelInfo) => (m.id === frontOrder.inUse ? 0 : frontOrder.downloaded.includes(m.id) ? 1 : 2)
+  const visibleModels = (showMore ? [...featuredModels, ...moreModels] : availableModels.filter((m) => featuredModels.includes(m) || m.id === frontOrder.inUse))
+    // sort 是稳定的：同一档里保持目录原来的小 / 中 / 大顺序
+    .sort((a, b) => modelRank(a) - modelRank(b))
 
   // 下载源按钮从 catalog 生成，保证和后端提供的源一一对应
   // （catalog 的测试保证了所有模型的源集合一致，取第一个模型的即可）
@@ -607,28 +616,8 @@ export default function LocalModeSection() {
         icon={Cpu}
         title={t('local.modelTitle')}
         bare
-        action={(
-          <div className="flex items-center gap-2">
-            <span id="download-source-label" className="text-xs text-muted-foreground">{t('local.downloadSource')}</span>
-            <Segmented
-              labelledBy="download-source-label"
-              size="sm"
-              value={effectiveSource}
-              options={sourceOptions.map((src) => ({ value: src, label: sourceLabel(src) }))}
-              onChange={(src) => { setDownloadSource(src); void setSetting('localAsr.downloadSource', src) }}
-            />
-            <Tooltip content={t('local.openModelDir')}>
-              <button
-                type="button"
-                aria-label={t('local.openModelDir')}
-                onClick={() => void invoke<string>('open_models_folder')}
-                className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-              >
-                <FolderOpen className="h-3.5 w-3.5" aria-hidden />
-              </button>
-            </Tooltip>
-          </div>
-        )}
+        // 下载源和「打开模型目录」原来在标题右侧，平时用不到，收进了下面的高级设置（用户 2026-12）。
+        // 下载失败时错误块里有「换个源重试」，不用先去找这个开关。
         // 只留一句硬件背景（选模型时要知道这台机器什么水平）。「当前模型」不再写：卡片上已经标了「使用中」。
         description={gpuSummary !== null
           ? (gpuSummary
@@ -664,61 +653,70 @@ export default function LocalModeSection() {
               const modelLanguages = localModelDisplayLanguages(model)
               const isDownloaded = downloadedIds.has(model.id)
               const isSelected = selectedModelId === model.id && isDownloaded
+              const canPick = isDownloaded && !isSelected && preloadingModelId === ''
               const progress = downloading[model.id]
               const isDownloading = progress?.status === 'downloading'
               const vendor = modelVendor(model.id)
-              const meta = [
-                model.total_size_bytes > 0 ? formatSize(model.total_size_bytes) : '',
+              const sizeText = model.total_size_bytes > 0 ? formatSize(model.total_size_bytes) : ''
+              // 卡片底部只留一行：体积 · 语种。内存占用收进悬停提示（选模型时先看的是多大、支持什么语言）
+              const meta = [sizeText, modelLanguages].filter(Boolean).join(' · ')
+              const metaFull = [
+                sizeText,
                 model.memory_mb ? t('local.memoryUsage', { size: formatMemory(model.memory_mb) }) : '',
+                modelLanguages,
               ].filter(Boolean).join(' · ')
 
               return (
                 <div
                   key={model.id}
-                  className={`group flex flex-col rounded-xl border p-3.5 transition-colors ${isSelected
-                    ? 'border-primary/40 bg-primary/5'
-                    : 'border-border bg-card hover:border-foreground/20'
-                    }`}
+                  // 已下载的卡片整张可点：点一下就改用这个模型，不再单独放「使用」按钮（用户 2026-12-19）。
+                  // 没下载的点了没反应，要先点右下角的下载。卡片里的删除 / 下载按钮自己拦住点击，不会连带选中。
+                  {...(canPick ? {
+                    role: 'button',
+                    tabIndex: 0,
+                    'aria-label': `${t('local.select')} ${modelName}`,
+                    onClick: () => void handleSelectModel(model.id),
+                    onKeyDown: (e: React.KeyboardEvent) => {
+                      if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); void handleSelectModel(model.id) }
+                    },
+                  } : {})}
+                  className={choiceCardClass(isSelected, cn('group relative flex flex-col p-3', canPick && 'cursor-pointer'))}
                 >
-                  <div className="flex items-start gap-3">
+
+                  <div className="flex items-center gap-2.5">
                     <div
-                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border bg-background"
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-border bg-background"
                       title={vendor.name}
                       aria-hidden
                     >
                       {vendor.logo
-                        ? <img src={vendor.logo} alt="" className="h-5 w-5" draggable={false} />
-                        : <span className="text-[11px] font-bold text-muted-foreground">{vendor.mark}</span>}
+                        ? <img src={vendor.logo} alt="" className="h-4 w-4" draggable={false} />
+                        : <span className="text-2xs font-semibold text-muted-foreground">{vendor.mark}</span>}
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
-                        <p className="min-w-0 truncate text-sm font-medium" title={modelName}>{modelName}</p>
+                        {/* 名字前面：在用的是绿色对勾（和别的卡片同一个），正在加载的是转圈 */}
+                        {isSelected && <SelectedCheck label={t('local.inUse')} className="h-3.5 w-3.5" />}
+                        {preloadingModelId === model.id && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" aria-label={t('local.loadingModel')} />}
+                        <p className="min-w-0 truncate text-xs font-semibold" title={modelName}>{modelName}</p>
                         {model.recommended && (
-                          <span className="shrink-0 rounded-full bg-amber-500/10 px-1.5 py-px text-[10px] font-medium text-amber-700 dark:text-amber-400">{t('local.recommended')}</span>
+                          <span className="shrink-0 rounded-full bg-warning/10 px-1.5 py-px text-2xs font-medium text-warning-strong">{t('local.recommended')}</span>
                         )}
                       </div>
-                      <p className="mt-0.5 line-clamp-2 text-xs leading-snug text-muted-foreground" title={modelDescription}>{modelDescription}</p>
+                      <p className="truncate text-2xs text-muted-foreground" title={modelDescription}>{modelDescription}</p>
                     </div>
                   </div>
 
                   {/* 速度、准确度排一行（用户 2026-12：两行太占地方） */}
                   {(model.speed || model.accuracy) ? (
-                    <div className="mt-3 flex items-center gap-3">
+                    <div className="mt-2.5 flex items-center gap-3">
                       {model.speed ? <MiniRating label={t('local.speed')} value={model.speed} tone="speed" /> : null}
                       {model.accuracy ? <MiniRating label={t('local.accuracy')} value={model.accuracy} tone="accuracy" /> : null}
                     </div>
                   ) : null}
 
-                  <div className="mt-auto flex items-end justify-between gap-2 pt-3">
-                    <div className="min-w-0 text-[11px] leading-snug text-muted-foreground">
-                      {meta && (
-                        <p className="flex items-center gap-1 truncate">
-                          <HardDrive className="h-3 w-3 shrink-0" aria-hidden />
-                          <span className="truncate">{meta}</span>
-                        </p>
-                      )}
-                      {modelLanguages && <p className="truncate" title={modelLanguages}>{modelLanguages}</p>}
-                    </div>
+                  <div className="mt-auto flex items-center justify-between gap-2 pt-2">
+                    <p className="min-w-0 truncate text-2xs text-muted-foreground" title={metaFull}>{meta}</p>
 
                     {/* 动作：一个圆角小按钮（使用 / 下载），已在用的显示「使用中」、不再给按钮；
                       删除是次要且危险的操作，收成图标，悬停才显形，点了还有确认框 */}
@@ -727,40 +725,26 @@ export default function LocalModeSection() {
                         <Tooltip content={t('local.deleteModel')}>
                           <button
                             type="button"
-                            onClick={() => setConfirmDeleteId(model.id)}
+                            onClick={(e) => { e.stopPropagation(); setConfirmDeleteId(model.id) }}
                             aria-label={t('local.deleteModelAria', { name: modelName })}
-                            className="flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground opacity-0 transition-all hover:bg-destructive/10 hover:text-destructive focus-visible:opacity-100 group-hover:opacity-100"
+                            className="flex h-5 w-5 items-center justify-center rounded-full text-muted-foreground opacity-0 transition-all hover:bg-destructive/10 hover:text-destructive focus-visible:opacity-100 group-hover:opacity-100"
                           >
                             <Trash2 className="h-3.5 w-3.5" aria-hidden />
                           </button>
                         </Tooltip>
                       )}
-                      {isSelected ? (
-                        // 浅绿底的小胶囊（用户 2026-12：原来只有一行绿字，不够醒目）
-                        <span className="inline-flex h-7 items-center gap-1 rounded-full bg-success/10 px-2.5 text-xs font-medium text-success-strong">
-                          <CheckCircle2 className="h-3.5 w-3.5" aria-hidden />{t('local.inUse')}
-                        </span>
-                      ) : isDownloaded ? (
-                        <button
-                          type="button"
-                          disabled={preloadingModelId !== ''}
-                          onClick={() => void handleSelectModel(model.id)}
-                          className="inline-flex h-7 items-center rounded-full bg-muted px-3 text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-50"
-                        >
-                          {preloadingModelId === model.id ? t('local.loadingModel') : t('local.select')}
-                        </button>
-                      ) : (
+                      {!isDownloaded && (
                         <Tooltip content={t('local.downloadSize', { size: formatSize(model.total_size_bytes) })}>
                           <button
                             type="button"
                             onClick={() => void handleDownload(model.id)}
                             disabled={isDownloading}
                             aria-label={t('local.downloadAria', { name: modelName })}
-                            className="flex h-7 w-7 items-center justify-center rounded-full bg-muted text-foreground transition-colors hover:bg-accent disabled:opacity-60"
+                            className="flex h-5 w-5 items-center justify-center rounded-full bg-muted text-foreground transition-colors hover:bg-accent disabled:opacity-60"
                           >
                             {isDownloading
                               ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-                              : <Download className="h-3.5 w-3.5" aria-hidden />}
+                              : <Download className="h-3 w-3" aria-hidden />}
                           </button>
                         </Tooltip>
                       )}
@@ -783,7 +767,7 @@ export default function LocalModeSection() {
                         />
                       </div>
                       {/* aria-live：下载过去对读屏用户是完全静默的 */}
-                      <p className="mt-1 truncate text-[11px] text-muted-foreground" aria-live="polite">
+                      <p className="mt-1 truncate text-2xs text-muted-foreground" aria-live="polite">
                         {progress.file_count > 1
                           ? t('local.fileProgress', { index: progress.file_index, count: progress.file_count })
                           : ''}
@@ -885,8 +869,8 @@ export default function LocalModeSection() {
               {t('local.deleteModelBody', { name: availableModels.find((m) => m.id === confirmDeleteId)?.name || confirmDeleteId })}
             </p>
             <div className="mt-5 flex justify-end gap-2">
-              <Button size="sm" variant="outline" onClick={() => setConfirmDeleteId(null)}>{t('common.cancel')}</Button>
-              <Button size="sm" variant="destructive" onClick={() => void handleDelete(confirmDeleteId)}>{t('common.delete')}</Button>
+              <Button variant="outline" onClick={() => setConfirmDeleteId(null)}>{t('common.cancel')}</Button>
+              <Button variant="destructive" onClick={() => void handleDelete(confirmDeleteId)}>{t('common.delete')}</Button>
             </div>
           </>
         </Modal>
@@ -898,6 +882,47 @@ export default function LocalModeSection() {
 /** 本地模式的次级设置：识别语言、计算后端、模型驻留、模型存储位置。
  *  单独一个导出，由 VoiceEnginePage 放在「识别测试」之后——选模型是主操作，
  *  这些是偶尔动一次的，不该排在测试入口前面。 */
+/** 高级设置里的「下载源」。源的清单来自模型目录（和后端提供的源一一对应），存的是同一个设置键。 */
+function DownloadSourceRow() {
+  const [sources, setSources] = useState<string[]>([])
+  const [value, setValue] = useState('')
+  useEffect(() => {
+    let alive = true
+    void (async () => {
+      try {
+        const models = await invoke<ModelInfo[]>('list_available_models')
+        const names = models[0]?.sources.map((s) => s.source) ?? []
+        const fallback = getLocale() === 'en' ? 'HuggingFace' : 'HuggingFace Mirror'
+        const saved = await getSetting('localAsr.downloadSource', fallback) as string
+        if (!alive) return
+        setSources(names)
+        // 存的旧值（已下线的源）对不上时，实际下载会回落到第一个源，这里显示和它一致
+        setValue(names.includes(saved) ? saved : names[0] ?? '')
+      } catch { /* 目录读不到就不显示这一行，不影响别的设置 */ }
+    })()
+    return () => { alive = false }
+  }, [])
+  if (sources.length < 2) return null
+  return (
+    <SettingsRow
+      titleId="download-source-heading"
+      title={t('local.downloadSource')}
+      wideControl
+      control={(
+        <Select
+          size="sm"
+          menuAlign="end"
+          labelledBy="download-source-heading"
+          value={value}
+          options={sources.map((src) => ({ value: src, label: sourceLabel(src) }))}
+          onChange={(src) => { setValue(src); void setSetting('localAsr.downloadSource', src) }}
+          className="w-full"
+        />
+      )}
+    />
+  )
+}
+
 export function LocalModeAdvancedSection() {
   useT()
   const [asrLanguage, setAsrLanguage] = useState('auto')
@@ -1103,6 +1128,8 @@ export function LocalModeAdvancedSection() {
           )}
         />
       )}
+
+      <DownloadSourceRow />
 
       <SettingsRow
         titleId="unload-idle-heading"

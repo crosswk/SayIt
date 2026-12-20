@@ -131,7 +131,9 @@ export default function TextFormatSection() {
               </span>
             )}
             // 不生效时把说明换成原因，而不是再加一段文字：原因就落在用户此刻正在看的位置。
-            description={inert ? <span className="italic">{t('textFormat.inertByAi')}</span> : t(def.hintKey)}
+            // 被 AI 整理接管的行不再各写一遍「AI 整理开启时不生效」：组标题下已经说了一次，
+            // 四行重复同一句只是噪音。行本身置灰、开关禁用，已经看得出来
+            description={inert ? undefined : t(def.hintKey)}
             control={(
               <Switch
                 checked={opts[def.key]}

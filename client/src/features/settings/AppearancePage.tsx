@@ -24,6 +24,8 @@ import {
 import { CustomWaveEditor } from './CustomWaveEditor'
 import { type TranslationKey } from '@/i18n'
 import { useT } from '@/i18n/useT'
+import { choiceCardClass } from '@/components/ui/choice-card'
+import { cn } from '@/lib/utils'
 
 const OVERLAY_OPTIONS: Array<{
   theme: Exclude<OverlayWaveTheme, 'custom'>
@@ -115,10 +117,10 @@ function OverlayPreview({ theme, customWave, showDuration, barCount, streaming }
     <div className="flex flex-col items-center gap-3">
       {/* 流式实时字幕气泡（开启时显示，带打字动画） */}
       {streaming && (
-        <div className="relative w-[260px] rounded-2xl border border-slate-600 bg-black px-3.5 py-2.5 shadow-[0_6px_16px_rgba(0,0,0,0.35)]">
-          <span className="mb-1 block text-[10px] font-medium tracking-[0.18em] text-slate-400">{t('appearance.streamingPreviewLabel')}</span>
+        <div className="relative w-[260px] rounded-xl border border-slate-600 bg-black px-3.5 py-2.5 shadow-[0_6px_16px_rgba(0,0,0,0.35)]">
+          <span className="mb-1 block text-2xs font-medium tracking-[0.18em] text-slate-400">{t('appearance.streamingPreviewLabel')}</span>
           {/* 内容驱动、底部对齐，和真实悬浮窗一致 */}
-          <div className="flex max-h-[40px] flex-col justify-end overflow-hidden text-left text-[13px] leading-5 text-slate-100">
+          <div className="flex max-h-[40px] flex-col justify-end overflow-hidden text-left text-sm leading-5 text-slate-100">
             <div>
               {typed}
               <span
@@ -163,7 +165,6 @@ function OverlayPreview({ theme, customWave, showDuration, barCount, streaming }
           </span>
         )}
       </div>
-      <span className="text-xs text-muted-foreground">{t('appearance.overlayPreview')}</span>
     </div>
   )
 }
@@ -305,10 +306,7 @@ export default function AppearancePage() {
                 type="button"
                 aria-pressed={active}
                 onClick={() => void handleThemeChange(theme.id)}
-                className={`flex items-center gap-3 rounded-xl border px-3.5 py-3 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background ${active
-                  ? 'border-primary/40 bg-primary/5'
-                  : 'border-border bg-card hover:border-foreground/20 hover:bg-accent/40'
-                  }`}
+                className={choiceCardClass(active, 'flex items-center gap-3 px-3.5 py-3')}
               >
                 <div className="flex -space-x-1">
                   {Object.values(theme.previewColors).map((color, i) => (
@@ -334,7 +332,7 @@ export default function AppearancePage() {
       <div style={ready ? undefined : { visibility: 'hidden' }}>
         <SettingsGroup icon={AudioLines} title={t('appearance.overlayStyle')}>
           {/* 预览：放在一块浅色底上，像它平时浮在桌面上的样子 */}
-          <div className="my-4 flex flex-col items-center gap-2 rounded-xl bg-muted/50 py-6">
+          <div className="my-4 flex flex-col items-center gap-2 rounded-xl bg-panel py-6">
             <OverlayPreview theme={overlayWaveTheme} customWave={customWave} showDuration={overlayShowDuration} barCount={OVERLAY_WIDTH_PRESETS[overlayWidth].barCount} streaming={streamingDisplay} />
           </div>
 
@@ -350,10 +348,8 @@ export default function AppearancePage() {
                     type="button"
                     aria-pressed={active}
                     onClick={() => void handleOverlayThemeChange(option.theme)}
-                    className={`flex h-9 items-center justify-between gap-2 rounded-lg border px-3 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background ${animate ? 'transition-colors' : ''} ${active
-                      ? 'border-primary/40 bg-primary/5 font-medium'
-                      : 'border-border bg-card hover:border-foreground/20 hover:bg-accent/40'
-                      }`}
+                    // 设置值读回来之前不许有过渡（pitfalls 11），所以 transition 按 animate 开关
+                    className={choiceCardClass(active, cn('flex h-8 items-center justify-between gap-2 rounded-lg px-3 text-xs', !animate && 'transition-none'))}
                   >
                     {/* 选中只靠边框和底色表示；原来的圆点和边框是同一个意思说了两遍 */}
                     <span>{t(option.labelKey)}</span>
@@ -404,7 +400,7 @@ export default function AppearancePage() {
                   content={`${t('appearance.streamingHelp')}
 ${t('appearance.streamingSetupNote')}`}
                 >
-                  <Info className="h-3.5 w-3.5 shrink-0 cursor-help text-muted-foreground/50 transition-colors hover:text-muted-foreground" />
+                  <Info className="h-3.5 w-3.5 shrink-0 cursor-help text-faint transition-colors hover:text-muted-foreground" />
                 </Tooltip>
               </span>
             )}

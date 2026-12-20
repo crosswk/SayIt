@@ -66,6 +66,10 @@ import {
 import { loadAiProfiles, saveAiProfiles } from './aiProfileStore'
 import { getLocale, t } from '@/i18n'
 import { useT } from '@/i18n/useT'
+import { inputClass as fieldClass } from '@/components/ui/input'
+import { choiceCardClass } from '@/components/ui/choice-card'
+import { iconButtonClass } from '@/components/ui/icon-button'
+import { Select } from '@/components/ui/select'
 
 interface TestResult { ok: boolean; message: string; elapsed_ms: number; detail?: string }
 
@@ -153,10 +157,12 @@ function successDetail(profile: AiProfile, outcome: TestOutcome): string {
 }
 
 function renderStatusChip(status: CardStatus) {
+  // 「未测试」是默认状态，不挂标签：每张卡都带一个灰色小标签只是噪音（2026-12-20）。测过之后才显示通过 / 失败 / 耗时
+  if (status.text === t('ai.status.untested')) return null
   const chip = (
     <span
       className={cn(
-        'inline-flex items-center rounded-md px-1.5 py-0.5 text-[11px] font-medium tabular-nums',
+        'inline-flex items-center rounded-md px-1.5 py-0.5 text-2xs font-medium tabular-nums',
         status.box,
         status.hint && 'cursor-help',
       )}
@@ -256,11 +262,10 @@ function describeStatus(profile: AiProfile, checking: boolean): CardStatus {
 // 卡上标签的含义由标签自己和它的 tooltip 承担。
 const pickAdvice = () => t('ai.pickAdvice')
 
-const inputClass = 'h-9 w-full rounded-md border border-input-border bg-input-bg px-3 text-sm transition-colors focus:border-input-focus-border'
-const selectClass = 'h-9 w-full rounded-md border border-input-border bg-input-bg px-2 text-sm transition-colors focus:border-input-focus-border'
+const inputClass = fieldClass()
 const linkClass = 'inline-flex items-center gap-1 text-xs text-primary underline underline-offset-2 decoration-primary/40 transition-colors hover:decoration-primary'
-const cardIconButtonClass = 'pointer-events-auto rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40'
-const helpIconClass = 'h-3.5 w-3.5 shrink-0 cursor-help text-muted-foreground/50 transition-colors hover:text-muted-foreground'
+const cardIconButtonClass = iconButtonClass('xs', 'pointer-events-auto')
+const helpIconClass = 'h-3.5 w-3.5 shrink-0 cursor-help text-faint transition-colors hover:text-muted-foreground'
 
 export default function AIProviderSection() {
   useT()
@@ -806,10 +811,7 @@ export default function AIProviderSection() {
     return (
       <div
         key={profile.id}
-        className={cn(
-          'group relative rounded-xl border p-3 transition-colors',
-          isActive ? 'border-primary/40 bg-primary/5' : 'border-border bg-card hover:border-foreground/20 hover:bg-accent/40',
-        )}
+        className={choiceCardClass(isActive, 'group relative p-3')}
       >
         {/* 铺满整卡的单选按钮：卡上还有自己的图标按钮，所以不能把整张卡做成 <button>
             （按钮套按钮，读屏和键盘都会错）。文字是静态的，点哪儿都落到这个按钮上。 */}
@@ -847,7 +849,7 @@ export default function AIProviderSection() {
           {/* 供应商 · 主机名合成一行；主机名只在不是该供应商默认地址时才出现
               （两张都叫「OpenAI 兼容」的卡靠它区分）。完整地址悬停可见，也在编辑弹窗里 */}
           <span
-            className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground"
+            className="min-w-0 flex-1 truncate text-2xs text-muted-foreground"
             title={profile.apiUrl}
           >
             {profileSubtitle(profile)}
@@ -896,7 +898,7 @@ export default function AIProviderSection() {
   // 原来一张大卡片里装着「AI 来源」开关和一组服务卡（卡片套卡片，用户 2026-12 指出）。
   // 现在拆成两组：服务器模式下的来源开关是一个面板里的一行；服务卡直接排在「AI 服务」标题下面。
   return (
-    <div className="space-y-9">
+    <div className="space-y-10">
       {/* 只在服务器模式出现：本地/云 API 模式下 AI 整理本来就走下面选中的服务，没有第二个
           选项可选，摆一个恒定生效的开关只会让人以为它还管着别的事。
           说明文字跟着开关状态走，直接说“当前由谁整理”，比让用户从「关」反推更省事。 */}
@@ -953,7 +955,7 @@ export default function AIProviderSection() {
         action={(
           <div className="flex items-center gap-2">
             {servicesInactiveReason && (
-              <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+              <span className="rounded-full bg-muted px-2 py-0.5 text-2xs font-medium text-muted-foreground">
                 {t('ai.inactiveBadge')}
               </span>
             )}
@@ -964,20 +966,22 @@ export default function AIProviderSection() {
                 摆一颗停不掉任何东西的按钮比没有更糟。整批只等最慢那个，很快。 */}
             <Button
               variant="ghost"
-              size="sm"
-              className="h-7 shrink-0 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+              size="xs"
+              className="shrink-0 gap-1 px-2 text-muted-foreground hover:text-foreground"
               onClick={() => void handleCheckAll()}
               disabled={busy || profiles.length === 0}
             >
               <RefreshCw className={cn('h-3.5 w-3.5', batch && 'animate-spin')} aria-hidden />
               {batch ? t('ai.testingBatch', { done: batch.done, total: batch.total }) : t('ai.testAll')}
             </Button>
+            {/* 「新建」是这一组的主要操作，用带边框的按钮；原来和「测试全部」一样是一行灰字，看不出能点 */}
             <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground"
+              variant="outline"
+              size="xs"
+              className="shrink-0"
               onClick={() => openEditor(makeDraft(), true)}
             >
+              <Plus className="h-3.5 w-3.5" aria-hidden />
               {t('ai.newService')}
             </Button>
           </div>
@@ -1022,21 +1026,17 @@ export default function AIProviderSection() {
         >
           <div className="mt-4 space-y-3">
             <div>
-              <label htmlFor="ai-provider" className="mb-1 block text-sm text-muted-foreground">{t('ai.provider')}</label>
-              <select
-                id="ai-provider"
+              <label id="ai-provider-label" className="mb-1.5 block text-sm text-muted-foreground">{t('ai.provider')}</label>
+              <Select
+                labelledBy="ai-provider-label"
                 value={draft.provider}
-                onChange={(e) => handleDraftProvider(e.target.value)}
-                className={selectClass}
-              >
-                {aiProvidersForDisplay().map((p) => (
-                  <option key={p.value} value={p.value}>{p.label}</option>
-                ))}
-              </select>
+                onChange={handleDraftProvider}
+                options={aiProvidersForDisplay().map((p) => ({ value: p.value, label: p.label }))}
+              />
             </div>
 
             <div>
-              <label htmlFor="ai-api-url" className="mb-1 block text-sm text-muted-foreground">
+              <label htmlFor="ai-api-url" className="mb-1.5 block text-sm text-muted-foreground">
                 {draftProvider.urlOptional ? t('ai.apiUrlOptional') : draftProvider.keyless ? t('ai.ollamaUrl') : t('ai.apiUrl')}
               </label>
               <input
@@ -1060,7 +1060,7 @@ export default function AIProviderSection() {
               // data-modal-autofocus：弹窗打开时焦点落在密钥上（这才是要干的事），
               // 而不是第一个可聚焦元素——那是右上角的关闭按钮
               <div data-modal-autofocus>
-                <label htmlFor="ai-api-key" className="mb-1 block text-sm text-muted-foreground">API Key</label>
+                <label htmlFor="ai-api-key" className="mb-1.5 block text-sm text-muted-foreground">API Key</label>
                 <PasswordInput
                   id="ai-api-key"
                   label="API Key"
@@ -1073,7 +1073,7 @@ export default function AIProviderSection() {
                 {!notice && draftKeyHint && <FormatHint text={draftKeyHint} />}
                 {/* 密钥不是凭空出现的：说一句它从哪来，免得用户以为自己看错了 */}
                 {draftKeyInherited && (
-                  <p className="mt-1 text-[11px] text-muted-foreground">
+                  <p className="mt-1 text-2xs text-muted-foreground">
                     {t('ai.keyReused', { provider: draftProvider.label })}
                   </p>
                 )}
@@ -1098,7 +1098,7 @@ export default function AIProviderSection() {
             )}
 
             <div>
-              <label htmlFor="ai-model" className="mb-1 block text-sm text-muted-foreground">{t('ai.model')}</label>
+              <label htmlFor="ai-model" className="mb-1.5 block text-sm text-muted-foreground">{t('ai.model')}</label>
               {/* 原来这里是 <input list=...>：Chromium 会画一个下拉箭头，但它其实是个自由文本框，
                   "又是下拉又要我填"两头都不像。现在拆开——输入框只管输入，推荐名做成可点的小按钮 */}
               <div className="flex items-center gap-2">
@@ -1116,8 +1116,7 @@ export default function AIProviderSection() {
                 />
                 <Button
                   variant="outline"
-                  size="sm"
-                  className="h-9 shrink-0"
+                  className="shrink-0"
                   onClick={() => addModel(modelInput)}
                   disabled={!modelInput.trim()}
                 >
@@ -1130,7 +1129,7 @@ export default function AIProviderSection() {
                   {draftModels.map((model) => (
                     <span
                       key={model}
-                      className="inline-flex items-center gap-1 rounded-md border border-border bg-secondary/50 py-0.5 pl-2 pr-1 text-xs"
+                      className="inline-flex items-center gap-1 rounded-md border border-border bg-muted py-0.5 pl-2 pr-1 text-xs"
                     >
                       {model}
                       <button
@@ -1149,7 +1148,7 @@ export default function AIProviderSection() {
               {/* 这里原来还有一排「推荐模型」小按钮，去掉了：新建时该供应商的推荐模型
                   已经预先躺在上面的清单里，输入框的 placeholder 也写着它，
                   再摆一排按钮是把同一件事说第三遍。 */}
-              <p className="mt-1.5 text-[11px] text-muted-foreground">
+              <p className="mt-1.5 text-2xs text-muted-foreground">
                 {t('ai.multiModelHint')}
               </p>
             </div>
@@ -1163,17 +1162,15 @@ export default function AIProviderSection() {
             {/* 两个入口：「保存」只落盘，「保存并测试」额外真调一次。
                 此前只有后者——想改个地址、或者先把几个模型填上待会儿再测，
                 都被强迫付一次计费调用。关闭走右上角那个叉（Esc、点背板也行）。 */}
-            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border/60 pt-3">
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-divider pt-3">
               <Button
                 variant="outline"
-                size="sm"
-                className="h-9"
                 onClick={() => void handleSave(false)}
                 disabled={busy}
               >
                 {t('common.save')}
               </Button>
-              <Button size="sm" className="h-9" onClick={() => void handleSave(true)} disabled={busy}>
+              <Button onClick={() => void handleSave(true)} disabled={busy}>
                 {saving ? t('common.processing') : draftModels.length > 1 ? t('ai.saveAndTestCount', { count: draftModels.length }) : t('ai.saveAndTest')}
               </Button>
             </div>
@@ -1187,7 +1184,7 @@ export default function AIProviderSection() {
             {profileTitle(pendingDelete)} ({profileSubtitle(pendingDelete)}). {t('ai.deleteBody')}
           </p>
           <div className="mt-4 flex items-center justify-end gap-2">
-            <Button variant="outline" size="sm" className="h-9" onClick={() => setPendingDeleteId('')}>
+            <Button variant="outline" onClick={() => setPendingDeleteId('')}>
               {t('common.cancel')}
             </Button>
             <button

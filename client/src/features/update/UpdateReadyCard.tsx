@@ -21,7 +21,7 @@ export default function UpdateReadyCard({ data, onInstall, onDismiss, sending, a
     <section className="update-ready-card" role="region" aria-labelledby="update-ready-title" aria-busy={busy}>
       <button
         type="button"
-        className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full text-muted-foreground/50 transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
+        className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full text-faint transition-colors hover:bg-muted hover:text-foreground disabled:opacity-40"
         onClick={onDismiss}
         disabled={busy}
         aria-label={t('update.dismiss')}
@@ -35,13 +35,13 @@ export default function UpdateReadyCard({ data, onInstall, onDismiss, sending, a
       </div>
 
       <div className="mt-2" aria-live="polite">
-        <h2 id="update-ready-title" className="px-1 text-[13px] font-medium leading-5 tracking-[-0.01em]">
+        <h2 id="update-ready-title" className="px-1 text-sm font-medium leading-5 tracking-[-0.01em]">
           {t('update.readyTitle')}
         </h2>
-        <p className="mt-0.5 flex flex-wrap items-center justify-center gap-x-1.5 text-[11px] leading-4 tabular-nums text-muted-foreground">
+        <p className="mt-0.5 flex flex-wrap items-center justify-center gap-x-1.5 text-2xs leading-4 tabular-nums text-muted-foreground">
           <span>v{data.currentVersion}</span>
-          <span className="text-muted-foreground/60">→</span>
-          <span className="font-medium text-foreground/80">v{data.version}</span>
+          <span className="text-faint">→</span>
+          <span className="font-medium text-foreground/75">v{data.version}</span>
         </p>
         {(data.installFailed || actionFailed) && (
           <p className="mt-2 text-xs leading-relaxed text-destructive-strong" role="alert">
@@ -50,8 +50,8 @@ export default function UpdateReadyCard({ data, onInstall, onDismiss, sending, a
         )}
       </div>
 
-      <Button
-        className="update-ready-action mt-2.5 h-7 min-w-[64px] gap-1 rounded-full px-2.5 text-xs"
+      <Button size="xs"
+        className="update-ready-action mt-2.5 min-w-[64px] gap-1 rounded-full"
         onClick={onInstall}
         disabled={busy}
         title={t('update.restartHint')}

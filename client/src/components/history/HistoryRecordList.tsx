@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Trash2, VolumeX, Star, Play, Pause, RotateCcw, Loader2, Download, Copy, X, FolderOpen, Pencil, ChevronDown, ChevronUp, SpellCheck } from 'lucide-react'
 import { Tooltip } from '@/components/ui/tooltip'
 import { SuccessCheck } from '@/components/ui/success-check'
-import { Card, CardContent } from '@/components/ui/card'
 import { type HistoryRecord } from '@/services/store'
 import * as bridge from '@/services/bridge'
 import { pickVoiceDurationSec } from '@/services/timeModel'
@@ -16,6 +15,8 @@ import { useRecordingPlayback } from './useRecordingPlayback'
 import { AudioProgressBar } from './AudioProgressBar'
 import { AsrCorrectionDialog } from './AsrCorrectionDialog'
 import { groupByDay } from './dayGroups'
+import { textareaClass } from '@/components/ui/input'
+import { iconButtonClass } from '@/components/ui/icon-button'
 
 /** 云 API 内部 key → 用户友好的模型 ID */
 const ASR_PROVIDER_DISPLAY: Record<string, string> = {
@@ -76,7 +77,7 @@ function highlightText(text: string, keyword: string) {
   while (idx !== -1) {
     if (idx > from) parts.push(text.slice(from, idx))
     parts.push(
-      <mark key={key++} className="rounded-sm bg-amber-200/70 px-0.5 text-inherit dark:bg-amber-500/30">
+      <mark key={key++} className="rounded-sm bg-warning/30 px-0.5 text-inherit">
         {text.slice(idx, idx + kw.length)}
       </mark>,
     )
@@ -232,14 +233,15 @@ function HistoryItem({
 
   return (
     <div
-      className="group rounded-md transition-colors hover:bg-accent/50"
+      className="group rounded-md transition-colors hover:bg-accent/40"
       // 关掉滚动锚定：Chromium 默认会在行高变化时自动调 scrollTop 去"稳住"某个锚点元素，
       // 锚点若落在展开行下方，补偿的结果就是内容（含你刚点开的这行）往上蹿 ——
       // 表现为"有时往上、有时往下，挤来挤去"。关掉之后展开一律向下推，行为可预期。
       style={{ overflowAnchor: 'none' }}
     >
       <div className="flex items-start gap-2 px-2 py-2">
-        <span className="w-12 shrink-0 pt-0.5 text-xs text-muted-foreground">
+        {/* min-w + nowrap：英文是 12 小时制（「12:35 AM」），固定 w-12 会折成两行 */}
+        <span className="min-w-12 shrink-0 whitespace-nowrap pt-0.5 text-xs tabular-nums text-muted-foreground">
           {formatTime(record.timestamp)}
         </span>
 
@@ -252,7 +254,7 @@ function HistoryItem({
                   onChange={(e) => { setEditText(e.target.value); editTextRef.current = e.target.value }}
                   autoFocus
                   rows={Math.min(Math.max(editText.split('\n').length, 2), 12)}
-                  className="w-full resize-y rounded-md border border-input-border bg-input-bg px-2.5 py-1.5 text-sm leading-relaxed focus:border-input-focus-border focus:outline-none"
+                  className={textareaClass('lg')}
                   onBlur={() => { void commitEdit() }}
                   onKeyDown={(e) => {
                     // Esc 取消（不保存）；Ctrl/Cmd+Enter 立即保存（失焦触发提交）
@@ -260,12 +262,12 @@ function HistoryItem({
                     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); (e.target as HTMLTextAreaElement).blur() }
                   }}
                 />
-                <span className="mt-1 inline-block text-[11px] text-muted-foreground/50">{t('record.editHint')}</span>
+                <span className="mt-1 inline-block text-2xs text-faint">{t('record.editHint')}</span>
               </div>
             ) : isEmpty ? (
               <div className="flex items-center gap-2">
-                <VolumeX className="h-3.5 w-3.5 text-muted-foreground/40" />
-                <p className="text-sm italic text-muted-foreground/60">{t('record.noSpeech')}</p>
+                <VolumeX className="h-3.5 w-3.5 text-faint" />
+                <p className="text-sm italic text-faint">{t('record.noSpeech')}</p>
               </div>
             ) : (
               <div
@@ -283,7 +285,7 @@ function HistoryItem({
                   // 编辑过的记录：在正文末尾内联一个小铅笔图标（hover 提示「已编辑」），不占额外行、不混入正文文本
                   const editedMark = record.manualEditedAt ? (
                     <Tooltip content={t('record.edited')}>
-                      <Pencil className="ml-1 inline-block h-3 w-3 translate-y-[1px] text-muted-foreground/40" />
+                      <Pencil className="ml-1 inline-block h-3 w-3 translate-y-[1px] text-faint" />
                     </Tooltip>
                   ) : null
                   if (text.includes('\n')) {
@@ -311,7 +313,7 @@ function HistoryItem({
                       setTimeout(() => setCopied(false), 1500)
                     })
                   }}
-                  className="inline-flex items-center rounded p-1 transition-colors hover:bg-accent"
+                  className={iconButtonClass('xs')}
                   aria-label={t('record.copy')}
                 >
                   {copied ? (
@@ -327,10 +329,10 @@ function HistoryItem({
               <Tooltip content={record.favorite ? t('record.unfavorite') : t('record.favorite')}>
                 <button
                   onClick={() => onToggleFavorite(!record.favorite)}
-                  className="rounded p-1 hover:bg-accent"
+                  className={iconButtonClass('xs')}
                   aria-label={record.favorite ? t('record.unfavorite') : t('record.favorite')}
                 >
-                  <Star className={`h-3.5 w-3.5 ${record.favorite ? 'fill-amber-400 text-amber-500' : 'text-muted-foreground'}`} />
+                  <Star className={`h-3.5 w-3.5 ${record.favorite ? 'fill-warning text-warning-strong' : 'text-muted-foreground'}`} />
                 </button>
               </Tooltip>
             )}
@@ -338,7 +340,7 @@ function HistoryItem({
             <Tooltip content={expanded ? t('record.collapse') : t('record.expand')}>
               <button
                 onClick={() => setExpanded(!expanded)}
-                className="rounded p-1 hover:bg-accent"
+                className={iconButtonClass('xs')}
                 aria-label={t('record.details')}
                 aria-expanded={expanded}
               >
@@ -351,7 +353,7 @@ function HistoryItem({
             <Tooltip content={t('record.deleteRecord')}>
               <button
                 onClick={onDelete}
-                className="rounded p-1 hover:bg-accent"
+                className={iconButtonClass('xs')}
                 aria-label={t('record.delete')}
               >
                 <Trash2 className="h-3.5 w-3.5 text-destructive" />
@@ -412,7 +414,7 @@ function HistoryItem({
                         <button
                           type="button"
                           onClick={startEdit}
-                          className="relative top-[0.5px] flex h-7 w-7 items-center justify-center rounded p-1.5 hover:bg-accent"
+                          className={iconButtonClass('sm', 'relative top-[0.5px]')}
                           aria-label={t('record.edit')}
                         >
                           <Pencil className="h-3.5 w-3.5 text-muted-foreground" />
@@ -425,7 +427,7 @@ function HistoryItem({
                           type="button"
                           onClick={() => { void playback.toggle() }}
                           disabled={playback.loading}
-                          className="relative top-[0.5px] flex h-7 w-7 items-center justify-center rounded p-1.5 hover:bg-accent disabled:opacity-50"
+                          className={iconButtonClass('sm', 'relative top-[0.5px]')}
                           aria-label={playback.playing ? t('record.pause') : t('record.play')}
                         >
                           {playback.loading ? (
@@ -444,7 +446,7 @@ function HistoryItem({
                           type="button"
                           onClick={() => { void handleDownloadAudio() }}
                           disabled={downloading}
-                          className="relative top-[0.5px] flex h-7 w-7 items-center justify-center rounded p-1.5 hover:bg-accent disabled:opacity-50"
+                          className={iconButtonClass('sm', 'relative top-[0.5px]')}
                           aria-label={t('record.downloadAudio')}
                         >
                           {downloading ? (
@@ -464,7 +466,7 @@ function HistoryItem({
                         <button
                           type="button"
                           onClick={() => setCorrecting(true)}
-                          className="relative top-[0.5px] flex h-7 w-7 items-center justify-center rounded p-1.5 hover:bg-accent"
+                          className={iconButtonClass('sm', 'relative top-[0.5px]')}
                           aria-label={asrCorrectionSubmitted ? t('asrCorrection.entrySubmitted') : t('asrCorrection.entry')}
                         >
                           <SpellCheck className={`h-3.5 w-3.5 ${asrCorrectionSubmitted ? 'text-success' : 'text-muted-foreground'}`} />
@@ -477,7 +479,7 @@ function HistoryItem({
                           type="button"
                           onClick={() => { void handleReprocess() }}
                           disabled={reprocessing}
-                          className="relative top-[0.5px] flex h-7 w-7 items-center justify-center rounded p-1.5 hover:bg-accent disabled:opacity-50"
+                          className={iconButtonClass('sm', 'relative top-[0.5px]')}
                           aria-label={t('record.reprocess')}
                         >
                           {reprocessing ? (
@@ -495,7 +497,7 @@ function HistoryItem({
                     <span className="min-w-0 truncate">{t('record.savedTo', { path: downloadPath })}</span>
                     <button
                       onClick={() => void invoke('reveal_file_in_folder', { filePath: downloadPath })}
-                      className="shrink-0 rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                      className={iconButtonClass('xs')}
                       aria-label={t('record.openFolder')}
                     >
                       <FolderOpen className="h-3.5 w-3.5" />
@@ -551,10 +553,10 @@ function DayGroup({
   highlight?: string
 }) {
   return (
-    <Card>
-      <CardContent className="p-4">
-        <h2 className="mb-2 text-sm font-medium text-muted-foreground">{label}</h2>
-        <div className="divide-y">
+    // 一天一组：日期标题 + 一条线，不再套卡片（和设置页的分组同一种画法）
+    <section>
+      <h2 className="mb-2 text-xs text-muted-foreground">{label}</h2>
+      <div className="divide-y divide-divider border-t border-divider">
           {records.map((record) => (
             <HistoryItem
               key={record.id}
@@ -567,9 +569,8 @@ function DayGroup({
               highlight={highlight}
             />
           ))}
-        </div>
-      </CardContent>
-    </Card>
+      </div>
+    </section>
   )
 }
 
@@ -589,11 +590,11 @@ export default function HistoryRecordList({
   const dayGroups = useMemo(() => groupByDay(records, getDayLabel), [records])
 
   if (records.length === 0) {
-    return <p className="py-12 text-center text-muted-foreground">{resolvedEmptyText}</p>
+    return <p className="py-12 text-center text-sm text-muted-foreground">{resolvedEmptyText}</p>
   }
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-6">
       {dayGroups.map((group) => (
         <DayGroup
           key={group.dayStart}

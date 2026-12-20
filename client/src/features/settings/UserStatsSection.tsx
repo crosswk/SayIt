@@ -106,7 +106,7 @@ export default function UserStatsSection({ userStats }: { userStats: UserStats }
       <CardContent className="space-y-4 p-6">
         <div className="flex items-start justify-between">
           <div>
-            <h2 className="text-lg font-semibold">{t('stats.title')}</h2>
+            <h2 className="text-base font-semibold">{t('stats.title')}</h2>
             <p className="mt-1 text-xs text-muted-foreground">
               {t('stats.desc')}
             </p>
@@ -130,15 +130,15 @@ export default function UserStatsSection({ userStats }: { userStats: UserStats }
         <div className="grid gap-3 sm:grid-cols-3">
           <div className="rounded-xl border bg-card px-4 py-3">
             <p className="text-xs text-muted-foreground">{t('stats.outputChars')}</p>
-            <p className="mt-1 text-lg font-semibold">{displayStats.totalWords.toLocaleString(getLocale())}</p>
+            <p className="mt-1 text-base font-semibold">{displayStats.totalWords.toLocaleString(getLocale())}</p>
           </div>
           <div className="rounded-xl border bg-card px-4 py-3">
             <p className="text-xs text-muted-foreground">{t('stats.records')}</p>
-            <p className="mt-1 text-lg font-semibold">{displayStats.totalSessions.toLocaleString(getLocale())}</p>
+            <p className="mt-1 text-base font-semibold">{displayStats.totalSessions.toLocaleString(getLocale())}</p>
           </div>
           <div className="rounded-xl border bg-card px-4 py-3">
             <p className="text-xs text-muted-foreground">{t('stats.avgChars')}</p>
-            <p className="mt-1 text-lg font-semibold">{displayStats.avgWords.toLocaleString(getLocale())}</p>
+            <p className="mt-1 text-base font-semibold">{displayStats.avgWords.toLocaleString(getLocale())}</p>
           </div>
         </div>
 

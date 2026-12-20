@@ -4,7 +4,7 @@
 // 全局一个设置，不跟着服务卡走：换一家服务不用重选。只有 supportsCloudAsrLanguage 的服务会收到它，
 // 当前服务不支持时就在下面说一句「会自动识别」，而不是让人以为设了就生效。
 
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { InfoTip } from '@/components/ui/info-tip'
 import { SettingsPanel, SettingsRow } from './SettingsLayout'
 import { Select, type SelectOption } from '@/components/ui/select'
@@ -16,7 +16,8 @@ import { getSetting, setSetting } from '@/services/store'
 import { languageName, nativeLanguageName } from '@/services/voiceActions/languages'
 import { getModeStatus, subscribeModeStatus } from '@/stores/modeStatus'
 
-export default function CloudAsrLanguageSection() {
+/** children：跟在「识别语言」后面的行（语音引擎页把「识别测试」放进来，两行在同一条线下面）。 */
+export default function CloudAsrLanguageSection({ children }: { children?: ReactNode }) {
   const t = useT()
   const [language, setLanguage] = useState<string | null>(null)
   const [provider, setProvider] = useState('')
@@ -50,7 +51,8 @@ export default function CloudAsrLanguageSection() {
   ], [locale, t])
 
   // 读回之前不画，免得先显示「自动」再跳成已保存的语种（pitfalls 11）
-  if (language === null) return null
+  // 语种还没读回来时也要把 children（识别测试）画出来，只是先不画语言那一行
+  if (language === null) return children ? <SettingsPanel>{children}</SettingsPanel> : null
 
   const unsupported = language !== 'auto' && provider !== '' && !supportsCloudAsrLanguage(provider)
 
@@ -71,7 +73,7 @@ export default function CloudAsrLanguageSection() {
           <>
             <span>{t('cloudAsrLanguage.desc')}</span>
             {unsupported && (
-              <span className="mt-1 block text-amber-600 dark:text-amber-500">
+              <span className="mt-1 block text-warning-strong">
                 {t('cloudAsrLanguage.unsupported', { name: modeStatus.detail || provider })}
               </span>
             )}
@@ -93,6 +95,7 @@ export default function CloudAsrLanguageSection() {
           />
         )}
       />
+      {children}
     </SettingsPanel>
   )
 }

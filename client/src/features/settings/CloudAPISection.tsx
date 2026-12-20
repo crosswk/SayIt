@@ -54,6 +54,10 @@ import { loadAsrProfiles, saveAsrProfiles } from './asrProfileStore'
 import { formatCheckedAt, formatLatency, isCheckFresh } from './aiProviderCatalog'
 import { getLocale, t, type TranslationKey } from '@/i18n'
 import { useT } from '@/i18n/useT'
+import { inputClass as fieldClass, textareaClass as fieldTextareaClass } from '@/components/ui/input'
+import { choiceCardClass } from '@/components/ui/choice-card'
+import { iconButtonClass } from '@/components/ui/icon-button'
+import { Select } from '@/components/ui/select'
 
 const DOC_URL = 'https://my.feishu.cn/wiki/V4vLw2UfDiWcATkK2dyckhvynzc'
 
@@ -86,11 +90,10 @@ const OMNI_PROMPT_PRESETS = [
   { value: OMNI_PROMPT_POLISH, labelKey: 'asr.omniPreset.polish' },
 ] as const satisfies readonly { value: string; labelKey: TranslationKey }[]
 
-const inputClass = 'h-9 w-full rounded-md border border-input-border bg-input-bg px-3 text-sm transition-colors focus:border-input-focus-border'
-const selectClass = 'h-9 w-full rounded-md border border-input-border bg-input-bg px-2 text-sm transition-colors focus:border-input-focus-border'
+const inputClass = fieldClass()
 const linkClass = 'inline-flex items-center gap-1 text-xs text-primary underline underline-offset-2 decoration-primary/40 transition-colors hover:decoration-primary'
-const cardIconButtonClass = 'pointer-events-auto rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40'
-const helpIconClass = 'h-3.5 w-3.5 shrink-0 cursor-help text-muted-foreground/50 transition-colors hover:text-muted-foreground'
+const cardIconButtonClass = iconButtonClass('xs', 'pointer-events-auto')
+const helpIconClass = 'h-3.5 w-3.5 shrink-0 cursor-help text-faint transition-colors hover:text-muted-foreground'
 
 interface Notice {
   tone: FeedbackTone
@@ -599,10 +602,7 @@ export default function CloudAPISection() {
     return (
       <div
         key={profile.id}
-        className={cn(
-          'group relative rounded-xl border p-3 transition-colors',
-          isActive ? 'border-primary/40 bg-primary/5' : 'border-border bg-card hover:border-foreground/20 hover:bg-accent/40',
-        )}
+        className={choiceCardClass(isActive, 'group relative p-3')}
       >
         {/* 铺满整卡的单选按钮：卡上还有自己的图标按钮，不能把整张卡做成 <button>
             （按钮套按钮，读屏和键盘都会错） */}
@@ -621,15 +621,18 @@ export default function CloudAPISection() {
             </Tooltip>
           )}
           <span className="min-w-0 flex-1 truncate text-xs font-medium" title={title}>{title}</span>
-          <Tooltip className="pointer-events-auto relative z-10 shrink-0" variant="light" content={status.hint}>
-            <span className={cn('cursor-help rounded-full px-2 py-0.5 text-[11px] font-medium', chipToneClass[status.tone])}>
-              {status.label}
-            </span>
-          </Tooltip>
+          {/* 「未测试」是默认状态，不挂标签（和 AI 服务卡片一致） */}
+          {status.label !== t('asr.status.untested') && (
+            <Tooltip className="pointer-events-auto relative z-10 shrink-0" variant="light" content={status.hint}>
+              <span className={cn('cursor-help rounded-full px-2 py-0.5 text-2xs font-medium', chipToneClass[status.tone])}>
+                {status.label}
+              </span>
+            </Tooltip>
+          )}
         </div>
         <div className="mt-1 flex items-center gap-1.5">
           {/* title 给完整模型 ID：卡上显示的是短名，鼠标悬停能看到真名 */}
-          <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground" title={modelLine}>
+          <span className="min-w-0 flex-1 truncate text-2xs text-muted-foreground" title={modelLine}>
             {modelLine}
           </span>
           {/* 待配置的卡片按钮常驻：它正在等用户去填东西，把唯一的入口藏进 hover
@@ -674,7 +677,7 @@ export default function CloudAPISection() {
             </Tooltip>
           </div>
         </div>
-        <p className="mt-1 line-clamp-2 text-[11px] leading-snug text-muted-foreground/80">
+        <p className="mt-1 line-clamp-2 text-2xs leading-snug text-muted-foreground">
           {entry.blurb}
           {/* 地区提示多数供应商为空（见 asrAvailabilityLabel），条件渲染避免留一个空 span 和多余空格 */}
           {availability !== '' && <> <span className="font-medium">{availability}</span></>}
@@ -705,31 +708,25 @@ export default function CloudAPISection() {
       >
         <div className="mt-4 space-y-3">
           <div>
-            <label htmlFor="asr-provider" className="mb-1 block text-sm text-muted-foreground">{t('asr.provider')}</label>
-            <select
-              id="asr-provider"
+            <label id="asr-provider-label" className="mb-1.5 block text-sm text-muted-foreground">{t('asr.provider')}</label>
+            <Select
+              labelledBy="asr-provider-label"
               value={draft.provider}
-              onChange={(e) => handleDraftProvider(e.target.value)}
-              className={selectClass}
-            >
-              {/* 平铺，**不按「内置 / 自己填地址」分组**。曾经分成两个 optgroup，
+              onChange={handleDraftProvider}
+              /* 平铺，**不按「内置 / 自己填地址」分组**。曾经分成两个 optgroup，
                   用户否掉了：在他看来这些都是「一个能用的语音识别服务」，分组等于把
                   我们的实现差异摆到选择界面上。要填什么由下面那几栏各自说明
-                  （地址栏和协议栏本来就只在需要时出现）。 */}
-              {ASR_PROVIDERS.map((p) => {
+                  （地址栏和协议栏本来就只在需要时出现）。 */
+              options={ASR_PROVIDERS.map((p) => {
                 const models = asrModelsOf(p)
                 // 多模型的只列平台名（模型由下面那个下拉选）；**单模型的直接把模型名
                 // 带出来** —— 那种情况下下面的模型下拉根本不渲染，不带的话用户在这一步
                 // 完全看不到自己要用的是哪个模型。协议卡除外：它那一个模型只是默认值，
                 // 真正用哪个由用户自己填。
                 const showModel = models.length === 1 && !p.customEndpoint
-                return (
-                  <option key={p.id} value={p.id}>
-                    {showModel ? `${p.label} · ${models[0].id}` : p.label}
-                  </option>
-                )
+                return { value: p.id, label: showModel ? `${p.label} · ${models[0].id}` : p.label }
               })}
-            </select>
+            />
             <p className="mt-1 text-xs text-muted-foreground">
               {draftEntry?.blurb}
               {draftAvailability !== '' && <> <span className="font-medium">{draftAvailability}</span></>}
@@ -740,7 +737,7 @@ export default function CloudAPISection() {
               这一栏是为了取代「自动在标题后面补密钥末 4 位」那个做法 —— 同平台两张卡
               到底差在哪，用户比我们清楚，而我们那个区分方式让人以为密钥泄露了。 */}
           <div>
-            <label htmlFor="asr-name" className="mb-1 block text-sm text-muted-foreground">
+            <label htmlFor="asr-name" className="mb-1.5 block text-sm text-muted-foreground">
               {t('asr.cardName')}
             </label>
             <input
@@ -759,7 +756,7 @@ export default function CloudAPISection() {
               千问那张卡就是。协议卡是必填，内置卡是可选覆盖（中转站 / 反代）。 */}
           {draftModelOption?.supportsCustomUrl && (
             <div>
-              <label htmlFor="asr-api-url" className="mb-1 block text-sm text-muted-foreground">
+              <label htmlFor="asr-api-url" className="mb-1.5 block text-sm text-muted-foreground">
                 {draftModelOption.requiresCustomUrl ? t('asr.apiUrl') : t('asr.apiUrlOptional')}
               </label>
               <input
@@ -783,19 +780,15 @@ export default function CloudAPISection() {
               但默认值让绝大多数人不必碰它。 */}
           {draftEntry?.customEndpoint && (
             <div>
-              <label htmlFor="asr-protocol" className="mb-1 block text-sm text-muted-foreground">
+              <label id="asr-protocol-label" className="mb-1.5 block text-sm text-muted-foreground">
                 {t('asr.protocol')}
               </label>
-              <select
-                id="asr-protocol"
+              <Select
+                labelledBy="asr-protocol-label"
                 value={draft.protocol}
-                onChange={(e) => patchDraft({ protocol: parseAsrCompatProtocol(e.target.value) })}
-                className={selectClass}
-              >
-                {ASR_COMPAT_PROTOCOLS.map((value) => (
-                  <option key={value} value={value}>{t(`asr.protocol.${value}`)}</option>
-                ))}
-              </select>
+                onChange={(value) => patchDraft({ protocol: parseAsrCompatProtocol(value) })}
+                options={ASR_COMPAT_PROTOCOLS.map((value) => ({ value, label: t(`asr.protocol.${value}`) }))}
+              />
               <p className="mt-1 text-xs text-muted-foreground">{t('asr.protocolHint')}</p>
             </div>
           )}
@@ -804,7 +797,7 @@ export default function CloudAPISection() {
               给个下拉等于替用户瞎猜。占位符给的是常见默认值。 */}
           {draftEntry?.customEndpoint && (
             <div>
-              <label htmlFor="asr-model-text" className="mb-1 block text-sm text-muted-foreground">
+              <label htmlFor="asr-model-text" className="mb-1.5 block text-sm text-muted-foreground">
                 {t('asr.model')}
               </label>
               <input
@@ -826,33 +819,20 @@ export default function CloudAPISection() {
               别家的模型名不带厂商前缀，groupAsrModelsByVendor 会返回 null 走平铺。 */}
           {draftModels.length > 1 && (
             <div>
-              <label htmlFor="asr-model" className="mb-1 block text-sm text-muted-foreground">{t('asr.model')}</label>
-              <select
-                id="asr-model"
+              <label id="asr-model-label" className="mb-1.5 block text-sm text-muted-foreground">{t('asr.model')}</label>
+              <Select
+                labelledBy="asr-model-label"
                 value={resolveAsrModel(draft)}
-                onChange={(e) => patchDraft({ model: e.target.value })}
-                className={selectClass}
-              >
-                {draftModelGroups
-                  ? draftModelGroups.map(([vendor, models]) => (
-                    <optgroup key={vendor} label={vendor}>
-                      {models.map((option) => (
-                        <option key={option.id} value={option.id}>
-                          {option.id === draftModels[0].id
-                            ? t('asr.modelDefaultOption', { model: option.id })
-                            : option.id}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))
-                  : draftModels.map((option, index) => (
-                    <option key={option.id} value={option.id}>
-                      {index === 0
-                        ? t('asr.modelDefaultOption', { model: option.id })
-                        : option.id}
-                    </option>
-                  ))}
-              </select>
+                onChange={(model) => patchDraft({ model })}
+                options={(draftModelGroups
+                  ? draftModelGroups.flatMap(([vendor, models]) => models.map((option) => ({ option, group: vendor as string | undefined })))
+                  : draftModels.map((option) => ({ option, group: undefined as string | undefined }))
+                ).map(({ option, group }) => ({
+                  value: option.id,
+                  label: option.id === draftModels[0].id ? t('asr.modelDefaultOption', { model: option.id }) : option.id,
+                  group,
+                }))}
+              />
               {/* 选中模型自己的一句定位优先 —— 真正要帮用户做的决定是「在这一家里面
                   选哪个」，而那五个千问模型的差别比千问和豆包的差别还大。
                   模型没写 blurb 时退回讲整张卡的那句话。 */}
@@ -884,7 +864,7 @@ export default function CloudAPISection() {
 
           {draftIsDoubao && draft.console === 'legacy' && (
             <div>
-              <label htmlFor="asr-app-id" className="mb-1 block text-sm text-muted-foreground">App ID</label>
+              <label htmlFor="asr-app-id" className="mb-1.5 block text-sm text-muted-foreground">App ID</label>
               <input
                 id="asr-app-id"
                 value={draft.appId}
@@ -902,7 +882,7 @@ export default function CloudAPISection() {
           {/* data-modal-autofocus：弹窗打开时焦点落在密钥上（这才是要干的事），
               而不是第一个可聚焦元素 */}
           <div data-modal-autofocus>
-            <label htmlFor="asr-api-key" className="mb-1 block text-sm text-muted-foreground">{keyLabel}</label>
+            <label htmlFor="asr-api-key" className="mb-1.5 block text-sm text-muted-foreground">{keyLabel}</label>
             <PasswordInput
               id="asr-api-key"
               label={keyLabel}
@@ -928,7 +908,7 @@ export default function CloudAPISection() {
             )}
             {/* 密钥不是凭空出现的：说一句它从哪来，免得用户以为自己看错了 */}
             {draftKeyInherited && (
-              <p className="mt-1 text-[11px] text-muted-foreground">
+              <p className="mt-1 text-2xs text-muted-foreground">
                 {t('asr.keyReused')}
               </p>
             )}
@@ -953,7 +933,7 @@ export default function CloudAPISection() {
 
           {draftModelOption?.needsWorkspaceId && (
             <div>
-              <label htmlFor="qwen-workspace-id" className="mb-1 block text-sm text-muted-foreground">
+              <label htmlFor="qwen-workspace-id" className="mb-1.5 block text-sm text-muted-foreground">
                 {t('asr.workspaceId')}
               </label>
               <PasswordInput
@@ -991,7 +971,7 @@ export default function CloudAPISection() {
                 onChange={(e) => patchDraft({ omniPrompt: e.target.value })}
                 placeholder={DEFAULT_OMNI_PROMPT}
                 rows={2}
-                className="w-full resize-y rounded-md border border-input-border bg-input-bg px-3 py-2 text-sm transition-colors focus:border-input-focus-border"
+                className={fieldTextareaClass('lg')}
               />
               <p className="mt-1.5 text-xs text-muted-foreground">
                 {t('asr.omniNote')}
@@ -1000,8 +980,8 @@ export default function CloudAPISection() {
           )}
 
           <div className="flex items-center justify-end gap-2 pt-1">
-            <Button variant="outline" size="sm" onClick={closeEditor} disabled={saving}>{t('common.cancel')}</Button>
-            <Button size="sm" onClick={() => void handleSaveDraft()} disabled={saving || !draftDirty}>
+            <Button variant="outline" onClick={closeEditor} disabled={saving}>{t('common.cancel')}</Button>
+            <Button onClick={() => void handleSaveDraft()} disabled={saving || !draftDirty}>
               {saving ? t('common.saving') : t('common.save')}
             </Button>
           </div>
@@ -1018,7 +998,8 @@ export default function CloudAPISection() {
     <SettingsGroup
       icon={Cloud}
       title={t('asr.title')}
-      description={t('asr.desc')}
+      // 一张卡都没有时不写「点一张即启用」
+      description={profiles.length > 0 ? t('asr.desc') : undefined}
       bare
       action={(
         <div className="flex items-center gap-2">
@@ -1029,15 +1010,16 @@ export default function CloudAPISection() {
               摆一颗停不掉任何东西的按钮比没有更糟。整批只等最慢那张，很快。 */}
           <Button
             variant="ghost"
-            size="sm"
-            className="h-7 shrink-0 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+            size="xs"
+            className="shrink-0 gap-1 px-2 text-muted-foreground hover:text-foreground"
             onClick={() => void handleTestAll()}
             disabled={busy || profiles.length === 0}
           >
             <RefreshCw className={cn('h-3.5 w-3.5', batch && 'animate-spin')} aria-hidden />
             {batch ? t('asr.testingBatch', { done: batch.done, total: batch.total }) : t('asr.testAll')}
           </Button>
-          <Button variant="ghost" size="sm" className="h-7 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground" onClick={handleNew} disabled={busy}>
+          <Button variant="outline" size="xs" className="shrink-0" onClick={handleNew} disabled={busy}>
+            <Plus className="h-3.5 w-3.5" aria-hidden />
             {t('asr.newService')}
           </Button>
         </div>
@@ -1073,8 +1055,8 @@ export default function CloudAPISection() {
                 {t('asr.deleteBody', { name: asrCardTitle(pendingDelete, profiles.filter((p) => p.provider === pendingDelete.provider).length) })}
               </p>
               <div className="flex items-center justify-end gap-2">
-                <Button variant="outline" size="sm" onClick={() => setPendingDeleteId('')}>{t('common.cancel')}</Button>
-                <Button size="sm" variant="destructive" onClick={() => void handleDelete(pendingDelete.id)}>{t('common.delete')}</Button>
+                <Button variant="outline" onClick={() => setPendingDeleteId('')}>{t('common.cancel')}</Button>
+                <Button variant="destructive" onClick={() => void handleDelete(pendingDelete.id)}>{t('common.delete')}</Button>
               </div>
             </div>
           </Modal>

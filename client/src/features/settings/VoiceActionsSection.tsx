@@ -43,9 +43,10 @@ import { describeProviderError } from '@/lib/errorMessages'
 import { loadAiProfiles } from './aiProfileStore'
 import { isProfileComplete, profileSubtitle, profileTitle, type AiProfile } from './aiProviderCatalog'
 import { ComboShortcutInput } from './ShortcutInputs'
+import { inputClass as fieldClass, textareaClass as fieldTextareaClass } from '@/components/ui/input'
 
-const inputClass = 'h-8 w-full rounded-md border border-input-border bg-input-bg px-2.5 text-xs'
-const textareaClass = 'w-full resize-y rounded-md border border-input-border bg-input-bg px-3 py-2 text-xs leading-normal'
+const inputClass = fieldClass()
+const textareaClass = fieldTextareaClass()
 
 /** 设置变了就让录音器重读（下一次录音生效）；开关和快捷键还要让 Rust 重新注册。 */
 async function persist(key: string, value: unknown, options: { shortcuts?: boolean } = {}) {
@@ -181,7 +182,7 @@ function PromptEditor({
   const [open, setOpen] = useState(false)
 
   return (
-    <div className="border-t border-border/60 pt-4">
+    <div className="border-t border-divider pt-4">
       <div className="flex items-center justify-between gap-3">
         <button
           type="button"
@@ -572,7 +573,7 @@ export default function VoiceActionsSection() {
                       type="button"
                       onClick={() => { void saveSearchKey().then(testSearchKey) }}
                       disabled={searchTest?.state === 'running'}
-                      className="h-8 shrink-0 rounded-md border border-input bg-muted px-3 text-xs transition-colors hover:bg-accent disabled:opacity-50"
+                      className="h-8 shrink-0 rounded-md border border-input-border bg-muted px-3 text-xs transition-colors hover:bg-accent disabled:opacity-50"
                     >
                       {searchTest?.state === 'running' ? t('voiceActions.search.testing') : t('voiceActions.search.test')}
                     </button>

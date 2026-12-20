@@ -15,7 +15,7 @@ import LocalModeSection, { LocalModeAdvancedSection } from './LocalModeSection'
 import ServerSection from './ServerSection'
 import AsrTestSection from './AsrTestSection'
 import { useT } from '@/i18n/useT'
-import { PageTitle } from '@/components/ui/info-tip'
+import { PageHeader } from '@/components/ui/page-header'
 
 export default function VoiceEnginePage() {
   const t = useT()
@@ -42,21 +42,23 @@ export default function VoiceEnginePage() {
 
   return (
     <div className="mx-auto max-w-4xl">
-      <PageTitle title={t('nav.voiceEngine')} info={t('voiceEngine.subtitle')} />
+      <PageHeader title={t('nav.voiceEngine')} info={t('voiceEngine.subtitle')} />
 
       {/* 宽度、分组间距和设置页 / AI 整理页一致（SettingsLayout） */}
-      <div className="space-y-9">
+      <div className="space-y-10">
         <WorkModeSection value={workMode} onChange={(m) => void handleWorkModeChange(m)} />
 
         {/* id 供「工作模式」右上角的「待配置」徽标点击后滚动定位 */}
         <div id="engine-config" className="space-y-6">
           {workMode === 'local' && <LocalModeSection />}
-          {workMode === 'server' && <ServerSection />}
+          {/* 服务器模式只有地址、语言两行，「识别测试」并进同一组，不再单独悬在下面 */}
+          {workMode === 'server' && <ServerSection><AsrTestSection workMode={workMode} /></ServerSection>}
           {workMode === 'cloud_api' && <CloudAPISection />}
-          {workMode === 'cloud_api' && <CloudAsrLanguageSection />}
+          {/* 云 API 模式同理：「识别测试」跟「识别语言」排在一起。原来它单独悬在下面，和上面隔 40px、又没有线，间距看着怪 */}
+          {workMode === 'cloud_api' && <CloudAsrLanguageSection><AsrTestSection workMode={workMode} /></CloudAsrLanguageSection>}
         </div>
 
-        <AsrTestSection workMode={workMode} />
+        {workMode === 'local' && <AsrTestSection workMode={workMode} />}
 
         {/* 本地模式的次级设置默认收起。原来展开后是四张并排的卡片，现在是一个面板里的四行 */}
         {workMode === 'local' && (

@@ -15,6 +15,9 @@ import DiagnosticsReportPanel from './DiagnosticsReportPanel'
 import { t } from '@/i18n'
 import { RichText } from '@/i18n/RichText'
 import { useLocale } from '@/i18n/useT'
+import { PageHeader } from '@/components/ui/page-header'
+import { iconButtonClass } from '@/components/ui/icon-button'
+import { Segmented } from '@/components/ui/segmented'
 
 type HealthStatus = 'ok' | 'error' | 'unknown' | 'disabled'
 
@@ -48,23 +51,23 @@ interface GgufDiagnostics {
 }
 
 function StatusIcon({ status }: { status: HealthStatus }) {
-  if (status === 'ok') return <CheckCircle2 className="h-4 w-4 text-green-500" />
-  if (status === 'error') return <XCircle className="h-4 w-4 text-red-500" />
+  if (status === 'ok') return <CheckCircle2 className="h-4 w-4 text-success-strong" />
+  if (status === 'error') return <XCircle className="h-4 w-4 text-destructive-strong" />
   // 未开启：灰色「关闭」图标，明确区别于「正常（绿勾）」和「失败（红叉）」
-  if (status === 'disabled') return <CircleSlash className="h-4 w-4 text-muted-foreground/50" />
-  return <MinusCircle className="h-4 w-4 text-muted-foreground/50" />
+  if (status === 'disabled') return <CircleSlash className="h-4 w-4 text-faint" />
+  return <MinusCircle className="h-4 w-4 text-faint" />
 }
 
 function levelColor(level: string) {
-  if (level === 'error') return 'text-red-500'
-  if (level === 'warn') return 'text-amber-500'
+  if (level === 'error') return 'text-destructive-strong'
+  if (level === 'warn') return 'text-warning-strong'
   return 'text-muted-foreground'
 }
 
 function levelBg(level: string) {
-  if (level === 'error') return 'bg-red-500/10 border-red-500/20'
-  if (level === 'warn') return 'bg-amber-500/10 border-amber-500/20'
-  return 'bg-muted/30 border-border'
+  if (level === 'error') return 'bg-destructive/10 border-destructive/20'
+  if (level === 'warn') return 'bg-warning/10 border-warning/20'
+  return 'bg-panel border-border'
 }
 
 type LogFilter = 'errors' | 'warnings' | 'all'
@@ -288,11 +291,11 @@ export default function DiagnosticsPage() {
 
   return (
     <div className="mx-auto max-w-4xl p-8">
-      <h1 className="mb-7 text-2xl font-semibold">{t('diagnostics.title')}</h1>
+      <PageHeader title={t('diagnostics.title')} />
 
       {/* 和其它设置页同一套分组：标题在面板外，面板里一行一项。
           原来四张大卡片里各自又套了一层带边框的小格子（状态行、问答、日志行），卡片套卡片。 */}
-      <div className="space-y-9">
+      <div className="space-y-10">
         <SettingsGroup
           icon={Activity}
           title={t('diagnostics.systemStatus')}
@@ -302,7 +305,7 @@ export default function DiagnosticsPage() {
                 onClick={() => void handleRefresh()}
                 disabled={checking}
                 aria-label={t('diagnostics.refreshStatus')}
-                className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50"
+                className={iconButtonClass('sm')}
               >
                 <RefreshCw className={`h-4 w-4 ${checking ? 'animate-spin' : ''}`} />
               </button>
@@ -333,7 +336,7 @@ export default function DiagnosticsPage() {
                   type="button"
                   aria-expanded={open}
                   onClick={() => setOpenFaq(open ? null : i)}
-                  className="flex w-full items-center gap-2 py-3 text-left text-sm font-medium transition-colors hover:text-foreground/80"
+                  className="flex w-full items-center gap-2 py-3 text-left text-sm font-medium transition-colors hover:text-foreground/75"
                 >
                   <ChevronDown className={`h-4 w-4 shrink-0 text-muted-foreground transition-transform ${open ? '' : '-rotate-90'}`} />
                   <span className="flex-1">{item.q}</span>
@@ -352,33 +355,37 @@ export default function DiagnosticsPage() {
           icon={ScrollText}
           title={t('diagnostics.runtimeLog')}
           action={(
-            <div className="flex items-center gap-1">
-              {filterTabs.map((tab) => (
+            <div className="flex items-center gap-2">
+              <Segmented
+                size="sm"
+                label={t('diagnostics.runtimeLog')}
+                value={logFilter}
+                options={filterTabs.map((tab) => ({ value: tab.value, label: `${tab.label}${tab.count > 0 ? ` (${tab.count})` : ''}` }))}
+                onChange={setLogFilter}
+              />
+              <Tooltip content={t('diagnostics.openLogFolder')}>
                 <button
-                  key={tab.value}
-                  onClick={() => setLogFilter(tab.value)}
-                  className={`rounded-md px-2.5 py-1 text-xs transition-colors ${logFilter === tab.value
-                    ? 'bg-accent font-medium text-foreground'
-                    : 'text-muted-foreground hover:text-foreground'
-                    }`}
+                  onClick={() => void openLogFolder()}
+                  aria-label={t('diagnostics.openLogFolder')}
+                  className={iconButtonClass('sm')}
                 >
-                  {tab.label}{tab.count > 0 ? ` (${tab.count})` : ''}
+                  <FolderOpen className="h-3.5 w-3.5" />
                 </button>
-              ))}
+              </Tooltip>
             </div>
           )}
         >
           {/* mac-selectable：mac 上界面文字默认不可选，运行日志要能选中拷贝（index.css） */}
           <div className="mac-selectable custom-scrollbar max-h-64 min-h-[3rem] space-y-1 overflow-y-auto py-3">
             {filteredEvents().length === 0 ? (
-              <div className="flex h-12 items-center justify-center text-sm text-muted-foreground/60">
+              <div className="flex h-12 items-center justify-center text-sm text-faint">
                 {t(logFilter === 'errors' ? 'diagnostics.noErrors' : logFilter === 'warnings' ? 'diagnostics.noWarnings' : 'diagnostics.noLogs')}
               </div>
             ) : (
               filteredEvents().map((event, i) => (
                 <div key={`${event.time}-${i}`} className={`rounded-md px-3 py-1.5 text-xs ${levelBg(event.level)}`}>
                   <div className="flex items-center gap-2">
-                    <span className="shrink-0 tabular-nums text-muted-foreground/60">{formatTime(event.time)}</span>
+                    <span className="shrink-0 tabular-nums text-faint">{formatTime(event.time)}</span>
                     <span className={`shrink-0 font-medium uppercase ${levelColor(event.level)}`}>{event.level}</span>
                     <span className="shrink-0 text-muted-foreground">[{event.source}]</span>
                     <span className="min-w-0 flex-1 truncate">{event.message}</span>
@@ -388,37 +395,8 @@ export default function DiagnosticsPage() {
             )}
           </div>
 
-          {/* 底部操作栏 */}
-          <div>
-            <div className="flex items-center justify-between py-2">
-              <span className="text-xs text-muted-foreground/60">{t('diagnostics.recentLog')}</span>
-              <div className="flex items-center gap-0.5">
-                <Tooltip content={t('diagnostics.refreshLog')}>
-                  <button
-                    onClick={() => void loadFileLog()}
-                    aria-label={t('diagnostics.refreshLog')}
-                    className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" />
-                  </button>
-                </Tooltip>
-                <Tooltip content={t('diagnostics.openLogFolder')}>
-                  <button
-                    onClick={() => void openLogFolder()}
-                    aria-label={t('diagnostics.openLogFolder')}
-                    className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-                  >
-                    <FolderOpen className="h-3.5 w-3.5" />
-                  </button>
-                </Tooltip>
-              </div>
-            </div>
-            {showFileLog && (
-              <pre className="custom-scrollbar mb-3 max-h-48 overflow-auto rounded-lg bg-muted/40 p-3 text-xs leading-5 text-muted-foreground">
-                {logContent}
-              </pre>
-            )}
-          </div>
+          {/* 这一组下面原来还有一块「显示最近 200KB 日志内容」的日志文件原文。一个标题下面两块东西，看不出关系，
+              用户 2026-12-20 同意去掉：要看原文点标题右边的文件夹图标打开日志目录；反馈问题时下面的诊断报告会自动附上日志。 */}
         </SettingsGroup>
 
         {/* 诊断报告（所有模式均可用） */}

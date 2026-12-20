@@ -17,6 +17,8 @@ import * as bridge from '@/services/bridge'
 import type { DiagnosticIssueType, DiagnosticOccurrence, DiagnosticsPreview } from '@/types/appApi'
 import { t } from '@/i18n'
 import { useLocale } from '@/i18n/useT'
+import { textareaClass } from '@/components/ui/input'
+import { PageHeader } from '@/components/ui/page-header'
 
 interface DiagnosticsReportPanelProps {
   embedded?: boolean
@@ -24,7 +26,7 @@ interface DiagnosticsReportPanelProps {
 
 function SummaryRow({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex items-start justify-between gap-4 border-b border-border/50 py-2 last:border-b-0 last:pb-0 first:pt-0">
+    <div className="flex items-start justify-between gap-4 border-b border-divider py-2 last:border-b-0 last:pb-0 first:pt-0">
       <span className="text-sm text-muted-foreground">{label}</span>
       <span className="max-w-[65%] break-all text-right text-sm text-foreground">{value}</span>
     </div>
@@ -219,13 +221,13 @@ export default function DiagnosticsReportPanel({ embedded = false }: Diagnostics
   // 发送按钮找不到原因。
   const moreOpen = showMore || issueType === 'other'
   const downloadBtn = (
-    <Button variant="outline" size="sm" disabled={busy || Boolean(blocker)} onClick={handleDownload}>
+    <Button variant="outline" disabled={busy || Boolean(blocker)} onClick={handleDownload}>
       <Download className="mr-2 h-4 w-4" />
       {downloading ? t('diagnosticsReport.packing') : t('diagnosticsReport.download')}
     </Button>
   )
   const sendBtn = isServerMode ? (
-    <Button size="sm" disabled={busy || Boolean(blocker)} onClick={handleSubmit}>
+    <Button disabled={busy || Boolean(blocker)} onClick={handleSubmit}>
       <Send className="mr-2 h-4 w-4" />
       {submitting ? t('diagnosticsReport.sending') : t('diagnosticsReport.send')}
     </Button>
@@ -233,7 +235,7 @@ export default function DiagnosticsReportPanel({ embedded = false }: Diagnostics
 
   return (
     <div className={containerClassName}>
-      {!embedded && <h1 className="mb-7 text-2xl font-semibold">{t('diagnostics.title')}</h1>}
+      {!embedded && <PageHeader title={t('diagnostics.title')} />}
 
       {/* 和诊断页其它几块同一套分组：标题在外，内容在面板里（原来是一张自带标题的大卡片） */}
       <SettingsGroup
@@ -241,7 +243,7 @@ export default function DiagnosticsReportPanel({ embedded = false }: Diagnostics
         title={t('diagnosticsReport.title')}
         description={t('diagnosticsReport.desc')}
         action={(
-          <Button variant="ghost" size="sm" className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground" onClick={refreshPreview} disabled={loadingPreview}>
+          <Button variant="ghost" size="xs" className="gap-1 px-2 text-muted-foreground hover:text-foreground" onClick={refreshPreview} disabled={loadingPreview}>
             <RefreshCw className={`h-3.5 w-3.5 ${loadingPreview ? 'animate-spin' : ''}`} />
             {t('diagnosticsReport.refresh')}
           </Button>
@@ -251,7 +253,7 @@ export default function DiagnosticsReportPanel({ embedded = false }: Diagnostics
           <div className="space-y-5">
             <div>
               <label className="mb-2 block text-sm font-medium">
-                {t('diagnosticsReport.issueType')}<span className="ml-0.5 text-red-500">*</span>
+                {t('diagnosticsReport.issueType')}<span className="ml-0.5 text-destructive-strong">*</span>
               </label>
               {/* 用 aria-pressed 的切换按钮组，而不是 role="radiogroup" —— 后者的交互
                   契约是「Tab 进入组、方向键切换」，这里没实现方向键，声明了反而会让
@@ -267,7 +269,7 @@ export default function DiagnosticsReportPanel({ embedded = false }: Diagnostics
                       onClick={() => setIssueType(selected ? null : option.value)}
                       className={`rounded-full border px-2.5 py-1 text-xs transition-colors ${selected
                         ? 'border-foreground bg-foreground text-background'
-                        : 'border-border text-muted-foreground hover:border-muted-foreground/50 hover:text-foreground'
+                        : 'border-border text-muted-foreground hover:border-faint hover:text-foreground'
                         }`}
                     >
                       {option.label}
@@ -305,7 +307,7 @@ export default function DiagnosticsReportPanel({ embedded = false }: Diagnostics
                       onClick={() => setIssueOccurrence(option.value)}
                       className="flex items-center gap-2 text-sm text-foreground"
                     >
-                      <span className={`flex h-4 w-4 items-center justify-center rounded-full border ${issueOccurrence === option.value ? 'border-foreground' : 'border-muted-foreground/40'
+                      <span className={`flex h-4 w-4 items-center justify-center rounded-full border ${issueOccurrence === option.value ? 'border-foreground' : 'border-faint'
                         }`}>
                         <span className={`h-2.5 w-2.5 rounded-full ${issueOccurrence === option.value ? 'bg-foreground' : 'bg-transparent'
                           }`} />
@@ -328,7 +330,7 @@ export default function DiagnosticsReportPanel({ embedded = false }: Diagnostics
                   onChange={(event) => setDescription(event.target.value)}
                   rows={2}
                   placeholder={t('diagnosticsReport.descriptionPlaceholder')}
-                  className="min-h-[56px] max-h-[240px] w-full resize-y rounded-md border border-input-border bg-input-bg px-3 py-2 text-sm leading-relaxed focus:border-input-focus-border focus:outline-none"
+                  className={textareaClass('lg', 'min-h-[56px] max-h-[240px]')}
                 />
               </div>
 
@@ -357,7 +359,7 @@ export default function DiagnosticsReportPanel({ embedded = false }: Diagnostics
                 )}
 
                 {images.length < MAX_DIAGNOSTIC_IMAGES && (
-                  <label className="flex cursor-pointer items-center gap-2 rounded-md border border-dashed border-border bg-muted px-4 py-3 text-sm transition-colors hover:border-muted-foreground/40 hover:bg-accent">
+                  <label className="flex cursor-pointer items-center gap-2 rounded-md border border-dashed border-border bg-muted px-4 py-3 text-sm transition-colors hover:border-faint hover:bg-accent">
                     <ImageIcon className="h-4 w-4 text-muted-foreground" />
                     <span className="text-muted-foreground">{t('diagnosticsReport.upload')}</span>
                     <input type="file" accept="image/*" multiple onChange={handleImageSelect} className="hidden" />
@@ -388,7 +390,7 @@ export default function DiagnosticsReportPanel({ embedded = false }: Diagnostics
               </button>
 
               {showContents && (preview ? (
-                <div className="mt-3 rounded-md border border-border/50 bg-card p-4 shadow-sm">
+                <div className="mt-3 rounded-md border border-divider bg-card p-4 shadow-sm">
                   <SummaryRow label={t('diagnosticsReport.appVersion')} value={preview.systemInfo.appVersion} />
                   <SummaryRow label={t('diagnosticsReport.platform')} value={preview.systemInfo.platform} />
                   <SummaryRow label={t('diagnosticsReport.time')} value={preview.generatedAt} />
@@ -446,7 +448,7 @@ export default function DiagnosticsReportPanel({ embedded = false }: Diagnostics
             {/* 非服务器模式没有「发送」按钮 —— 不解释的话用户只会以为按钮坏了。
                 选了问题类型才提示：一进页面就挂一条提示纯属噪音。 */}
             {!isServerMode && issueType && (
-              <div className="flex items-start gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+              <div className="flex items-start gap-2 rounded-md border border-border bg-panel px-3 py-2 text-xs leading-relaxed text-muted-foreground">
                 <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                 <span>{t('diagnosticsReport.sendNeedsServerMode')}</span>
               </div>
@@ -455,7 +457,6 @@ export default function DiagnosticsReportPanel({ embedded = false }: Diagnostics
             <div className="flex justify-end gap-2">
               <Button
                 variant="outline"
-                size="sm"
                 disabled={busy}
                 onClick={() => {
                   setDescription('')

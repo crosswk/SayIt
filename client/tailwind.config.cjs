@@ -6,6 +6,10 @@ module.exports = {
     extend: {
       colors: {
         border: "hsl(var(--border))",
+        // 层级色（见 src/themes/types.ts）：text-faint / border-divider / bg-panel
+        divider: "hsl(var(--divider))",
+        faint: "hsl(var(--faint-foreground))",
+        panel: "hsl(var(--panel))",
         input: "hsl(var(--input))",
         ring: "hsl(var(--ring))",
         background: "hsl(var(--background))",
@@ -76,6 +80,13 @@ module.exports = {
           foreground: "hsl(var(--info-foreground))",
           strong: "hsl(var(--info-strong))",
         },
+      },
+      // 字号只有六档：2xs 11 / xs 12 / sm 14 / md 15 / base 16 / 2xl 24。lg、xl 和方括号字号不要用。
+      fontSize: {
+        "2xs": ["0.6875rem", { lineHeight: "1rem" }],
+        // 13px：只给设置项名称下面的那句说明用（text-note）。12px 用户嫌小，14px 又和名称分不开
+        note: ["0.8125rem", { lineHeight: "1.25rem" }],
+        md: ["0.9375rem", { lineHeight: "1.5rem" }],
       },
       borderRadius: {
         lg: "var(--radius)",
