@@ -1,6 +1,9 @@
 // 开发用预览的假 Tauri IPC：让真实页面能在普通浏览器里渲染出来，供改界面时截图对比。
 // 只在 dev-preview/index.html 里加载，不进打包（vite.config.ts 的 build input 里没有它）。
-// 地址参数：?theme=light|dark|claude  ?lang=zh-CN|en  ?empty（空数据）  ?aioff  ?mode=local|cloud|server  ?igpu
+// 地址参数：?theme=light|dark|claude  ?lang=zh-CN|en  ?empty（空数据）  ?aioff  ?mode=local|cloud_api|server  ?igpu
+//   ?showcase（README 配图用的演示数据，见 showcase.ts）
+import { applyShowcase } from './showcase'
+
 const params = new URLSearchParams(location.search)
 const store: Record<string, unknown> = {
   shortcutHandsFree: 'AltRight',
@@ -54,6 +57,7 @@ const MOCK: Record<string, unknown> = {
   },
   get_models_dir: { current: 'C:/Users/me/AppData/Local/com.sayit.app/models', default_dir: 'C:/Users/me/AppData/Local/com.sayit.app/models', is_custom: false },
 }
+if (params.has('showcase')) applyShowcase(store, MOCK, params.get('lang') || 'zh-CN', params.get('mode'))
 
   ; (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
     invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
