@@ -380,7 +380,7 @@ function HistoryItem({
                 )}
                 {!isEmpty && record.asrText && (
                   <div className="text-muted-foreground">
-                    <span className="font-medium">{t('record.asrLabel')}</span>
+                    <span className="mr-1 font-medium">{t('record.asrLabel')}</span>
                     <span className="whitespace-pre-line">{highlightText(record.asrText, highlight)}</span>
                   </div>
                 )}
