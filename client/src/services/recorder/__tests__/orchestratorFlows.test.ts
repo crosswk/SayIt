@@ -470,6 +470,40 @@ describe('RecorderOrchestrator 失败与边界路径', () => {
     expect(fallback).toMatchObject({ fallbackReason: 'not_editable', fallbackProcess: '' })
   })
 
+  it('按热键时焦点在按钮上、插字前还在：不插字，弹卡片', async () => {
+    h.state.probe = { ...h.state.probe, editable: false, verdict: 'not_editable', gate: 'uia_non_text_control', process: 'MobaXterm.exe' }
+    await startedOrchestrator()
+    await recordAndRelease(2)
+
+    provider.callbacks!.onFinal(finalResult('按钮上'))
+    await flush(60)
+
+    expect(bridge.getProbeResult).toHaveBeenCalled()
+    expect(bridge.pasteText).not.toHaveBeenCalled()
+    const fallback = vi.mocked(bridge.presentOverlay).mock.calls
+      .map((c) => c[0] as Record<string, unknown>)
+      .find((p) => p.state === 'fallback')
+    expect(fallback).toMatchObject({ fallbackText: '按钮上', fallbackReason: 'not_editable', fallbackProcess: '' })
+  })
+
+  it('按热键时焦点在按钮上、说话时点回了输入框：插字前重探，照常插进去', async () => {
+    const onButton = { ...h.state.probe, editable: false, verdict: 'not_editable', gate: 'uia_non_text_control', process: 'MobaXterm.exe' }
+    h.state.probe = onButton
+    await startedOrchestrator()
+    await recordAndRelease(2)
+    // 录音开始时的快照已经拍完；之后的现查拿到的是同一个窗口里的终端区
+    h.state.probe = { ...onButton, editable: true, verdict: 'editable', gate: 'process_allowlist' }
+
+    provider.callbacks!.onFinal(finalResult('点回终端'))
+    await flush(60)
+
+    expect(bridge.pasteText).toHaveBeenCalledTimes(1)
+    const fallback = vi.mocked(bridge.presentOverlay).mock.calls
+      .map((c) => c[0] as Record<string, unknown>)
+      .find((p) => p.state === 'fallback')
+    expect(fallback).toBeUndefined()
+  })
+
   it('目标以管理员运行：插字报成功但拿不准，弹卡片说明权限', async () => {
     h.state.pasteResult = { ok: true, strategy: 'send_input', uncertain: true, reason: 'target_elevated' }
     await startedOrchestrator()

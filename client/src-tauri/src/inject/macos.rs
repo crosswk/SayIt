@@ -254,8 +254,10 @@ fn is_text_role(role: &str) -> bool {
     matches!(role, "AXTextField" | "AXTextArea" | "AXComboBox" | "AXSearchField")
 }
 
-/// 明确不是输入区域的 AX 角色（按钮、菜单、列表……）。
-fn is_definitely_not_editable(role: &str) -> bool {
+/// 按定义就不能输入文字的 AX 角色：按钮、菜单、链接这类。命中即拒绝，排在 Bundle ID 白名单之前
+/// —— 白名单只能说明「这个程序里有输入框」，压不过「焦点就在按钮上」（与 Windows 的
+/// NON_TEXT_CONTROL_TYPES 同一个原则）。
+fn is_non_text_control(role: &str) -> bool {
     matches!(
         role,
         "AXButton"
@@ -265,7 +267,6 @@ fn is_definitely_not_editable(role: &str) -> bool {
             | "AXMenu"
             | "AXMenuButton"
             | "AXPopUpButton"
-            | "AXTabGroup"
             | "AXToolbar"
             | "AXScrollBar"
             | "AXImage"
@@ -274,14 +275,24 @@ fn is_definitely_not_editable(role: &str) -> bool {
             | "AXRadioButton"
             | "AXSlider"
             | "AXDisclosureTriangle"
+            | "AXDockItem"
+    )
+}
+
+/// 多半不是输入区域、但在白名单程序里可能是的 AX 角色（列表、表格……）。只在白名单之后用：
+/// 终端、Excel 这类程序的输入区可能就报成表格或单元格。
+fn is_definitely_not_editable(role: &str) -> bool {
+    is_non_text_control(role)
+        || matches!(
+            role,
+            "AXTabGroup"
             | "AXList"
             | "AXTable"
             | "AXOutline"
             | "AXRow"
             | "AXCell"
             | "AXBrowser"
-            | "AXDockItem"
-    )
+        )
 }
 
 /// 按 Bundle ID / 可执行文件名放行的常用程序（对应 Windows 的进程名白名单）。
@@ -324,6 +335,11 @@ pub fn editability_gate(ctx: &crate::context::AppContext) -> super::EditableGate
     }
     if ctx.has_caret && ctx.is_enabled {
         return EditableGate::Caret;
+    }
+    // 白名单程序里焦点停在按钮上（比如 Chrome 工具栏）：⌘V 只会「嘟」一声，而前端报插入成功、
+    // 剪贴板随后还原，文字就丢了。所以按钮类角色排在白名单之前。
+    if is_non_text_control(role) {
+        return EditableGate::UiaNonTextControl;
     }
     if is_allowlisted(&bundle, &process) {
         return EditableGate::ProcessAllowlist;
@@ -375,9 +391,20 @@ mod tests {
 
     #[test]
     fn buttons_in_unknown_apps_are_rejected_but_missing_ax_is_optimistic() {
-        assert_eq!(editability_gate(&ctx("com.example.player", "AXButton")), EditableGate::NoSignal);
+        assert_eq!(editability_gate(&ctx("com.example.player", "AXButton")), EditableGate::UiaNonTextControl);
+        assert_eq!(editability_gate(&ctx("com.example.player", "AXTable")), EditableGate::NoSignal);
         assert_eq!(editability_gate(&ctx("com.example.player", "")), EditableGate::AxOptimistic);
         assert_eq!(editability_gate(&ctx("com.example.player", "AXGroup")), EditableGate::AxOptimistic);
+    }
+
+    /// 白名单程序里焦点在按钮上也要拒绝；而列表、单元格这类在白名单程序里照常放行
+    /// （终端、Excel 的输入区可能就报成这些），两半合起来钉住「按钮类排在白名单之前、其余在之后」。
+    #[test]
+    fn buttons_beat_the_allowlist_but_lists_do_not() {
+        assert_eq!(editability_gate(&ctx("com.google.Chrome", "AXButton")), EditableGate::UiaNonTextControl);
+        assert_eq!(editability_gate(&ctx("com.microsoft.VSCode", "AXMenuItem")), EditableGate::UiaNonTextControl);
+        assert_eq!(editability_gate(&ctx("com.microsoft.Excel", "AXCell")), EditableGate::ProcessAllowlist);
+        assert_eq!(editability_gate(&ctx("com.googlecode.iterm2", "AXList")), EditableGate::ProcessAllowlist);
     }
 
     #[test]

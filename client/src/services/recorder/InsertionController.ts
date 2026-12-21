@@ -12,6 +12,9 @@ export type InsertionOutcome =
 
 const STALE: InsertionOutcome = { kind: 'stale' }
 
+/** 录音开始时被这些结论拦下的，插字前在同一个窗口里再探一次（取值见 inject/mod.rs 的 EditableGate）。 */
+const REPROBE_GATES = new Set(['no_signal', 'uia_non_text_control'])
+
 export interface InsertionOptions {
   runId: number
   /** 录音开始时拍的目标窗口快照；没有才现查（现查拿到的可能已经是别的窗口）。 */
@@ -45,10 +48,12 @@ export class InsertionController {
     // 实测（PR #105 附的日志，夸克）：同一个 Chromium 窗口按热键那一刻 UIA 只给出一个
     // 不可聚焦的 Pane，十几秒后再按就是 Edit、正常插进去。可能是 Chromium 被 UIA 第一次
     // 询问时还没建好无障碍树，也可能是用户说话时才点进输入框 —— 两种情况再探一次都能救回来。
-    // 只在 no_signal 时做：只读控件、桌面这类明确拒绝的不重探；窗口变了（hwnd 不同）也不用
+    // uia_non_text_control（按热键时焦点在按钮、菜单上）同样重探：用户常常是刚点完按钮就按热键，
+    // 说话时才点回输入框。这类拒绝以前被进程名白名单放行了，这时候插字能成功，不重探就会变成弹卡片。
+    // 只读控件、桌面这类明确拒绝的不重探；窗口变了（hwnd 不同）也不用
     // 新结果，否则文字会插进用户说完话后切过去的另一个窗口。
     let reprobe: Record<string, unknown> | undefined
-    if (capturedProbe && !capturedProbe.editable && capturedProbe.gate === 'no_signal') {
+    if (capturedProbe && !capturedProbe.editable && REPROBE_GATES.has(capturedProbe.gate ?? '')) {
       const fresh = await this.paste.getProbeResult()
       if (!opts.isCurrent()) return STALE
       const sameWindow = fresh.hwnd === capturedProbe.hwnd && fresh.hwnd !== '0'
