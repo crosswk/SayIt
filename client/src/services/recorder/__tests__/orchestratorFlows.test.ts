@@ -20,6 +20,7 @@ const h = vi.hoisted(() => {
   }
   const state = {
     handlers,
+    isMac: false,
     pcm: null as null | ((frame: Int16Array) => void),
     data: null as null | ((buffer: ArrayBuffer) => void),
     probe: {
@@ -37,6 +38,7 @@ const h = vi.hoisted(() => {
   return { state, on }
 })
 
+vi.mock('@/lib/platform', () => ({ get IS_MAC() { return h.state.isMac } }))
 vi.mock('../../bridge', () => {
   const fn = () => vi.fn(() => Promise.resolve(undefined))
   return {
@@ -168,6 +170,7 @@ vi.mock('../../chineseScript', () => ({
 }))
 
 import * as bridge from '../../bridge'
+import * as routing from '../../micRouting'
 import { startCapture } from '../../audio'
 import { invoke } from '@tauri-apps/api/core'
 import { addRuntimeEvent } from '../../debugLog'
@@ -316,6 +319,73 @@ describe('RecorderOrchestrator 计时等第一帧再开始', () => {
     await vi.advanceTimersByTimeAsync(200)
     expect(overlayStates()).toContain('listening')
     expect(listeningStarts()).toEqual(['wait_timeout'])
+  })
+})
+
+describe('macOS 内置麦口述', () => {
+  beforeEach(() => {
+    h.state.isMac = true
+    vi.spyOn(routing, 'resolveMicPlan').mockResolvedValue({
+      plan: { reason: 'default', deviceId: '', chosenName: '', avoidedName: '' },
+      endpoints: [{ name: 'Internal Mic', isDefault: true, isDefaultCommunications: false,
+        enumerator: 'bltn', isVirtual: false }],
+    })
+  })
+
+  afterEach(() => {
+    h.state.isMac = false
+    vi.restoreAllMocks()
+  })
+
+  it('原生帧比建连早到：start 之后顺序补发一次，后续帧直发', async () => {
+    await startedOrchestrator()
+    let connect!: () => void
+    provider.connect.mockImplementationOnce(() => new Promise<void>((resolve) => { connect = resolve }))
+    emit('hands-free')
+    await flush()
+    expect(vi.mocked(startCapture).mock.lastCall?.[5]?.label).toBe('Internal Mic')
+    feedAudio(0.08, 300)
+    expect(provider.sendAudio).not.toHaveBeenCalled()
+    expect(overlayStates()).not.toContain('listening')
+    connect()
+    await flush()
+    feedAudio(0.008, 900)
+    expect(overlayStates()).toContain('listening')
+    expect(provider.start.mock.invocationCallOrder[0]).toBeLessThan(provider.sendAudio.mock.invocationCallOrder[0])
+    expect(provider.sendAudio.mock.calls.map(([buf]) => new Int16Array(buf)[0]))
+      .toEqual([...Array(10).fill(300), 900])
+  })
+
+  it.each(['ptt', 'hands-free'])('建连中结束 %s：立即关麦，连接完成后不再响提示音', async (mode) => {
+    vi.useFakeTimers()
+    await startedOrchestrator()
+    let connect!: () => void
+    provider.connect.mockImplementationOnce(() => new Promise<void>((resolve) => { connect = resolve }))
+    emit(mode === 'ptt' ? 'ptt-down' : 'hands-free')
+    await flush()
+    await vi.advanceTimersByTimeAsync(800)
+    feedAudio(0.8)
+    const signal = vi.mocked(startCapture).mock.lastCall?.[5]?.signal
+    expect(signal?.aborted).toBe(false)
+    emit(mode === 'ptt' ? 'ptt-up' : 'hands-free')
+    expect(signal?.aborted).toBe(true)
+    connect()
+    await flush()
+    expect(overlayStates()).not.toContain('listening')
+    expect(provider.stop).toHaveBeenCalledOnce()
+  })
+
+  it('外接麦克风仍走 WebKit', async () => {
+    vi.mocked(routing.resolveMicPlan).mockResolvedValueOnce({
+      plan: { reason: 'default', deviceId: '', chosenName: '', avoidedName: '' },
+      endpoints: [{ name: 'External Mic', isDefault: true, isDefaultCommunications: false,
+        enumerator: 'usb', isVirtual: false }],
+    })
+    await startedOrchestrator()
+    emit('hands-free')
+    await flush()
+    expect(vi.mocked(startCapture).mock.lastCall?.[5]).toBeUndefined()
+    expect(orch.getState()).toBe('recording')
   })
 })
 

@@ -1,5 +1,6 @@
 import * as bridge from '../bridge'
-import { matchRealEndpoint, startCapture, stopCapture, type ActiveMicrophoneInfo } from '../audio'
+import { IS_MAC } from '@/lib/platform'
+import { matchRealEndpoint, startCapture, stopCapture, type ActiveMicrophoneInfo, type BuiltInInputOptions } from '../audio'
 import { isVirtualLabel, rememberWorkingMic, resolveMicPlan, type CaptureEndpoint, type MicPlan } from '../micRouting'
 import { getProvider, MID_SESSION_DISCONNECT_ERROR, type TranscriptionProvider, type TranscriptionCallbacks, type FinalResult } from '../transcription'
 import { resolveAiPolicy, serverShouldPolish, type AiConfigSnapshot } from '../transcription/aiPolicy'
@@ -218,6 +219,8 @@ export class RecorderOrchestrator {
   private insertCard: { token: number; process: string } | null = null
   /** Guard against re-entrant startRecording calls during async setup */
   private startRecordingLock = false
+  /** 只在 macOS 内置麦启动期间有效，松键不用等网络建连才释放设备。 */
+  private startingInput: AbortController | null = null
   private processingTimeoutId: ReturnType<typeof setTimeout> | null = null
   /** 在等第一帧才开始计时的那次录音；0 = 没有在等。 */
   private listeningStartRunId = 0
@@ -636,6 +639,7 @@ export class RecorderOrchestrator {
       if (this.startRecordingLock) {
         addRuntimeEvent('info', 'ptt', 'event:up deferred — startRecording in progress', this.getPTTEventContext(payload))
         this.run.pendingStopWhileStarting = true
+        this.startingInput?.abort()
         return
       }
       addRuntimeEvent('info', 'ptt', 'event:up ignored', {
@@ -718,6 +722,7 @@ export class RecorderOrchestrator {
   }
 
   cleanup() {
+    this.startingInput?.abort()
     this.clearListeningStartWait()
     this.clearProcessingTimeout()
     this.micLevel.clearAutoCancelTimer()
@@ -1862,9 +1867,10 @@ export class RecorderOrchestrator {
     let resolveCaptureReady: () => void
     this.run.captureReadyPromise = new Promise<void>((resolve) => { resolveCaptureReady = resolve })
 
+    let nativeStart: AbortController | null = null
+    let providerStarted = false
     try {
-
-      const openCapture = (deviceId: string) => startCapture(
+      const openCapture = (deviceId: string, builtIn?: BuiltInInputOptions) => startCapture(
         deviceId || undefined,
         (buffer) => {
           if (!this.isRunCurrent(runId)) return
@@ -1875,7 +1881,8 @@ export class RecorderOrchestrator {
             })
           }
           this.run.recordedChunks.push(buffer.slice(0))
-          this.provider.sendAudio(buffer)
+          // 原生开流可能早于建连。Provider.start 会重置缓存，开头先复用存档副本。
+          if (!builtIn || providerStarted) this.provider.sendAudio(buffer)
         },
         undefined,
         (pcmFrame) => {
@@ -1897,6 +1904,7 @@ export class RecorderOrchestrator {
           this.micLevel.onFrame(pcmFrame)
         },
         this.settings.noiseSuppression,
+        builtIn,
       )
 
       // 先决定打开哪个麦克风（系统默认被换成虚拟声卡时改用真实麦克风，见 micRouting.ts），
@@ -1908,7 +1916,25 @@ export class RecorderOrchestrator {
         let selectedMicUnavailable = false
         let result: Awaited<ReturnType<typeof openCapture>>
         try {
-          result = await openCapture(plan.deviceId)
+          if (!this.isRunCurrent(runId)) throw new DOMException('Capture cancelled', 'AbortError')
+          const builtIn = IS_MAC && intent === 'dictate' && plan.reason === 'default'
+            ? endpoints.find((d) => d.isDefault && !d.isVirtual && d.enumerator === 'bltn')
+            : undefined
+          if (builtIn) {
+            nativeStart = this.startingInput = new AbortController()
+            if (this.run.pendingStopWhileStarting) nativeStart.abort()
+            result = await openCapture('', {
+              label: builtIn.name,
+              signal: nativeStart.signal,
+              onLost: () => {
+                if (!this.isRunCurrent(runId)) return
+                if (this.state === 'recording') void this.stopRecording()
+                else this.run.pendingStopWhileStarting = true
+              },
+            })
+          } else {
+            result = await openCapture(plan.deviceId)
+          }
         } catch (error) {
           // 设置里选的麦克风此刻不在（拔了耳机、合上笔记本盖、换了扩展坞、驱动重装后 deviceId 变了）：
           // 按 deviceId exact 开流会报 OverconstrainedError / NotFoundError。以前这里直接判启动失败，
@@ -1974,11 +2000,16 @@ export class RecorderOrchestrator {
       if (!started) {
         throw new Error('sendStart failed')
       }
+      if (nativeStart) {
+        for (const chunk of this.run.recordedChunks) this.provider.sendAudio(chunk)
+      }
+      providerStarted = true
       addRuntimeEvent('info', 'recorder', 'Start sent; audio capture beginning')
 
       // Audio capture is now active — transition to recording state and show audio bars
       this.run.recordStartPerf = performance.now()
       if (!this.transition('recording')) {
+        if (nativeStart) await stopCapture().catch(() => { })
         this.startRecordingLock = false
         this.provider.cancel()
         this.finishRun(runId)
@@ -1991,11 +2022,13 @@ export class RecorderOrchestrator {
       // 实时读取供应商/WorkspaceId（避免切换供应商后缓存过期，导致非实时模型也弹气泡）。
       void this.applyStreamingActive()
       // 第一帧多半已经在建连期间到了，这时立刻开始；还没到就等它（见 LISTENING_START_MAX_WAIT_MS）
-      this.listeningStartRunId = runId
-      if (this.run.audioSentSamples > 0) {
-        this.beginListening(runId, 'pcm_already_flowing')
-      } else {
-        this.listeningStartTimerId = setTimeout(() => this.beginListening(runId, 'wait_timeout'), LISTENING_START_MAX_WAIT_MS)
+      if (!nativeStart || !this.run.pendingStopWhileStarting) {
+        this.listeningStartRunId = runId
+        if (this.run.audioSentSamples > 0) {
+          this.beginListening(runId, 'pcm_already_flowing')
+        } else {
+          this.listeningStartTimerId = setTimeout(() => this.beginListening(runId, 'wait_timeout'), LISTENING_START_MAX_WAIT_MS)
+        }
       }
       if (micPlan.reason !== 'default' && micPlan.reason !== 'explicit') {
         addRuntimeEvent(micPlan.reason === 'virtual_avoided' ? 'info' : 'warn', 'recorder',
@@ -2068,6 +2101,13 @@ export class RecorderOrchestrator {
         await stopCapture().catch(() => { })
         return
       }
+      if (this.startingInput?.signal.aborted) {
+        await stopCapture().catch(() => { })
+        this.finishRun(runId)
+        this.provider.cancel()
+        this.resetToIdle()
+        return
+      }
       this.startRecordingLock = false
       this.run.pendingStopWhileStarting = false
       // 录音启动失败也要恢复系统输出，避免系统一直静音
@@ -2084,6 +2124,8 @@ export class RecorderOrchestrator {
         this.overlayService.showError(t('recorder.startFailed'))
       }
       this.resetToIdle({ keepOverlay: true })
+    } finally {
+      if (this.startingInput === nativeStart) this.startingInput = null
     }
   }
 
@@ -2366,6 +2408,13 @@ export class RecorderOrchestrator {
     }
     this.lastToggleTime = now
 
+    // 原生麦可能已经在采集，但建连完成前状态仍为 idle。再次按下须立即停止。
+    if (this.state === 'idle' && this.startingInput && this.handsFreeMode && isHandsFree) {
+      this.handsFreeMode = false
+      this.run.pendingStopWhileStarting = true
+      this.startingInput.abort()
+      return
+    }
     if (this.state === 'idle') {
       if (isHandsFree) {
         this.handsFreeMode = true
@@ -2434,6 +2483,7 @@ export class RecorderOrchestrator {
       this.handsFreeMode = false
       addRuntimeEvent('info', 'ptt', 'hands_free hold release deferred — startRecording in progress', { heldMs })
       this.run.pendingStopWhileStarting = true
+      this.startingInput?.abort()
       return
     }
     addRuntimeEvent('info', 'ptt', 'hands_free hold release ignored', { heldMs, ignoreReason: 'state_not_recording', recorderState: this.state })

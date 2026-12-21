@@ -1,5 +1,7 @@
 pub mod audio;
 pub mod audio_mute;
+#[cfg(target_os = "macos")]
+pub mod native_input;
 pub mod backup;
 pub mod diagnostics;
 pub mod export;

@@ -921,6 +921,12 @@ fn main() {
             commands::audio_mute::restore_system_output,
             commands::audio_mute::get_mic_mute_state,
             commands::audio_mute::list_capture_endpoints,
+            #[cfg(target_os = "macos")]
+            commands::native_input::start_native_input,
+            #[cfg(target_os = "macos")]
+            commands::native_input::pulse_native_input,
+            #[cfg(target_os = "macos")]
+            commands::native_input::stop_native_input,
             // Permissions（macOS 的辅助功能 / 麦克风授权状态与引导）
             commands::permissions::get_platform_permissions,
             commands::permissions::request_accessibility_permission,

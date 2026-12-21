@@ -4,8 +4,11 @@
 // deprecated-but-reliable ScriptProcessorNode.
 
 import { IS_MAC } from '@/lib/platform'
+import { openNativeInput } from './macNativeInput'
 import { addRuntimeEvent } from './debugLog'
 
+let nativeInput: ReturnType<typeof openNativeInput> | null = null
+let captureGeneration = 0
 let audioCtx: AudioContext | null = null
 let workletNode: AudioWorkletNode | null = null
 let scriptNode: ScriptProcessorNode | null = null
@@ -218,6 +221,8 @@ if ((import.meta as unknown as Record<string, unknown>).hot) {
   const hot = (import.meta as unknown as Record<string, unknown>).hot as { dispose: (cb: () => void) => void }
   hot.dispose(() => {
     console.log('[audio] HMR dispose: tearing down audio capture')
+    captureGeneration++
+    void nativeInput?.stop()
     if (workletNode) {
       try { workletNode.port.onmessage = null } catch { /* ignore */ }
       try { workletNode.disconnect() } catch { /* ignore */ }
@@ -399,6 +404,11 @@ function createAudioContext() {
 }
 
 async function teardownCapture() {
+  const previous = nativeInput
+  if (previous) {
+    await previous.stop()
+    if (nativeInput === previous) nativeInput = null
+  }
   if (workletNode) {
     try { workletNode.port.onmessage = null } catch { /* ignore */ }
     try { workletNode.disconnect() } catch { /* ignore */ }
@@ -703,13 +713,26 @@ function setupAudioWorkletNode(ctx: AudioContext, src: MediaStreamAudioSourceNod
   return node
 }
 
+export interface BuiltInInputOptions {
+  label: string
+  signal: AbortSignal
+  onLost: () => void
+}
+
 export async function startCapture(
   deviceId: string | undefined,
   onData: (buffer: ArrayBuffer) => void,
   onVolume?: (volume: number) => void,
   onFrame?: (pcm: Int16Array) => void,
   noiseSuppression: boolean = true,
+  builtIn?: BuiltInInputOptions,
 ) {
+  const generation = ++captureGeneration
+  function checkCurrent() {
+    if (generation !== captureGeneration || builtIn?.signal.aborted) {
+      throw new DOMException('Capture cancelled', 'AbortError')
+    }
+  }
   // Always tear down previous capture to prevent stale state leaks
   const hadPriorCtx = audioCtx !== null
   const hadPriorWorklet = workletNode !== null
@@ -729,6 +752,7 @@ export async function startCapture(
     })
   }
   await teardownCapture()
+  checkCurrent()
 
   onAudioData = onData
   onVolumeChange = onVolume ?? null
@@ -739,11 +763,39 @@ export async function startCapture(
   usingFallback = false
   resetStartupStats()
 
+  if (IS_MAC && !deviceId && builtIn) {
+    const input = openNativeInput(builtIn.label, onData, onVolume, onFrame, builtIn.onLost, observeStartupPcm)
+    nativeInput = input
+    const stop = () => { void input.stop() }
+    builtIn.signal.addEventListener('abort', stop, { once: true })
+    void input.closed.then(() => builtIn.signal.removeEventListener('abort', stop))
+    const mic = await input.opened
+    checkCurrent()
+    if (mic) {
+      firstPCMFrameLogged = true
+      return mic
+    }
+    nativeInput = null
+    addRuntimeEvent('warn', 'audio', 'Native microphone unavailable; using WebKit')
+    resetStartupStats()
+  }
+
   const constraints = buildCaptureConstraints(deviceId, noiseSuppression)
 
   try {
     console.log('[audio-diag] getUserMedia starting...', { deviceId: deviceId || 'default' })
-    mediaStream = await navigator.mediaDevices.getUserMedia(constraints)
+    const stream = await navigator.mediaDevices.getUserMedia(constraints)
+    if (generation !== captureGeneration || builtIn?.signal.aborted) {
+      stream.getTracks().forEach((track) => track.stop())
+      checkCurrent()
+    }
+    mediaStream = stream
+    // 回退后仍可能在等识别服务建连。松键时只关闭这一代的输入，不触碰新录音。
+    builtIn?.signal.addEventListener('abort', () => {
+      if (generation !== captureGeneration) return
+      stream.getTracks().forEach((track) => track.stop())
+      onAudioData = onPCMFrame = null
+    }, { once: true })
     startupTiming.gumMs = msSinceCaptureRequested()
     const track = mediaStream.getAudioTracks()[0] || null
     const settings = track?.getSettings?.()
@@ -859,6 +911,7 @@ export async function startCapture(
     return await activeMicrophoneInfo()
 
   } catch (error) {
+    if (generation !== captureGeneration) throw error
     await teardownCapture()
     addRuntimeEvent('error', 'audio', 'Failed to start microphone capture', {
       requestedDeviceId: deviceId || 'default',
@@ -869,6 +922,13 @@ export async function startCapture(
 }
 
 export async function stopCapture() {
+  const generation = ++captureGeneration
+  const native = nativeInput
+  if (native) {
+    await native.stop()
+    if (generation !== captureGeneration) return
+    nativeInput = null
+  }
   const finalCtxRate = audioCtx?.sampleRate
   console.log('[audio-diag] stopCapture final summary', {
     contextSampleRate: finalCtxRate,
@@ -877,6 +937,7 @@ export async function stopCapture() {
     usingFallback,
   })
   addRuntimeEvent('info', 'audio', 'Capture stop summary', {
+    ...(native && { source: 'AudioQueue' }),
     contextSampleRate: finalCtxRate,
     actualSampleRate,
     targetSampleRate: TARGET_SAMPLE_RATE,

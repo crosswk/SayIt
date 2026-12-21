@@ -6,6 +6,7 @@
 //! - `keycodes`：macOS 键码 ↔ 内部键 ID（沿用 Windows VK）
 //! - `appkit`：NSWorkspace / NSPasteboard / NSWindow（objc2）
 //! - `audio`：CoreAudio 静音
+//! - `input_queue`：内置麦克风低延迟录音
 //! - `sysinfo`：系统版本、内存、语言
 //! - `permissions`：辅助功能 / 麦克风授权状态与引导
 
@@ -17,6 +18,7 @@ pub mod audio;
 pub mod ax;
 pub mod cf;
 pub mod ffi;
+pub mod input_queue;
 pub mod keycodes;
 pub mod permissions;
 pub mod sysinfo;
