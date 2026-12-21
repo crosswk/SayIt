@@ -93,8 +93,8 @@ export default function About() {
             </div>
           </div>
 
-          {/* 更新 */}
-          <div className="mt-6 border-t border-divider pt-5">
+          {/* 更新。「软件更新」「本次更新」各装进一个细框，和设置页的分组同一种（2026-12-21） */}
+          <div className="mt-6 rounded-xl border border-divider px-5 py-4">
             {/* 标题和状态放在左列、按钮在右，和设置页的行一个结构。原来标题单独占一行、按钮在下一行靠右，
                 状态还没回来时中间空一大块（2026-12 排查时发现） */}
             <div className="flex items-center justify-between gap-4">
@@ -151,7 +151,7 @@ export default function About() {
 
           {/* 本次更新 */}
           {RELEASE_HIGHLIGHTS.version === currentVersion && RELEASE_HIGHLIGHTS.items.length > 0 && (
-            <div className="mt-5 border-t border-divider pt-5">
+            <div className="mt-4 rounded-xl border border-divider px-5 py-4">
               <h3 className="mb-3 text-sm font-semibold">{t('about.releaseNotes', { version: RELEASE_HIGHLIGHTS.version })}</h3>
               <ul className="space-y-1.5">
                 {RELEASE_HIGHLIGHTS.items.map((item, index) => (

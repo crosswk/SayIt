@@ -20,6 +20,12 @@ import { cn } from '@/lib/utils'
 export const SETTINGS_CONTROL_CLASS = 'w-[200px]'
 
 /**
+ * 窄一档的那一列：语音引擎页的「识别语言」和它下面「识别测试」的两个按钮共用，左右边都对齐。
+ * 选项只有「自动 / 中文 / 英文」这类短词，200px 显得空，用户 2026-12-21 要求和下面两个按钮一样宽。
+ */
+export const SETTINGS_COMPACT_CONTROL_CLASS = 'w-44'
+
+/**
  * 页面宽度：和「热词」页一致（max-w-4xl）。主页面（AI 整理、语音引擎、AI 供应商……）和设置弹窗里的页面
  * 都用这一个值；中间有一版改成了 max-w-3xl，几页宽窄不一，用户 2026-12 指出。
  */
@@ -89,8 +95,9 @@ export function SettingsGroup({
           用户 2026-12-19 说分不出哪个是标题。现在标题和说明之间隔着一条线，字号差两档。
           bare 的组（内容是一排卡片）原来标题下没有线，为此也补上，所有组一个样。 */}
       {bare ? (
-        <div className={cn('border-t pt-4', SETTINGS_DIVIDER)}>
-          {description && <p className="-mt-1 mb-3 text-xs leading-relaxed text-muted-foreground">{description}</p>}
+        // 内容本身就是一排卡片：不再套框，也不画线（2026-12-21 起普通组装进框里，这里再画线就成了孤零零一条）
+        <div>
+          {description && <p className="mb-3 text-xs leading-relaxed text-muted-foreground">{description}</p>}
           {children}
         </div>
       ) : (
@@ -110,11 +117,14 @@ export function SettingsGroup({
 export const SETTINGS_DIVIDER = 'border-divider'
 
 /**
- * 一组里的行：只在组标题下面画一条线，行与行之间靠间距分开（和 Typeless 一样）。
- * 上一版每行之间都有线、组的上下也各一条，用户 2026-12 嫌分割线太多。
+ * 一组里的行装进一个圆角框，框线用分割线的颜色（和历史记录每天那张卡片同一种），行与行之间不画线。
+ * 历史：最早每行之间都有线，用户 2026-12 嫌分割线太多；改成只在组标题下画一条线、不套框（照 Typeless），
+ * 用户 2026-12-21 看了一天说各页都看不惯，在对比页上选了方案 B（A 无框 / B 细框 / C 灰底 / D 卡片色框）。
  */
+const SETTINGS_PANEL_CLASS = cn('rounded-xl border px-5 py-1', SETTINGS_DIVIDER)
+
 export function SettingsPanel({ className, children }: { className?: string; children: ReactNode }) {
-  return <div className={cn('border-t pt-1', SETTINGS_DIVIDER, className)}>{children}</div>
+  return <div className={cn(SETTINGS_PANEL_CLASS, className)}>{children}</div>
 }
 
 /**
@@ -153,8 +163,8 @@ export function SettingsCollapsibleGroup({
           aria-hidden
         />
       </button>
-      {/* 展开后不再画线：标题本身是个按钮，已经和下面隔开了（用户 2026-12：「高级设置下面不需要分割线」） */}
-      {open && <div id={panelId}>{children}</div>}
+      {/* 展开后和普通组一样装进框里（2026-12-21 方案 B）。原来是不画线直接列行：「高级设置下面不需要分割线」 */}
+      {open && <div id={panelId} className={SETTINGS_PANEL_CLASS}>{children}</div>}
     </section>
   )
 }
@@ -162,6 +172,7 @@ export function SettingsCollapsibleGroup({
 /**
  * 面板里的一行：左边名称和说明，右边控件。
  * - `wideControl`：控件占统一的那一列宽（下拉框、快捷键框、成对按钮）；开关之类不传。
+ * - `compactControl`：占窄一档的那一列（SETTINGS_COMPACT_CONTROL_CLASS），上下相邻的几行要一起用才对得齐。
  * - `hideControl`：设置读回之前先隐藏控件（pitfalls 11：先画默认值再跳成已保存值会闪一下）。
  *   用内联 style，不用 Tailwind 的 invisible 类。
  * - `children`：这一行下面的附加内容（提示、展开的子设置），和这一行算作一个整体。
@@ -172,6 +183,7 @@ export function SettingsRow({
   description,
   control,
   wideControl = false,
+  compactControl = false,
   hideControl = false,
   muted = false,
   children,
@@ -181,6 +193,7 @@ export function SettingsRow({
   description?: ReactNode
   control?: ReactNode
   wideControl?: boolean
+  compactControl?: boolean
   hideControl?: boolean
   muted?: boolean
   children?: ReactNode
@@ -199,7 +212,11 @@ export function SettingsRow({
         </div>
         {control && (
           <div
-            className={cn('flex shrink-0 items-center justify-end', wideControl && SETTINGS_CONTROL_CLASS)}
+            className={cn(
+              'flex shrink-0 items-center justify-end',
+              wideControl && SETTINGS_CONTROL_CLASS,
+              compactControl && SETTINGS_COMPACT_CONTROL_CLASS,
+            )}
             style={hideControl ? { visibility: 'hidden' } : undefined}
           >
             {control}

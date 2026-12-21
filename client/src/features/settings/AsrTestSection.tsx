@@ -204,15 +204,16 @@ export default function AsrTestSection({ workMode }: { workMode: WorkMode }) {
 
   // 这块只测 ASR。服务器模式下请求里写着 disable_ai: true，本地和云 API 也不经过 AI 整理——
   // 原来界面上还渲染一个恒为 0 的「LLM 0ms」，会让人以为 AI 整理坏了。现在把范围说清，并不再展示那个假字段。
-  // 两个按钮和设置页一样占右侧那一列（h-8 / 12px）。
+  // 两个按钮平分窄一档的那一列，和上面「识别语言」的下拉框左右都对齐（用户 2026-12-21）。
   // 上面不画线（用户 2026-12）：它跟在引擎配置后面，靠组间距隔开就够了
   return (
     <div>
       <SettingsRow
         title={t('asrTest.title')}
         description={t('asrTest.desc')}
+        compactControl
         control={(
-          <div className="flex items-center gap-2">
+          <div className="grid w-full grid-cols-2 gap-2">
             <Button size="sm" variant="outline" onClick={() => void handlePlay()}>
               {playing ? <Pause className="h-3.5 w-3.5" aria-hidden /> : <Play className="h-3.5 w-3.5" aria-hidden />}
               {playing ? t('asrTest.pause') : t('asrTest.play')}

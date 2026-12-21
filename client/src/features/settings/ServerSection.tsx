@@ -253,7 +253,7 @@ export default function ServerSection({ children }: { children?: ReactNode }) {
           </span>
         )}
         description={t('server.languageShortNote')}
-        wideControl
+        compactControl
         control={(
           <Select
             size="sm"

@@ -3,7 +3,7 @@ import { Loader2, Pencil, Sparkles, Trash2 } from 'lucide-react'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Feedback } from '@/components/ui/feedback'
 import { describeProviderError } from '@/lib/errorMessages'
-import { isPromptWriterAvailable, writePresetPrompt } from '@/services/promptWriter'
+import { isPromptWriterAvailable, writePreset } from '@/services/promptWriter'
 import { useSortable, DragHandle } from '@/components/ui/sortable'
 import { Select } from '@/components/ui/select'
 import {
@@ -29,6 +29,9 @@ const BUILTIN_PRESET_DESC: Record<string, TranslationKey> = {
   zh2en: 'promptPreset.builtinDesc.zh2en',
   casual: 'promptPreset.builtinDesc.casual',
 }
+
+/** 「让 AI 写」默认拿哪个模式当底稿：意图整理是最通用的那个，大多数需求都是在它上面加几条规则。 */
+const DEFAULT_BASE_PRESET_ID = 'intent'
 
 export default function PromptPresetSection({
   presets,
@@ -85,13 +88,7 @@ export default function PromptPresetSection({
   // 把它列进依赖会导致每敲一个字都重新聚焦，光标从提示词框被拽回名称框。
   const editingId = editingPreset?.id ?? null
   const editingBuiltin = !!editingPreset?.builtin
-  useEffect(() => {
-    if (!editingId) {
-      setTemplateId('')
-      return
-    }
-    if (!editingBuiltin) nameInputRef.current?.focus()
-  }, [editingId, editingBuiltin])
+  const descriptionRef = useRef<HTMLTextAreaElement>(null)
 
   const latestEditing = useRef(editingPreset)
   latestEditing.current = editingPreset
@@ -101,6 +98,24 @@ export default function PromptPresetSection({
   const [aiDescription, setAiDescription] = useState('')
   const [writing, setWriting] = useState(false)
   const [writeError, setWriteError] = useState('')
+  // 新建时默认整份交给 AI 写（用户 2026-12-21）：先说想要什么、选一个模式当底稿，名称和提示词都由 AI 写好，
+  // 再到下面的表单里改。manual = 用户点了「自己写」；generated = AI 已经写过一次，表单里是它的结果。
+  const [manual, setManual] = useState(false)
+  const [generated, setGenerated] = useState(false)
+  const [baseId, setBaseId] = useState(DEFAULT_BASE_PRESET_ID)
+  const describing = isCreating && writerAvailable && !manual && !generated
+
+  // 新建且让 AI 写时焦点放到「想要什么效果」，否则放到名称框（describing 变了也重来一次：
+  // 点「自己写」之后名称框才出现）
+  useEffect(() => {
+    if (!editingId) {
+      setTemplateId('')
+      return
+    }
+    if (describing) descriptionRef.current?.focus()
+    else if (!editingBuiltin) nameInputRef.current?.focus()
+  }, [editingId, editingBuiltin, describing])
+
   useEffect(() => {
     let disposed = false
     const load = () => { void isPromptWriterAvailable().then((ok) => { if (!disposed) setWriterAvailable(ok) }) }
@@ -111,10 +126,13 @@ export default function PromptPresetSection({
       window.removeEventListener('ai-profiles-changed', load)
     }
   }, [])
-  // 关掉表单再新建，描述和报错从头来
+  // 关掉表单再新建，描述、报错、底稿从头来
   useEffect(() => {
     setAiDescription('')
     setWriteError('')
+    setManual(false)
+    setGenerated(false)
+    setBaseId(DEFAULT_BASE_PRESET_ID)
   }, [editingId])
 
   const handleWritePrompt = async () => {
@@ -123,10 +141,14 @@ export default function PromptPresetSection({
     setWriting(true)
     setWriteError('')
     try {
-      const prompt = await writePresetPrompt(description)
+      const base = presets.find((preset) => preset.id === baseId)
+      const written = await writePreset(description, base?.systemPrompt)
       // 写的过程中用户可能关掉了表单或换了一个在编辑：只填回同一份草稿
-      if (latestEditing.current?.id === editingId && latestEditing.current) {
-        onEditingPresetChange({ ...latestEditing.current, systemPrompt: prompt })
+      const draft = latestEditing.current
+      if (draft?.id === editingId && draft) {
+        // 名称只在模型给了的时候覆盖：重新生成时用户可能已经改过名字
+        onEditingPresetChange({ ...draft, name: written.name || draft.name, systemPrompt: written.prompt })
+        setGenerated(true)
       }
     } catch (error) {
       setWriteError(describeProviderError(error).message)
@@ -134,6 +156,16 @@ export default function PromptPresetSection({
       setWriting(false)
     }
   }
+
+  const baseOptions = [
+    { value: '', label: t('promptPreset.baseNone') },
+    ...presets.map((preset) => ({
+      value: preset.id,
+      label: preset.builtin
+        ? t('promptPreset.builtinSuffix', { name: promptPresetDisplayName(preset) })
+        : preset.name,
+    })),
+  ]
 
   const applyTemplate = (id: string) => {
     setTemplateId(id)
@@ -153,147 +185,173 @@ export default function PromptPresetSection({
       {/* 编辑/新建表单放在列表**上方**：以前在整个列表下面，列表一长就在屏幕外，
             点了「新建」看着像没反应。 */}
       {editingPreset && (
-        <div className="mb-4 space-y-3 rounded-lg border border-primary/30 bg-muted p-4">
-          <p className="text-sm font-medium">{isCreating ? t('promptPreset.createTitle') : t('promptPreset.editTitle', { name: editingPresetName })}</p>
+        // 白底卡片，和页面上别的卡片同一种（原来是灰底 + 主色描边，里面再套一个白框，用户 2026-12-21 嫌不好看）。
+        <div className="mb-4 space-y-4 rounded-xl border border-border bg-card p-5">
+          <p className="text-base font-semibold">{isCreating ? t('promptPreset.createTitle') : t('promptPreset.editTitle', { name: editingPresetName })}</p>
 
-          <div>
-            <label className="mb-1.5 block text-xs font-medium text-foreground">{t('promptPreset.name')}</label>
-            <input
-              ref={nameInputRef}
-              value={editingPreset.builtin ? editingPresetName : editingPreset.name}
-              onChange={(event) => onEditingPresetChange({ ...editingPreset, name: event.target.value })}
-              placeholder={t('promptPreset.namePlaceholder')}
-              className={inputClass()}
-              disabled={editingPreset.builtin}
-            />
-          </div>
-
-          {/* 新建时先给「让 AI 写」：用户只说想要什么效果，专业的 Prompt 交给 AI（用户 2026-12 提）。
-              没配好 AI 服务时只留一行说明，下面的「从已有模式开始」照样能用。 */}
-          {isCreating && (
-            <div className="rounded-lg border border-border bg-card p-3">
-              <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-                <Sparkles className="h-3.5 w-3.5 text-primary" aria-hidden />
-                {t('promptPreset.aiWriteTitle')}
+          {describing ? (
+            // 第一步：说想要什么效果、选一个模式当底稿，AI 把名称和提示词一起写好，再进下面的表单里改。
+            <>
+              <div>
+                <label htmlFor="preset-ai-goal" className="mb-1.5 block text-xs font-medium text-foreground">{t('promptPreset.aiWriteTitle')}</label>
+                <textarea
+                  id="preset-ai-goal"
+                  ref={descriptionRef}
+                  value={aiDescription}
+                  onChange={(event) => setAiDescription(event.target.value)}
+                  onKeyDown={(event) => {
+                    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); void handleWritePrompt() }
+                  }}
+                  placeholder={t('promptPreset.aiWritePlaceholder')}
+                  rows={3}
+                  disabled={writing}
+                  className={textareaClass()}
+                />
               </div>
-              {writerAvailable ? (
-                <>
-                  <textarea
-                    value={aiDescription}
-                    onChange={(event) => setAiDescription(event.target.value)}
-                    placeholder={t('promptPreset.aiWritePlaceholder')}
-                    aria-label={t('promptPreset.aiWriteTitle')}
-                    rows={2}
-                    disabled={writing}
-                    className={textareaClass('default', 'mt-2')}
-                  />
-                  <div className="mt-2 flex items-center justify-between gap-3">
-                    <p className="min-w-0 text-xs text-muted-foreground">
-                      {writing ? t('promptPreset.aiWriting') : t('promptPreset.aiWriteHint')}
-                    </p>
-                    <Button
-                      size="sm" className="shrink-0"
-                      disabled={writing || !aiDescription.trim()}
-                      onClick={() => void handleWritePrompt()}
-                    >
-                      {writing ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <Sparkles className="h-3.5 w-3.5" aria-hidden />}
-                      {editingPreset.systemPrompt.trim() ? t('promptPreset.aiRewrite') : t('promptPreset.aiWrite')}
-                    </Button>
-                  </div>
-                  {writeError && <Feedback className="mt-2" tone="error" message={writeError} />}
-                </>
-              ) : (
-                <p className="mt-1.5 text-xs text-muted-foreground">{t('promptPreset.aiWriteUnavailable')}</p>
-              )}
-            </div>
-          )}
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-foreground">{t('promptPreset.base')}</label>
+                <Select value={baseId} onChange={setBaseId} options={baseOptions} className="w-72 max-w-full" />
+                <p className="mt-1.5 text-xs text-muted-foreground">
+                  {writing ? t('promptPreset.aiWriting') : t('promptPreset.aiWriteHint')}
+                </p>
+              </div>
+              {writeError && <Feedback tone="error" message={writeError} />}
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setManual(true)}
+                  disabled={writing}
+                  className="mr-auto text-xs text-muted-foreground underline decoration-dotted underline-offset-2 transition-colors hover:text-foreground disabled:opacity-50"
+                >
+                  {t('promptPreset.writeManually')}
+                </button>
+                <Button variant="outline" size="xs" onClick={onCancelEditing}>{t('promptPreset.cancel')}</Button>
+                <Button size="xs" disabled={writing || !aiDescription.trim()} onClick={() => void handleWritePrompt()}>
+                  {writing ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <Sparkles className="h-3.5 w-3.5" aria-hidden />}
+                  {t('promptPreset.aiWrite')}
+                </Button>
+              </div>
+            </>
+          ) : (<>
 
-          {/* 新建时给个起点：从零写 System Prompt 门槛太高，内置模式本身就是好模板 */}
-          {isCreating && (
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-foreground">{t('promptPreset.template')}</label>
-              <Select
-                value={templateId}
-                onChange={applyTemplate}
-                options={[
-                  { value: '', label: t('promptPreset.noTemplate') },
-                  ...presets.map((preset) => ({
-                    value: preset.id,
-                    label: preset.builtin
-                      ? t('promptPreset.builtinSuffix', { name: promptPresetDisplayName(preset) })
-                      : preset.name,
-                  })),
-                ]}
+              <label className="mb-1.5 block text-xs font-medium text-foreground">{t('promptPreset.name')}</label>
+              <input
+                ref={nameInputRef}
+                value={editingPreset.builtin ? editingPresetName : editingPreset.name}
+                onChange={(event) => onEditingPresetChange({ ...editingPreset, name: event.target.value })}
+                placeholder={t('promptPreset.namePlaceholder')}
+                className={inputClass()}
+                disabled={editingPreset.builtin}
               />
-              <p className="mt-1.5 text-xs text-muted-foreground">
-                {t('promptPreset.templateHint')}
-              </p>
             </div>
-          )}
 
-          <div>
-            <label className="mb-1.5 block text-xs font-medium text-foreground">{t('promptPreset.systemPrompt')}</label>
-            <p className="mb-2 text-xs text-muted-foreground">
-              {t('promptPreset.systemPromptHint')}
-            </p>
-            <textarea
-              value={editingPreset.systemPrompt}
-              onChange={(event) => onEditingPresetChange({ ...editingPreset, systemPrompt: event.target.value })}
-              placeholder={t('promptPreset.systemPromptPlaceholder')}
-              rows={8}
-              className={textareaClass()}
-            />
-          </div>
-
-          <div className="border-t border-divider pt-3">
-            <ComboShortcutInput
-              value={editingShortcut}
-              onChange={onEditingShortcutChange}
-              validate={validateShortcut}
-              label={t('promptPreset.shortcut')}
-              description={t(IS_MAC ? 'promptPreset.shortcutHintMac' : 'promptPreset.shortcutHint')}
-              comboOnly
-            />
-          </div>
-
-          <div className="flex items-center justify-end gap-2">
-            {/* 保存不可点时说明原因，而不是干灰着 */}
-            {(missingName || missingPrompt) && (
-              <span className="mr-auto text-xs text-muted-foreground">
-                {missingName && missingPrompt
-                  ? t('promptPreset.missingBoth')
-                  : missingName ? t('promptPreset.missingName') : t('promptPreset.missingPrompt')}
-              </span>
+            {/* 没配好 AI 服务时只能自己写：留一行说明，下面的「从现有模式改起」照样能用 */}
+            {isCreating && !writerAvailable && (
+              <p className="text-xs text-muted-foreground">{t('promptPreset.aiWriteUnavailable')}</p>
             )}
 
-            {editingPreset.builtin && (
+            {/* 自己写时给个起点：从零写 System Prompt 门槛太高，内置模式本身就是好模板。
+                AI 写过之后不再显示：选一个模板会把 AI 写的提示词整份换掉。 */}
+            {isCreating && !generated && (
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-foreground">{t('promptPreset.template')}</label>
+                <Select
+                  value={templateId}
+                  onChange={applyTemplate}
+                  options={[
+                    { value: '', label: t('promptPreset.noTemplate') },
+                    ...presets.map((preset) => ({
+                      value: preset.id,
+                      label: preset.builtin
+                        ? t('promptPreset.builtinSuffix', { name: promptPresetDisplayName(preset) })
+                        : preset.name,
+                    })),
+                  ]}
+                />
+                <p className="mt-1.5 text-xs text-muted-foreground">
+                  {t('promptPreset.templateHint')}
+                </p>
+              </div>
+            )}
+
+            <div>
+              <div className="mb-1.5 flex items-center justify-between gap-3">
+                <label className="block text-xs font-medium text-foreground">{t('promptPreset.systemPrompt')}</label>
+                {/* 回到第一步：描述和底稿都还在，改一句再生成 */}
+                {isCreating && writerAvailable && (
+                  <button
+                    type="button"
+                    onClick={() => { setManual(false); setGenerated(false) }}
+                    className="inline-flex items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
+                  >
+                    <Sparkles className="h-3 w-3" aria-hidden />
+                    {generated ? t('promptPreset.aiRewrite') : t('promptPreset.useAi')}
+                  </button>
+                )}
+              </div>
+              <p className="mb-2 text-xs text-muted-foreground">
+                {t('promptPreset.systemPromptHint')}
+              </p>
+              <textarea
+                value={editingPreset.systemPrompt}
+                onChange={(event) => onEditingPresetChange({ ...editingPreset, systemPrompt: event.target.value })}
+                placeholder={t('promptPreset.systemPromptPlaceholder')}
+                rows={8}
+                className={textareaClass()}
+              />
+            </div>
+
+            <div className="border-t border-divider pt-3">
+              <ComboShortcutInput
+                value={editingShortcut}
+                onChange={onEditingShortcutChange}
+                validate={validateShortcut}
+                label={t('promptPreset.shortcut')}
+                description={t(IS_MAC ? 'promptPreset.shortcutHintMac' : 'promptPreset.shortcutHint')}
+                comboOnly
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2">
+              {/* 保存不可点时说明原因，而不是干灰着 */}
+              {(missingName || missingPrompt) && (
+                <span className="mr-auto text-xs text-muted-foreground">
+                  {missingName && missingPrompt
+                    ? t('promptPreset.missingBoth')
+                    : missingName ? t('promptPreset.missingName') : t('promptPreset.missingPrompt')}
+                </span>
+              )}
+
+              {editingPreset.builtin && (
+                <button
+                  onClick={() => {
+                    const language = editingPreset.builtinPromptLanguage ?? promptLanguage
+                    const original = getBuiltinPromptPresets(language)
+                      .find((builtin) => builtin.id === editingPreset.id)
+                    if (original) onEditingPresetChange({ ...original })
+                  }}
+                  className="px-2 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
+                >
+                  {t('promptPreset.restoreDefault')}
+                </button>
+              )}
+
               <button
-                onClick={() => {
-                  const language = editingPreset.builtinPromptLanguage ?? promptLanguage
-                  const original = getBuiltinPromptPresets(language)
-                    .find((builtin) => builtin.id === editingPreset.id)
-                  if (original) onEditingPresetChange({ ...original })
-                }}
-                className="px-2 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
+                onClick={onCancelEditing}
+                className={buttonVariants({ variant: 'outline', size: 'xs' })}
               >
-                {t('promptPreset.restoreDefault')}
+                {t('promptPreset.cancel')}
               </button>
-            )}
-
-            <button
-              onClick={onCancelEditing}
-              className={buttonVariants({ variant: 'outline', size: 'xs' })}
-            >
-              {t('promptPreset.cancel')}
-            </button>
-            <button
-              disabled={missingName || missingPrompt}
-              onClick={() => onSavePreset(editingPreset)}
-              className={buttonVariants({ size: 'xs' })}
-            >
-              {t('promptPreset.save')}
-            </button>
-          </div>
+              <button
+                disabled={missingName || missingPrompt}
+                onClick={() => onSavePreset(editingPreset)}
+                className={buttonVariants({ size: 'xs' })}
+              >
+                {t('promptPreset.save')}
+              </button>
+            </div>
+          </>)}
         </div>
       )}
 

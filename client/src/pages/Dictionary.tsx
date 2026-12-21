@@ -673,8 +673,9 @@ export default function Dictionary() {
                 </p>
               )}
 
-              {/* 分类之间一条浅线，不再一类一张卡（用户 2026-12：热词页还都是卡片）。关着的分类只是变淡，不用虚线框 */}
-              <div className="divide-y divide-divider border-y border-divider">
+              {/* 所有分类装在一个细框里，分类之间一条浅线（和设置页的分组、历史记录每天那张卡片同一种框，2026-12-21）。
+                  不是一类一张卡：用户 2026-12 嫌热词页「还都是卡片」。关着的分类只是变淡，不用虚线框 */}
+              <div className="divide-y divide-divider rounded-xl border border-divider px-5">
                 {/* 自定义分类 */}
                 {visibleCustomThemes.map((theme, themeIndex) => {
                   const canSort = !search && customThemes.length > 1

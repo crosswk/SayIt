@@ -68,9 +68,10 @@ export default function MicrophoneSection({
   const vol = VOLUME_CONFIG[volumeLevel]
 
   return (
-    // 标准的一行：名称和说明在左，下拉框和「测试麦克风」在右（用户 2026-12-20 在对比页上选的方案 B）。
-    // 原来下拉框单独占一整行，和这一页别的行排法不一样。下拉框比别的行宽（260px）：设备名普遍很长，
-    // 放不下的截断，列表里和悬停提示能看到全名。
+    // 标准的一行：名称和说明在左，下拉框和「测试」在右（用户 2026-12-20 在对比页上选的方案 B）。
+    // 原来下拉框单独占一整行，和这一页别的行排法不一样。下拉框比别的行宽：设备名普遍很长，
+    // 放不下的截断，列表里和悬停提示能看到全名。2026-12-21 按钮从「测试麦克风」缩成图标 +「测试」，
+    // 省出来的宽度给了下拉框（260 → 320px）；再宽左边的说明会被挤成两行。
     <div className="py-3.5">
       <div className="flex items-center justify-between gap-6">
         <div className="min-w-0 flex-1">
@@ -87,7 +88,7 @@ export default function MicrophoneSection({
             options={micOptions}
             labelledBy="mic-section-heading"
             menuAlign="end"
-            className="w-[260px] max-w-[36vw]"
+            className="w-[320px] max-w-[40vw]"
           />
           <Button variant="outline" onClick={onTestMic} disabled={testing} className="shrink-0">
             <Mic className="h-3.5 w-3.5" aria-hidden />

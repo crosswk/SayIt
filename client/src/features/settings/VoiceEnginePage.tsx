@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { SlidersHorizontal } from 'lucide-react'
-import { SettingsCollapsibleGroup } from './SettingsLayout'
+import { SettingsCollapsibleGroup, SettingsPanel } from './SettingsLayout'
 import { getSetting, setSetting } from '@/services/store'
 import { switchProvider, getWorkMode, type WorkMode } from '@/services/transcription'
 import { refreshRecorderSettings, reconnectProvider } from '@/services/recorder'
@@ -58,7 +58,8 @@ export default function VoiceEnginePage() {
           {workMode === 'cloud_api' && <CloudAsrLanguageSection><AsrTestSection workMode={workMode} /></CloudAsrLanguageSection>}
         </div>
 
-        {workMode === 'local' && <AsrTestSection workMode={workMode} />}
+        {/* 本地模式下「识别测试」单独一行，也装进框里，和别的分组一样（服务器、云 API 模式里它跟在识别语言下面，已经在框里） */}
+        {workMode === 'local' && <SettingsPanel><AsrTestSection workMode={workMode} /></SettingsPanel>}
 
         {/* 本地模式的次级设置默认收起。原来展开后是四张并排的卡片，现在是一个面板里的四行 */}
         {workMode === 'local' && (

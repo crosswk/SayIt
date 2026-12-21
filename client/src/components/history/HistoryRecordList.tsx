@@ -553,22 +553,23 @@ function DayGroup({
   highlight?: string
 }) {
   return (
-    // 一天一组：日期标题 + 一条线，不再套卡片（和设置页的分组同一种画法）
-    <section>
+    // 一天一张卡片，日期写在卡片里（0.2.7 的画法）。0.2.8 改版时去掉过卡片，用户觉得不如原来好看，
+    // 2026-12-21 加回来；外框用分割线的颜色而不是 border，比 0.2.7 淡一档，不那么醒目。
+    <section className="rounded-xl border border-divider px-4 pb-2 pt-3">
       <h2 className="mb-2 text-xs text-muted-foreground">{label}</h2>
-      <div className="divide-y divide-divider border-t border-divider">
-          {records.map((record) => (
-            <HistoryItem
-              key={record.id}
-              record={record}
-              onDelete={() => onDelete(record.id)}
-              onToggleFavorite={onToggleFavorite ? (next) => onToggleFavorite(record.id, next) : undefined}
-              onReprocess={onReprocess ? () => onReprocess(record) : undefined}
-              onEdit={onEdit ? (nextText) => onEdit(record.id, nextText) : undefined}
-              onSaveAsrCorrection={onSaveAsrCorrection ? (patch) => onSaveAsrCorrection(record.id, patch) : undefined}
-              highlight={highlight}
-            />
-          ))}
+      <div className="divide-y divide-divider">
+        {records.map((record) => (
+          <HistoryItem
+            key={record.id}
+            record={record}
+            onDelete={() => onDelete(record.id)}
+            onToggleFavorite={onToggleFavorite ? (next) => onToggleFavorite(record.id, next) : undefined}
+            onReprocess={onReprocess ? () => onReprocess(record) : undefined}
+            onEdit={onEdit ? (nextText) => onEdit(record.id, nextText) : undefined}
+            onSaveAsrCorrection={onSaveAsrCorrection ? (patch) => onSaveAsrCorrection(record.id, patch) : undefined}
+            highlight={highlight}
+          />
+        ))}
       </div>
     </section>
   )

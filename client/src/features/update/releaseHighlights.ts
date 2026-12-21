@@ -31,8 +31,11 @@ export const RELEASE_HIGHLIGHTS: ReleaseHighlights = {
       // 6 排第一：唯一一条改变了已有用法的（独立按住说话键不再生效），升级后最需要先看到
       t('release.0.2.8.6'),
       t('release.0.2.8.7'),
+      t('release.0.2.8.8'),
       t('release.0.2.8.1'),
       t('release.0.2.8.2'),
+      t('release.0.2.8.9'),
+      t('release.0.2.8.10'),
       t('release.0.2.8.5'),
       t('release.0.2.8.3'),
       t('release.0.2.8.4'),

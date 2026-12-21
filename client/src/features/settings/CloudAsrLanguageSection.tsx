@@ -79,7 +79,7 @@ export default function CloudAsrLanguageSection({ children }: { children?: React
             )}
           </>
         )}
-        wideControl
+        compactControl
         control={(
           <Select
             size="sm"
