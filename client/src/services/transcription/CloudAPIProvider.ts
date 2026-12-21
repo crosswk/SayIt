@@ -399,6 +399,9 @@ export class CloudAPIProvider implements TranscriptionProvider {
         return
       }
       this.streamCommands = commands
+      // 上面几次读设置期间到达的音频只进了 pcmBuffers（那时 streamCommands 还是 null），
+      // 不补进发送队列，流式识别就收不到开头这一段。之后的帧由 sendAudio 直接追加。
+      this.pendingChunks = this.pcmBuffers.slice()
 
       const asrApiKey = await getSetting('cloudAsr.apiKey', '') as string
       const asrAppId = commands.needsAppId

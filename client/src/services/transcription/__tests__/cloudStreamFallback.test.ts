@@ -33,7 +33,7 @@ import { CloudAPIProvider } from '../CloudAPIProvider'
 /** 1 秒 16kHz 16bit 单声道 PCM */
 const oneSecond = () => new ArrayBuffer(32000)
 
-async function record(finish: () => Promise<unknown>) {
+async function record(finish: () => Promise<unknown>, earlyAudio?: ArrayBuffer) {
   mocks.invoke.mockImplementation(async (command: string) => {
     if (command === 'doubao_stream_finish') return finish()
     return undefined
@@ -43,6 +43,8 @@ async function record(finish: () => Promise<unknown>) {
   const provider = new CloudAPIProvider()
   await provider.connect({ onFinal, onError })
   provider.start({ runId: 1 })
+  // start 之后、流式会话还在读设置时就到达的音频
+  if (earlyAudio) provider.sendAudio(earlyAudio)
   await vi.waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('doubao_stream_open', expect.anything()))
   // 等 open 完成、streamReady 置位（open 之后还有一次 flush）
   await new Promise((resolve) => setTimeout(resolve, 0))
@@ -61,6 +63,18 @@ describe('cloud streaming finish failure', () => {
       'cloudAsr.apiKey': 'key',
       aiEnabled: false,
     }
+  })
+
+  it('streams audio received while the session is still being set up, once and first', async () => {
+    await record(async () => '流式结果', new Uint8Array([1, 2, 3, 4]).buffer)
+
+    const sent = mocks.invoke.mock.calls
+      .filter(([command]) => command === 'doubao_stream_send')
+      .map(([, args]) => atob((args as { pcmB64: string }).pcmB64))
+      .join('')
+    expect(sent).toHaveLength(32004)
+    expect(sent.slice(0, 4)).toBe('\x01\x02\x03\x04')
+    expect(mocks.transcribe).not.toHaveBeenCalled()
   })
 
   it('re-recognizes the full recording when the streaming session dies before the final result', async () => {
