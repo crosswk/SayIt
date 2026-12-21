@@ -270,6 +270,55 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+describe('RecorderOrchestrator 计时等第一帧再开始', () => {
+  const listeningStarts = () => vi.mocked(addRuntimeEvent).mock.calls
+    .filter((c) => c[2] === 'Listening started')
+    .map((c) => (c[3] as { trigger: string }).trigger)
+
+  beforeEach(() => vi.mocked(addRuntimeEvent).mockClear())
+
+  it('进入录音时还没有音频：等第一帧到了才显示 listening', async () => {
+    await startedOrchestrator()
+    emit('ptt-down')
+    await flush()
+    expect(orch.getState()).toBe('recording')
+    expect(overlayStates()).not.toContain('listening')
+
+    feedAudio(128 / 16000, 0) // 全 0 也算：要的是麦克风开始交数据，不是用户开口
+    expect(overlayStates()).toContain('listening')
+    expect(listeningStarts()).toEqual(['first_pcm'])
+  })
+
+  it('建连期间音频已经到了：进入录音立刻开始', async () => {
+    await startedOrchestrator()
+    let connected!: () => void
+    provider.connect.mockImplementationOnce(async (cbs: Record<string, (...args: unknown[]) => void>) => {
+      provider.callbacks = cbs
+      await new Promise<void>((resolve) => { connected = resolve })
+    })
+    emit('ptt-down')
+    await flush()
+    feedAudio(0.1)
+    expect(overlayStates()).not.toContain('listening')
+    connected()
+    await flush()
+    expect(overlayStates()).toContain('listening')
+    expect(listeningStarts()).toEqual(['pcm_already_flowing'])
+  })
+
+  it('一直等不到第一帧：1.5 秒后照常开始，不卡在等待', async () => {
+    vi.useFakeTimers()
+    await startedOrchestrator()
+    emit('ptt-down')
+    await flush()
+    await vi.advanceTimersByTimeAsync(1400)
+    expect(overlayStates()).not.toContain('listening')
+    await vi.advanceTimersByTimeAsync(200)
+    expect(overlayStates()).toContain('listening')
+    expect(listeningStarts()).toEqual(['wait_timeout'])
+  })
+})
+
 describe('RecorderOrchestrator 主路径', () => {
   it('正常一次：按住说话 → 识别 → 插字 → 存历史 → 回到空闲', async () => {
     await startedOrchestrator()

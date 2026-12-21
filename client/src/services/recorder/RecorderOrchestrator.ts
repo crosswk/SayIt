@@ -117,6 +117,13 @@ const INSERTION_TIMEOUT_MS = 15000
 const MAX_INSERTION_TIMEOUT_EXTENSIONS = 3
 const MODIFIER_PTT_RELEASE_GUARD_MS = 200
 /**
+ * 进入 recording 后等第一帧 PCM 再开始计时、播就绪提示音，最多等这么久。
+ * 计时一动用户就开口；以前计时在发出 start 时就开始，而第一帧可能还要几百毫秒（issue #115
+ * 的日志里约 300ms），开头几个字落在麦克风还没交数据的那段里。等不到也照常开始，
+ * 不能让悬浮窗一直停在等待状态；麦克风真没数据时由音量提醒那一路报。
+ */
+const LISTENING_START_MAX_WAIT_MS = 1500
+/**
  * 语音翻译的 AI 超时。润色超时只是插原文，翻译超时等于整次白说，所以比润色的 8 秒长；
  * 又必须短于处理超时（服务器模式基础 15 秒 + 按时长追加），否则界面先报「处理超时」。
  */
@@ -211,6 +218,11 @@ export class RecorderOrchestrator {
   /** Guard against re-entrant startRecording calls during async setup */
   private startRecordingLock = false
   private processingTimeoutId: ReturnType<typeof setTimeout> | null = null
+  /** 在等第一帧才开始计时的那次录音；0 = 没有在等。 */
+  private listeningStartRunId = 0
+  private listeningStartTimerId: ReturnType<typeof setTimeout> | null = null
+  /** 已经开始计时的那次录音；波形只在这之后推。 */
+  private listeningRunId = 0
   /** 插入阶段专属超时；处理超时在 onFinal 里已被清掉，管不到这一段。 */
   private insertionTimeoutId: ReturnType<typeof setTimeout> | null = null
   private timedOutProcessingContext: TimedOutProcessingContext | null = null
@@ -705,6 +717,7 @@ export class RecorderOrchestrator {
   }
 
   cleanup() {
+    this.clearListeningStartWait()
     this.clearProcessingTimeout()
     this.micLevel.clearAutoCancelTimer()
     this.micLevel.invalidateProbes()
@@ -966,6 +979,29 @@ export class RecorderOrchestrator {
 
 
 
+  /** 开始计时 + 就绪提示音，见 LISTENING_START_MAX_WAIT_MS。每次录音只生效一次。 */
+  private beginListening(runId: number, trigger: 'first_pcm' | 'pcm_already_flowing' | 'wait_timeout') {
+    if (this.listeningStartRunId !== runId) return
+    this.clearListeningStartWait()
+    if (!this.isRunCurrent(runId) || this.state !== 'recording') return
+    addRuntimeEvent('info', 'recorder', 'Listening started', {
+      trigger,
+      waitMs: Math.round(performance.now() - this.run.recordStartPerf),
+    })
+    this.listeningRunId = runId
+    this.overlayService.startListeningTicker(runId)
+    // 就绪提示音刚触发，稍后再静音系统输出（避免把提示音一起静掉）
+    this.scheduleSystemMuteIfEnabled()
+  }
+
+  private clearListeningStartWait() {
+    this.listeningStartRunId = 0
+    if (this.listeningStartTimerId) {
+      clearTimeout(this.listeningStartTimerId)
+      this.listeningStartTimerId = null
+    }
+  }
+
   private getLiveElapsedSec() {
     if (this.state === 'recording' && this.run.recordStartPerf > 0) {
       return elapsedSecFromPerf(this.run.recordStartPerf)
@@ -984,6 +1020,7 @@ export class RecorderOrchestrator {
       handsFreeMode: this.handsFreeMode,
       textInsertionInFlight: this.textInsertionInFlight,
     })
+    this.clearListeningStartWait()
     this.clearProcessingTimeout()
     this.clearInsertionTimeout()
     this.micLevel.clearAutoCancelTimer()
@@ -1837,12 +1874,18 @@ export class RecorderOrchestrator {
         (pcmFrame) => {
           if (!this.isRunCurrent(runId)) return
           this.run.audioSentSamples += pcmFrame.length
-          const bars = computeBarsFromPCM(pcmFrame, this.overlayWaveState, {
-            barCount: this.overlayService.getBarCount(),
-            minHeight: 3,
-            maxHeight: 18,
-          })
-          this.overlayService.pushListeningBars(bars)
+          // 先开始计时再推波形：pushListeningBars 发的是 listening 状态，抢在前面会跳过提示音
+          if (pcmFrame.length > 0 && this.listeningStartRunId === runId) this.beginListening(runId, 'first_pcm')
+          // 计时开始前不推波形：建连期间就到的帧会把悬浮窗切成 listening，
+          // 用户看到波形就开口，而此时提示音没响、识别端还没 start，说的话送不出去。
+          if (this.listeningRunId === runId) {
+            const bars = computeBarsFromPCM(pcmFrame, this.overlayWaveState, {
+              barCount: this.overlayService.getBarCount(),
+              minHeight: 3,
+              maxHeight: 18,
+            })
+            this.overlayService.pushListeningBars(bars)
+          }
 
           this.micLevel.onFrame(pcmFrame)
         },
@@ -1940,7 +1983,13 @@ export class RecorderOrchestrator {
       // 若本次会走流式实时显示，录音一开始就让气泡显示占位，避免中途弹出+缩放导致的抖动。
       // 实时读取供应商/WorkspaceId（避免切换供应商后缓存过期，导致非实时模型也弹气泡）。
       void this.applyStreamingActive()
-      this.overlayService.startListeningTicker(runId)
+      // 第一帧多半已经在建连期间到了，这时立刻开始；还没到就等它（见 LISTENING_START_MAX_WAIT_MS）
+      this.listeningStartRunId = runId
+      if (this.run.audioSentSamples > 0) {
+        this.beginListening(runId, 'pcm_already_flowing')
+      } else {
+        this.listeningStartTimerId = setTimeout(() => this.beginListening(runId, 'wait_timeout'), LISTENING_START_MAX_WAIT_MS)
+      }
       if (micPlan.reason !== 'default' && micPlan.reason !== 'explicit') {
         addRuntimeEvent(micPlan.reason === 'virtual_avoided' ? 'info' : 'warn', 'recorder',
           micPlan.reason === 'virtual_avoided'
@@ -1991,8 +2040,7 @@ export class RecorderOrchestrator {
         runId,
         this.micLevel.nextProbeSequence(),
       )
-      // 就绪提示音已触发，稍后再静音系统输出（避免把提示音一起静掉）
-      this.scheduleSystemMuteIfEnabled()
+      // 系统静音跟着就绪提示音走，在 beginListening 里排
       armHandsFreeTimer()
 
       // Check if PTT up arrived while we were initializing
@@ -2055,6 +2103,7 @@ export class RecorderOrchestrator {
     }
     if (this.state !== 'recording' || !this.isRunCurrent(runId)) return
 
+    this.clearListeningStartWait()
     this.overlayService.stopListeningTicker()
     addRuntimeEvent('info', 'recorder', 'Recording stopped')
 

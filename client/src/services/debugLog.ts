@@ -35,7 +35,7 @@ const ENABLE_INFO_CONSOLE = false
 // 落盘只会把日志冲淡，真正要看的那几行反而更难找。插字排查需要的信息改为挂在
 // 下面三条事件的 gate 字段上（成功 / 插了但失败 / 没敢插各一条），失败那条另外带
 // 完整的四层判据取值。判据是"按需详细"：平时一行，出事那次才记全。
-const RECORDER_KEY_EVENT = /(Recording started|Recording stopped|Entered processing|Final result received|External text insertion succeeded|External text insertion failed|Processing timed out|Showing fallback card)/i
+const RECORDER_KEY_EVENT = /(Recording started|Listening started|Recording stopped|Entered processing|Final result received|External text insertion succeeded|External text insertion failed|Processing timed out|Showing fallback card)/i
 const WEBSOCKET_KEY_EVENT = /(Connection closed|Connection timed out|Failed to send start|Failed to send stop|Connecting|Connected|Reconnected|Ready received|disconnect)/i
 /**
  * 采集链路的关键节点。放行它们是为了能回答一个此前查不到的问题：
