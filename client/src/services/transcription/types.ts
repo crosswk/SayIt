@@ -106,6 +106,11 @@ export interface StartOptions {
    * 用户损失不大。语音翻译超时就等于整次白说，所以它给得更长。
    */
   aiTimeoutMs?: number
+  /**
+   * 语音翻译的目标语言（BCP 47）。给了它，整理结果「看起来没翻译」时会加一句更严格的要求重试一次
+   * （见 voiceActions/untranslated.ts）。只有翻译带它。
+   */
+  translateTarget?: string
 }
 
 export interface StopOptions {

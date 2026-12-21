@@ -91,6 +91,28 @@ export function applyReplacements(text: string, rules: TextReplacementRule[]): s
   return result
 }
 
+/**
+ * 送 AI 整理之前先替换一遍，让 AI 看到的已经是对的词：识别错的「Cloud Code」不先换掉，
+ * AI 可能顺手把它改成别的写法，整理后那一遍替换就对不上了。
+ *
+ * 只用「替换后不再含原词」的规则。整理后还会照常把所有规则跑一遍（applyTextTransforms），
+ * 像「Code → Claude Code」这种替换结果里还含原词的规则，前后各跑一次会变成「Claude Claude Code」，
+ * 所以它们只留在整理后那一遍。
+ */
+export function applyReplacementsBeforeAi(text: string, rules: TextReplacementRule[]): string {
+  return applyReplacements(text, rules.filter((rule) => !rule.to.includes(rule.from)))
+}
+
+/** 加载规则并做整理前那一遍替换。读设置失败时原样返回：这一步只是锦上添花，整理后还有一遍。 */
+export async function applyTextReplacementsBeforeAi(text: string): Promise<string> {
+  if (!text) return text
+  try {
+    return applyReplacementsBeforeAi(text, await getTextReplacements())
+  } catch {
+    return text
+  }
+}
+
 /** 加载规则并应用替换（便捷方法） */
 export async function applyTextReplacements(text: string): Promise<string> {
   if (!text) return text

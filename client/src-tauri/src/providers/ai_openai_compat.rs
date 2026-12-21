@@ -485,6 +485,7 @@ pub async fn polish(
     config: &AiProviderConfig,
     system_prompt: Option<&str>,
     text_context: Option<&TextContext>,
+    output_chars_hint: Option<usize>,
 ) -> Result<AiResult, String> {
     if text.trim().is_empty() {
         return Ok(AiResult {
@@ -498,13 +499,14 @@ pub async fn polish(
 
     let sys_prompt = system_prompt.unwrap_or("你是语音转文本的校对助手。");
     let user_content = wrap_user_text(text, text_context);
+    let output_chars = expected_output_chars(text, text_context).max(output_chars_hint.unwrap_or(0));
 
     // 思考参数不写在这里：由 send_chat_with_thinking_fallback 合并进来，
     // 这样被端点拒绝时它手上还有一份「干净的 body」可以直接重试。
     let base_body = serde_json::json!({
         "model": config.model,
         "temperature": 0.2,
-        "max_tokens": 1024,
+        "max_tokens": polish_max_tokens(output_chars),
         "messages": [
             { "role": "system", "content": sys_prompt },
             { "role": "user", "content": user_content },
@@ -579,6 +581,22 @@ pub async fn polish(
             ),
         )
     })?;
+
+    // 输出撞到 max_tokens 被截断：以前截断的半截照样当成整理结果插进去，后半段话就没了，
+    // 而日志、界面都显示整理成功。现在报失败，前端回落成完整的识别原文（选区编辑则保留原选区）。
+    if finish_reason(&data) == Some("length") {
+        return Err(diag::fail(
+            SCOPE,
+            "output_truncated",
+            format!(
+                "Output hit max_tokens and was cut off; using the original text instead model={} input_chars={} max_tokens={} [{}]",
+                config.model,
+                output_chars,
+                polish_max_tokens(output_chars),
+                http_summary
+            ),
+        ));
+    }
 
     // 取不到内容就回落成原文。这是**静默失败**：用户看到有字、以为校对生效了，
     // 实际上 AI 那一步等于没跑。必须留证，否则「AI 好像没起作用」永远查不下去。
@@ -797,6 +815,29 @@ pub(super) fn normalize_base_url(url: &str) -> String {
     }
 }
 
+/// 输出大约多长：整理的输出和口述差不多长；选区编辑（改写、翻译选中的文字）的输出和选区差不多长，
+/// 而口述只是一句指令。只按口述算的话，改写一段几千字的选区会在 1024 个 token 处被截断，
+/// 截断的半截再替换掉整个选区。
+fn expected_output_chars(text: &str, text_context: Option<&TextContext>) -> usize {
+    let selected = text_context.map_or(0, |ctx| ctx.selected_text.chars().count());
+    text.chars().count() + selected
+}
+
+/// 整理请求的输出上限（token）。
+///
+/// 原来固定 1024：DeepSeek 大约 1700 个汉字、按字切的模型更少，五分钟左右的口述就会撞线。
+/// 按每字 2 个 token 再加 512 给强制思考的模型留余量，覆盖各家分词器（汉字 0.5~1.5 字一个 token）。
+/// 下限 1024 让短句的请求和以前完全一样；上限 8192 是 DeepSeek 的上限，也是多数服务能接受的值。
+/// 超过上限的极长文本仍可能被截断，那时由 finish_reason 判出来、回落原文，不会插进半截。
+fn polish_max_tokens(output_chars: usize) -> usize {
+    (output_chars * 2 + 512).clamp(1024, 8192)
+}
+
+/// choices[0].finish_reason。"length" 表示撞到 max_tokens 被截断。
+pub(super) fn finish_reason(data: &serde_json::Value) -> Option<&str> {
+    data.get("choices")?.get(0)?.get("finish_reason")?.as_str()
+}
+
 /// 从 chat completion 响应中提取文本
 pub(super) fn extract_chat_completion_text(data: &serde_json::Value) -> Option<String> {
     let content = data
@@ -864,6 +905,37 @@ mod tests {
             .unwrap_or_default();
         out.sort();
         out
+    }
+
+    /// 短句和以前一样是 1024；长口述按字放宽；极长的停在 8192，由 finish_reason 兜底。
+    #[test]
+    fn polish_max_tokens_scales_with_length() {
+        assert_eq!(polish_max_tokens(0), 1024);
+        assert_eq!(polish_max_tokens(200), 1024);
+        // 本机日志里最长的一段整理是 761 字
+        assert_eq!(polish_max_tokens(761), 2034);
+        assert_eq!(polish_max_tokens(1500), 3512);
+        assert_eq!(polish_max_tokens(6000), 8192);
+    }
+
+    /// 选区编辑的输出是改写后的选区，长度跟选区走，不跟那句口述指令走。
+    #[test]
+    fn selection_length_counts_toward_output_budget() {
+        let ctx = TextContext {
+            selected_text: "字".repeat(3000),
+            ..Default::default()
+        };
+        assert_eq!(expected_output_chars("改得正式一点", Some(&ctx)), 3006);
+        assert_eq!(expected_output_chars("改得正式一点", None), 6);
+    }
+
+    #[test]
+    fn finish_reason_length_is_detected() {
+        let cut = serde_json::json!({ "choices": [{ "finish_reason": "length", "message": { "content": "半截" } }] });
+        let done = serde_json::json!({ "choices": [{ "finish_reason": "stop", "message": { "content": "完整" } }] });
+        assert_eq!(finish_reason(&cut), Some("length"));
+        assert_eq!(finish_reason(&done), Some("stop"));
+        assert_eq!(finish_reason(&serde_json::json!({})), None);
     }
 
     /// issue #96：OpenAI 新模型拒收 max_tokens 和非默认 temperature。报错原文取自 issue 和 OpenAI。

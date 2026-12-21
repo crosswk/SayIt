@@ -26,6 +26,7 @@ pub async fn cloud_polish(request: CloudPolishRequest) -> Result<AiResult, Strin
                 config,
                 request.system_prompt.as_deref(),
                 request.text_context.as_ref(),
+                request.output_chars_hint,
             )
             .await
         }

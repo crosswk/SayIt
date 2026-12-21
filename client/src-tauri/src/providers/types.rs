@@ -94,6 +94,10 @@ pub struct CloudPolishRequest {
     pub system_prompt: Option<String>,
     #[serde(default)]
     pub text_context: Option<TextContext>,
+    /// 调用方知道输出会比输入长很多时给的字数估计（「让 AI 写提示词」：一句需求写出上千字），
+    /// 用来定 max_tokens。不给就按输入长度估（ai_openai_compat::expected_output_chars）。
+    #[serde(default)]
+    pub output_chars_hint: Option<usize>,
 }
 
 /// Ephemeral editor context. It is accepted only for this one AI request and is never persisted.

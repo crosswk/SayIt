@@ -106,6 +106,20 @@ pub async fn polish(
         )
     })?;
 
+    // 输出撞到 num_predict 被截断（done_reason=length）：半截不能当整理结果插进去，
+    // 报失败让前端回落完整原文。与 ai_openai_compat 的 finish_reason 判断同一个口径。
+    if data.get("done_reason").and_then(|v| v.as_str()) == Some("length") {
+        return Err(diag::fail(
+            SCOPE,
+            "output_truncated",
+            format!(
+                "Ollama output was cut off (done_reason=length); using the original text instead model={} input_chars={}",
+                model,
+                text.chars().count()
+            ),
+        ));
+    }
+
     let result_text = data
         .get("response")
         .and_then(|v| v.as_str())

@@ -3,6 +3,7 @@ import { matchRealEndpoint, startCapture, stopCapture, type ActiveMicrophoneInfo
 import { isVirtualLabel, rememberWorkingMic, resolveMicPlan, type CaptureEndpoint, type MicPlan } from '../micRouting'
 import { getProvider, MID_SESSION_DISCONNECT_ERROR, type TranscriptionProvider, type TranscriptionCallbacks, type FinalResult } from '../transcription'
 import { resolveAiPolicy, serverShouldPolish, type AiConfigSnapshot } from '../transcription/aiPolicy'
+import { aiProcessingAllowanceMs } from '../transcription/aiTimeout'
 import { getRuntimeServerAiSource } from '../transcription/serverAiSource'
 import { getServerAiAvailability, takeServerAiToast } from '../transcription/serverAiAvailability'
 import { loadSelectionAiConfig } from '../transcription/selectionAi'
@@ -1834,7 +1835,10 @@ export class RecorderOrchestrator {
         hotwords: this.settings.hotwords.length > 0 ? this.settings.hotwords : undefined,
         language: this.settings.language || undefined,
         streamingDisplay: this.settings.streamingDisplay,
-        ...(intent === 'translate' && { aiTimeoutMs: TRANSLATE_AI_TIMEOUT_MS }),
+        ...(intent === 'translate' && {
+          aiTimeoutMs: TRANSLATE_AI_TIMEOUT_MS,
+          translateTarget: this.voiceActions.translate.targetLanguage,
+        }),
       }
       : {
         runId,
@@ -1848,7 +1852,10 @@ export class RecorderOrchestrator {
         hotwords: this.settings.hotwords.length > 0 ? this.settings.hotwords : undefined,
         language: this.settings.language || undefined,
         streamingDisplay: this.settings.streamingDisplay,
-        ...(intent === 'translate' && { aiTimeoutMs: TRANSLATE_AI_TIMEOUT_MS }),
+        ...(intent === 'translate' && {
+          aiTimeoutMs: TRANSLATE_AI_TIMEOUT_MS,
+          translateTarget: this.voiceActions.translate.targetLanguage,
+        }),
       }
 
     // Wrap the async setup so stopRecording can wait for it
@@ -2215,10 +2222,15 @@ export class RecorderOrchestrator {
       return
     }
 
-    const processingTimeoutMs = this.computeProcessingTimeoutMs(audioDur)
+    // AI 整理按字数多等的那一段要算进处理超时，否则长录音整理还在跑，这里先超时了。
+    const aiAllowanceMs = aiPolicy.allowCall
+      ? aiProcessingAllowanceMs(audioDur, this.run.currentActiveAppContext?.textContext?.selectedText?.length ?? 0)
+      : 0
+    const processingTimeoutMs = this.computeProcessingTimeoutMs(audioDur) + aiAllowanceMs
     addRuntimeEvent('info', 'recorder', 'Entered processing', {
       audioSec: audioDur,
       timeoutMs: processingTimeoutMs,
+      aiAllowanceMs,
       mode: this.provider.mode,
       // 这一段音频到底有没有声音，只记统计量、不记内容。读日志的判据：
       // peakAmplitude=0 且 silenceRatio=1 → 麦克风送来的是纯静音，与 ASR/网络无关。

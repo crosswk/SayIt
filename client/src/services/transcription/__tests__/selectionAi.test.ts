@@ -71,7 +71,8 @@ describe('selection-edit model execution', () => {
     mocks.get.mockClear()
     const result = await polish(snapshot)
     expect(result).toMatchObject({ llmText: 'Shorter text', contextApplied: true, aiModel: 'editor-model' })
-    expect(mocks.get).not.toHaveBeenCalled()
+    // 唯一允许的读取是送 AI 前那一遍文本替换（读不到就跳过）；AI 档案一次都不能再读
+    expect(mocks.get.mock.calls.every(([key]) => key === 'textReplacements')).toBe(true)
     expect(mocks.invoke).toHaveBeenCalledWith('cloud_polish', {
       request: expect.objectContaining({
         ai_config: { provider: profile.provider, api_url: profile.apiUrl, api_key: profile.apiKey, model: profile.model },

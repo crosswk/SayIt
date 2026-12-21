@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { applyReplacements, parseBatchReplacements, type TextReplacementRule } from '../textReplacement'
+import { applyReplacements, applyReplacementsBeforeAi, parseBatchReplacements, type TextReplacementRule } from '../textReplacement'
 
 function rule(from: string, to: string, enabled = true): TextReplacementRule {
   return { id: '1', from, to, enabled }
@@ -124,5 +124,25 @@ describe('applyReplacements 的顺序语义', () => {
       rule('b', '甲', '丙'),
     ])
     expect(result).toBe('丙')
+  })
+})
+
+describe('applyReplacementsBeforeAi（整理前那一遍）', () => {
+  it('普通规则在送 AI 前就换掉', () => {
+    expect(applyReplacementsBeforeAi('打开 Cloud Code', [rule('Cloud Code', 'Claude Code')])).toBe('打开 Claude Code')
+  })
+
+  it('替换结果里还含原词的规则不在这一遍跑：整理后还会再跑一次，跑两次会叠出重复', () => {
+    const rules = [rule('Code', 'Claude Code')]
+    const beforeAi = applyReplacementsBeforeAi('打开 Code', rules)
+    expect(beforeAi).toBe('打开 Code')
+    // 整理后那一遍照常执行，结果只替换一次
+    expect(applyReplacements(beforeAi, rules)).toBe('打开 Claude Code')
+  })
+
+  it('前后两遍合起来与只跑整理后那一遍结果相同', () => {
+    const rules = [rule('Cloud Code', 'Claude Code'), rule('pump', 'Prompt'), rule('嗯', '')]
+    const text = '嗯写个 pump 给 Cloud Code'
+    expect(applyReplacements(applyReplacementsBeforeAi(text, rules), rules)).toBe(applyReplacements(text, rules))
   })
 })

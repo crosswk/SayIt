@@ -9,13 +9,14 @@ import {
   type AiPolicy,
 } from './aiPolicy'
 import type { AiExecutionSource, AiExecutionStatus, StartOptions } from './types'
+import { CLIENT_AI_TIMEOUT_MS, computeAiPolishTimeoutMs } from './aiTimeout'
+import { looksUntranslated, withStrictTranslation } from '../voiceActions/untranslated'
+import { applyTextReplacementsBeforeAi } from '../textReplacement'
 
 interface AiResult {
   text: string
   elapsed_ms: number
 }
-
-const CLIENT_AI_TIMEOUT_MS = 8_000
 
 export interface ClientAiPolishResult {
   llmText: string
@@ -135,6 +136,17 @@ export async function polishWithClientAi(
     }, options)
   }
 
+  // 用户的文本替换规则先跑一遍再送 AI（见 applyReplacementsBeforeAi）。asrText 本身不动：
+  // 历史记录里的识别原文、AI 失败时的回落文本都还是识别出来的样子，整理后那一遍照常执行。
+  const aiInput = await applyTextReplacementsBeforeAi(asrText)
+  if (!isCurrent()) return null
+
+  const baseTimeoutMs = startOptions?.aiTimeoutMs && startOptions.aiTimeoutMs > 0
+    ? startOptions.aiTimeoutMs
+    : CLIENT_AI_TIMEOUT_MS
+  const inputChars = asrText.length + (startOptions?.textContext?.selectedText?.length ?? 0)
+  const timeoutMs = computeAiPolishTimeoutMs(baseTimeoutMs, inputChars)
+
   addRuntimeEvent('info', AI_LOG_SOURCE, AI_EVENT_REQUEST, {
     logSource,
     route: policy.route,
@@ -142,39 +154,78 @@ export async function polishWithClientAi(
     model: config.model,
     // 只记长度，不记正文（与 providers/diag.rs 的口径一致）
     asrChars: asrText.length,
+    inputChars,
+    timeoutMs,
+    replacedBeforeAi: aiInput !== asrText,
   })
 
-  const timeoutMs = startOptions?.aiTimeoutMs && startOptions.aiTimeoutMs > 0
-    ? startOptions.aiTimeoutMs
-    : CLIENT_AI_TIMEOUT_MS
-  let timeoutId: ReturnType<typeof setTimeout> | undefined
-  try {
-    const request = invoke<AiResult>('cloud_polish', {
-      request: {
-        text: asrText,
-        ai_config: {
-          provider: config.provider,
-          api_url: config.apiUrl,
-          api_key: config.apiKey,
-          model: config.model,
+  const callOnce = async (systemPrompt: string | null): Promise<AiResult> => {
+    let timeoutId: ReturnType<typeof setTimeout> | undefined
+    try {
+      const request = invoke<AiResult>('cloud_polish', {
+        request: {
+          text: aiInput,
+          ai_config: {
+            provider: config.provider,
+            api_url: config.apiUrl,
+            api_key: config.apiKey,
+            model: config.model,
+          },
+          system_prompt: systemPrompt,
+          text_context: startOptions?.textContext || null,
         },
-        system_prompt: startOptions?.systemPrompt || null,
-        text_context: startOptions?.textContext || null,
-      },
-    })
-    const result = await Promise.race([
-      request,
-      new Promise<never>((_, reject) => {
-        timeoutId = setTimeout(
-          () => reject(new Error(`Custom AI timed out after ${timeoutMs}ms`)),
-          timeoutMs,
-        )
-      }),
-    ])
+      })
+      return await Promise.race([
+        request,
+        new Promise<never>((_, reject) => {
+          timeoutId = setTimeout(
+            () => reject(new Error(`Custom AI timed out after ${timeoutMs}ms`)),
+            timeoutMs,
+          )
+        }),
+      ])
+    } finally {
+      if (timeoutId !== undefined) clearTimeout(timeoutId)
+    }
+  }
+
+  try {
+    const systemPrompt = startOptions?.systemPrompt || null
+    let result = await callOnce(systemPrompt)
     if (!isCurrent()) return null
+    let llmMs = result.elapsed_ms
+
+    // 语音翻译：模型偶尔把原文清理一遍原样交回，或者用原文的语言作答。插进去用户会以为
+    // 「翻译成了这样」，所以看起来没翻译时加一句更严格的要求重试一次。重试还不行就用第一次的结果。
+    const target = startOptions?.translateTarget
+    if (target && result.text) {
+      const source = [asrText, startOptions?.textContext?.selectedText].filter(Boolean).join('\n')
+      if (looksUntranslated(source, result.text, target)) {
+        addRuntimeEvent('warn', logSource, 'Translation looked untranslated; retrying once with a stricter prompt', {
+          target,
+          outputChars: result.text.length,
+          provider: config.provider,
+          model: config.model,
+        })
+        try {
+          const retry = await callOnce(withStrictTranslation(systemPrompt ?? '', target))
+          if (!isCurrent()) return null
+          llmMs += retry.elapsed_ms
+          const stillUntranslated = !retry.text || looksUntranslated(source, retry.text, target)
+          addRuntimeEvent('info', logSource, 'Translation retry finished', { target, stillUntranslated })
+          if (!stillUntranslated) result = retry
+        } catch (retryError) {
+          if (!isCurrent()) return null
+          addRuntimeEvent('warn', logSource, 'Translation retry failed; keeping the first result', {
+            error: String(retryError),
+            target,
+          })
+        }
+      }
+    }
 
     const evidence: AiEvidence = {
-      llmMs: result.elapsed_ms,
+      llmMs,
       provider: config.provider,
       model: config.model,
       ...(result.text ? {} : { clientOutputEmpty: true }),
@@ -198,7 +249,5 @@ export async function polishWithClientAi(
       provider: config.provider,
       model: config.model,
     }, options)
-  } finally {
-    if (timeoutId !== undefined) clearTimeout(timeoutId)
   }
 }

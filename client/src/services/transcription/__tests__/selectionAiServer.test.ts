@@ -50,6 +50,8 @@ describe('live server selection editing', () => {
     wire.onFinal?.(result)
     wire.onDone?.()
     expect(callbacks.onDone).not.toHaveBeenCalled()
+    // 送 AI 前要先读一次文本替换规则（异步），请求晚一拍才发出
+    await vi.waitFor(() => expect(mocks.invoke).toHaveBeenCalled())
     finish({ text: 'Edited', elapsed_ms: 20 })
     await vi.waitFor(() => expect(callbacks.onFinal).toHaveBeenCalledWith(expect.objectContaining({
       llmText: 'Edited', contextApplied: true, aiSource: 'custom', aiModel: 'editor',
@@ -75,7 +77,8 @@ describe('live server selection editing', () => {
     const { provider, callbacks, wire } = await setup()
     wire.onFinal?.(result)
     provider.cancel()
-    finish({ text: 'Late', elapsed_ms: 20 })
+    // 取消发生在读文本替换规则的那一拍里时，请求根本不会发出，finish 也就没被赋值
+    finish?.({ text: 'Late', elapsed_ms: 20 })
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(callbacks.onFinal).not.toHaveBeenCalled()
     expect(callbacks.onDone).not.toHaveBeenCalled()
