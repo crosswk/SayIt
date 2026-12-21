@@ -29,7 +29,7 @@ Free, open-source voice typing for Windows and macOS, and an alternative to Wisp
 Typing is often the slowest part of working with AI. SayIt turns speech into text you can use immediately, while keeping the important choices in your hands:
 
 - **Voice typing anywhere** — dictate into editors, chat apps, browsers, and other apps on Windows and macOS.
-- **Editable AI cleanup** — remove filler words, repair recognition errors, format ideas, or keep a faithful transcript. Every prompt is yours to change.
+- **Editable AI cleanup** — remove filler words, repair recognition errors, format ideas, or keep a faithful transcript. Every prompt is yours to change, and for a new preset you can describe what you want in a sentence and let AI write the prompt.
 - **Context-aware writing** (off by default) — reads the text around your cursor so new dictation matches its tone and terminology. Select text first and your speech becomes an editing instruction—translate, tighten, rewrite, or ask a question—replacing the selection directly. Selection edits use your current AI model by default; choose a separate saved model in AI cleanup → Context awareness. Password fields are skipped.
 - **Tap or hold, one key** — tap once to start and again to stop, or hold the same key while you talk and let go to stop.
 - **Flexible speech recognition** — use a cloud ASR provider, run a local GGUF model on your own GPU, connect to the public trial server, or host your own backend. Cloud providers that accept it can be pinned to one recognition language, and Chinese output can be kept in Simplified or Traditional characters.
