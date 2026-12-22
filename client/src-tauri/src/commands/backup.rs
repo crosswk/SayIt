@@ -287,7 +287,9 @@ fn build_selected_config_value(
                 if name.is_empty() || system_prompt.is_empty() {
                     return None;
                 }
-                Some(json!({ "name": name, "systemPrompt": system_prompt }))
+                let mut exported = json!({ "name": name, "systemPrompt": system_prompt });
+                copy_preset_extras(obj, &mut exported);
+                Some(exported)
             })
             .collect::<Vec<_>>();
         items.insert("promptPresets".to_string(), Value::Array(presets));
@@ -705,11 +707,13 @@ fn build_selected_import_plan(storage: &Storage, data: &Value) -> Result<Selecte
             }
             let imported_name = unique_import_name(name, &mut used_names);
             let id = next_import_id("preset_import", &mut used_ids, &mut sequence);
-            local_presets.push(json!({
+            let mut preset = json!({
                 "id": id,
                 "name": imported_name,
                 "systemPrompt": system_prompt,
-            }));
+            });
+            copy_preset_extras(obj, &mut preset);
+            local_presets.push(preset);
             added += 1;
         }
 
@@ -1098,6 +1102,20 @@ fn config_import_token(
     let serialized = serde_json::to_string(&context)
         .map_err(|error| format!("Failed to prepare import validation data: {}", error))?;
     Ok(content_fingerprint(&serialized))
+}
+
+/// 自建润色模式的摘要和图标，有就带上。可以没有：旧版本导出的文件里没有这两个字段。
+fn copy_preset_extras(from: &Map<String, Value>, to: &mut Value) {
+    for key in ["description", "icon"] {
+        let value = from
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        if let Some(value) = value {
+            to[key] = json!(value);
+        }
+    }
 }
 
 fn validate_config_collection(key: &str, items: &[Value]) -> Result<(), String> {
@@ -1509,6 +1527,21 @@ mod tests {
     #[test]
     fn audio_files_are_only_collected_when_requested() {
         assert!(collect_audio_export_files(false).is_empty());
+    }
+
+    #[test]
+    fn preset_description_and_icon_are_optional_and_trimmed() {
+        let read = |value: Value| {
+            let mut out = json!({});
+            copy_preset_extras(value.as_object().unwrap(), &mut out);
+            out
+        };
+        assert_eq!(
+            read(json!({ "description": "  one line ", "icon": "chart" })),
+            json!({ "description": "one line", "icon": "chart" })
+        );
+        assert_eq!(read(json!({ "description": "  ", "icon": 1 })), json!({}));
+        assert_eq!(read(json!({ "name": "old export" })), json!({}));
     }
 
     #[test]

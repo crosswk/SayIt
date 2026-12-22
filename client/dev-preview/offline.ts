@@ -14,6 +14,8 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   if (url.includes('/healthz')) return json({ status: 'ok', asr: true, llm: true })
   if (url.includes('/api/notice')) return json({})
   if (url.includes('/manifest')) return json({}, 404)
+  // 模板市场：演示里只有官方那几个模板，投稿假装成功但不留下
+  if (url.includes('/api/preset-templates')) return json({ items: [] })
   if ((init?.method || 'GET').toUpperCase() !== 'GET') return json({ ok: true, id: 'demo' })
   return json({}, 404)
 }

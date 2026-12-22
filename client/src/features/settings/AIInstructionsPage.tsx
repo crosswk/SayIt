@@ -4,8 +4,9 @@ import {
   getAppPromptRules,
   saveAppPromptRules,
 } from '@/services/personalization/store'
-import { moveItem } from '@/components/ui/sortable'
 import type { AppPromptRule } from '@/services/personalization/types'
+import { marketTemplateToPreset, noteTemplateAdded, type MarketTemplate } from '@/services/templateMarket'
+import { getLocale } from '@/i18n'
 import {
   refreshPreset,
   refreshRecorderSettings,
@@ -29,13 +30,15 @@ import {
   type BuiltinPromptLanguage,
   type PromptPreset,
 } from '@/services/store'
-import { Plus, SlidersHorizontal, Sparkles, Wand2 } from 'lucide-react'
+import { LayoutGrid, Plus, SlidersHorizontal, Wand2 } from 'lucide-react'
 import AIProofreadToggle, { AiMinDurationRow, AiModelRow } from './AIProofreadToggle'
 import HotwordPromptInjectToggle from './HotwordPromptInjectToggle'
 import ContextAwareSection from './ContextAwareSection'
-import AppPromptRulesSection from './AppPromptRulesSection'
+import AppPromptRulesSection, { type AppRuleDraft } from './AppPromptRulesSection'
 import PromptPresetSection from './PromptPresetSection'
-import { SettingsCollapsibleGroup, SettingsGroup } from './SettingsLayout'
+import ShareTemplateDialog from './ShareTemplateDialog'
+import TemplateMarketDialog from './TemplateMarketDialog'
+import { SettingsCollapsibleGroup, SettingsGroup, SettingsPanel } from './SettingsLayout'
 import { useAiEnabled } from '@/hooks/useAiEnabled'
 import { useT } from '@/i18n/useT'
 import { Button } from '@/components/ui/button'
@@ -57,6 +60,8 @@ export default function AIInstructionsPage() {
   const discard = useDiscardConfirm(isPresetDraftDirty(presetDraft))
   const [appPromptRules, setAppPromptRules] = useState<AppPromptRule[]>([])
   const [presetShortcuts, setPresetShortcutsState] = useState<Record<string, string>>({})
+  const [market, setMarket] = useState<'all' | 'mine' | null>(null)
+  const [sharing, setSharing] = useState<PromptPreset | null>(null)
 
   useEffect(() => {
     void getBuiltinPromptLanguage().then(async (language) => {
@@ -176,39 +181,30 @@ export default function AIInstructionsPage() {
     await refreshRecorderSettings()
   }
 
+  const handleAddTemplate = async (item: MarketTemplate) => {
+    await savePromptPreset(marketTemplateToPreset(item, getLocale()))
+    const nextPresets = await getPromptPresets()
+    setPresets(nextPresets)
+    setPromptPresetsCache(nextPresets)
+    noteTemplateAdded(item)
+  }
+
   const handleSaveAppRule = async (rule: AppPromptRule) => {
     await applyAppRules(appPromptRules.map((item) => (item.id === rule.id ? rule : item)))
   }
 
   /**
-   * 开关即时生效，并且**启用时把规则挪到最前面**。
-   *
-   * 一是它这就成了优先级最高的规则（刚打开的那条最该说话）；二是内置规则有 9 条、
-   * 默认全关，用户启用靠底部的一条（比如 QQ）后，它仍埋在一堆没启用的规则中间，
-   * 得翻半页才找得到。置顶后"启用中的规则"自然聚在顶部。
-   * 关闭不挪位置：让刚关掉的那条留在原处，方便反悔。
+   * 点软件标签或整组开关，即时生效。启用的挪到最前面：数组顺序就是命中优先级，
+   * 用户给某个软件自己建了一条、刚打开它，就不该被内置的那条抢先命中。
    */
-  const handleToggleAppRule = async (ruleId: string, enabled: boolean) => {
-    const target = appPromptRules.find((rule) => rule.id === ruleId)
-    if (!target) return
-    const updated = { ...target, enabled }
+  const handleToggleAppRules = async (ruleIds: string[], enabled: boolean) => {
+    const changed = appPromptRules.filter((rule) => ruleIds.includes(rule.id)).map((rule) => ({ ...rule, enabled }))
     await applyAppRules(enabled
-      ? [updated, ...appPromptRules.filter((rule) => rule.id !== ruleId)]
-      : appPromptRules.map((rule) => (rule.id === ruleId ? updated : rule)))
+      ? [...changed, ...appPromptRules.filter((rule) => !ruleIds.includes(rule.id))]
+      : appPromptRules.map((rule) => changed.find((item) => item.id === rule.id) ?? rule))
   }
 
-  const handleMoveAppRule = async (from: number, to: number) => {
-    const nextRules = moveItem(appPromptRules, from, to)
-    if (nextRules === appPromptRules) return
-    await applyAppRules(nextRules)
-  }
-
-  const handleCreateAppRule = async (draft: {
-    name: string
-    processNames: string[]
-    presetId?: string
-    promptAppend: string
-  }) => {
+  const handleCreateAppRule = async (draft: AppRuleDraft) => {
     const id = `custom_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
     const rule: AppPromptRule = {
       id,
@@ -260,10 +256,16 @@ export default function AIInstructionsPage() {
               bare
               // 「新建」原来是列表末尾的一张卡，用户 2026-12 说应该是标题上的按钮，和「新建服务」一个样
               action={editingPreset ? undefined : (
-                <Button variant="outline" size="xs" className="shrink-0" onClick={handleNewPreset}>
-                  <Plus className="h-3.5 w-3.5" aria-hidden />
-                  {t('promptPreset.newPreset')}
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button variant="outline" size="xs" className="shrink-0" onClick={() => setMarket('all')}>
+                    <LayoutGrid className="h-3.5 w-3.5" aria-hidden />
+                    {t('templateMarket.title')}
+                  </Button>
+                  <Button variant="outline" size="xs" className="shrink-0" onClick={handleNewPreset}>
+                    <Plus className="h-3.5 w-3.5" aria-hidden />
+                    {t('promptPreset.newPreset')}
+                  </Button>
+                </div>
               )}
             >
               <PromptPresetSection
@@ -281,27 +283,46 @@ export default function AIInstructionsPage() {
                 onCancelEditing={handleCancelEditing}
                 onSavePreset={handleSavePreset}
                 onDeletePreset={handleDeletePreset}
+                onSharePreset={setSharing}
                 onMovePreset={handleMovePreset}
               />
 
+              {market && (
+                <TemplateMarketDialog
+                  presets={presets}
+                  initialTab={market}
+                  onAdd={(item) => void handleAddTemplate(item)}
+                  onClose={() => setMarket(null)}
+                />
+              )}
+              {sharing && (
+                <ShareTemplateDialog
+                  preset={sharing}
+                  // 提交完直接带到「我的分享」，看得到「审核中」就知道成了
+                  onSubmitted={() => { setSharing(null); setMarket('mine') }}
+                  onClose={() => setSharing(null)}
+                />
+              )}
             </SettingsGroup>
 
             {/* 「应用规则」原来单独一组「按应用切换」，组里只有它一行，标题和这一行说的是同一件事。
                 挪进「高级」的第一行（用户 2026-12-20 同意）。 */}
-            <SettingsCollapsibleGroup icon={SlidersHorizontal} title={t('aiPage.advanced')} summary={t('aiPage.advancedSummary')}>
-              <AppPromptRulesSection
+            <SettingsCollapsibleGroup icon={SlidersHorizontal} title={t('aiPage.advanced')} summary={t('aiPage.advancedSummary')} bare>
+              {/* 三件不相干的事各装一个框：原来全在一个框里，应用规则一长就和下面的上下文感知连成一片（用户 2026-12-22） */}
+              <SettingsPanel><AppPromptRulesSection
                 presets={presets}
                 rules={appPromptRules}
                 onSaveRule={handleSaveAppRule}
-                onToggleRule={handleToggleAppRule}
-                onMoveRule={handleMoveAppRule}
+                onToggleRules={(ids, on) => void handleToggleAppRules(ids, on)}
                 onResetRule={handleResetAppRule}
                 onCreateRule={handleCreateAppRule}
                 onDeleteRule={handleDeleteAppRule}
-              />
-              <ContextAwareSection />
-              <HotwordPromptInjectToggle />
-              <AiMinDurationRow />
+              /></SettingsPanel>
+              <SettingsPanel><ContextAwareSection /></SettingsPanel>
+              <SettingsPanel>
+                <HotwordPromptInjectToggle />
+                <AiMinDurationRow />
+              </SettingsPanel>
             </SettingsCollapsibleGroup>
           </>
         )}

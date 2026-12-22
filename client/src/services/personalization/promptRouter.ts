@@ -1,6 +1,8 @@
 import type { ActiveAppContext } from '@/types/appContext'
 import { BUILTIN_PRESETS } from '@/services/store'
 import type { AppPromptRule, PromptResolution, PromptRoutingInput } from './types'
+import { getLocale } from '@/i18n'
+import { presetTemplateById, toPromptPreset } from './presetTemplates'
 import { buildDynamicIdentityPrompt, summarizeDomainScenes } from './userStats'
 
 function normalizeText(value?: string) {
@@ -79,8 +81,11 @@ function pickPreset(presetId: string | undefined, presets: PromptRoutingInput['p
     || BUILTIN_PRESETS[0]
 
   if (!presetId) return fallback
+  // 内置规则可以直接指向模板：用户自己那份（添加过、可能改过）优先，没有就用模板原文
+  const template = presetTemplateById(presetId)
   return presets.find((preset) => preset.id === presetId)
     || BUILTIN_PRESETS.find((preset) => preset.id === presetId)
+    || (template && toPromptPreset(template, getLocale()))
     || fallback
 }
 

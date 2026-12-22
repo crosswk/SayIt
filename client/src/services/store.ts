@@ -95,6 +95,10 @@ export interface Stats {
 export interface PromptPreset {
   id: string
   name: string
+  /** 卡片上的一句话摘要，只有用户自建的模式存它；内置模式的说明跟着界面语言走（promptPreset.builtinDesc.*）。 */
+  description?: string
+  /** 图标 id（components/ui/preset-icon.tsx）。没有或认不出时画默认图标；内置模式的图标按 id 固定。 */
+  icon?: string
   systemPrompt: string
   builtin?: boolean  // built-in presets can't be deleted
   /** 内置 Prompt 的内容语言；用户自建模式没有这个字段。 */
@@ -533,6 +537,9 @@ export async function savePromptPreset(preset: PromptPreset): Promise<void> {
   delete toSave.builtinPromptBaseHash
   delete toSave.builtinPromptModified
   delete toSave.builtinPromptUpdateAvailable
+  const description = preset.description?.trim()
+  if (description) toSave.description = description
+  else delete toSave.description
 
   if (idx >= 0) {
     custom[idx] = toSave

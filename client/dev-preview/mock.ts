@@ -69,6 +69,8 @@ const MOCK: Record<string, unknown> = {
 if (params.has('showcase')) applyShowcase(store, MOCK, params.get('lang') || 'zh-CN', params.get('mode'))
 
 const PREVIEW_WRITTEN_PRESET = `名称：会议纪要
+摘要：整理成分条的会议纪要，待办单独列出
+图标：meeting
 
 你是会议纪要整理助手。输入是一段语音识别的原始转写，请把它整理成条理清楚的会议纪要。
 

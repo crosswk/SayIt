@@ -136,12 +136,15 @@ export function SettingsCollapsibleGroup({
   title,
   summary,
   defaultOpen = false,
+  bare = false,
   children,
 }: {
   icon: LucideIcon
   title: string
   summary: string
   defaultOpen?: boolean
+  /** 里面是几个各自带框的 SettingsPanel，外面不再套一层 */
+  bare?: boolean
   children: ReactNode
 }) {
   const headingId = useId()
@@ -164,7 +167,7 @@ export function SettingsCollapsibleGroup({
         />
       </button>
       {/* 展开后和普通组一样装进框里（2026-12-21 方案 B）。原来是不画线直接列行：「高级设置下面不需要分割线」 */}
-      {open && <div id={panelId} className={SETTINGS_PANEL_CLASS}>{children}</div>}
+      {open && <div id={panelId} className={bare ? 'space-y-3' : SETTINGS_PANEL_CLASS}>{children}</div>}
     </section>
   )
 }

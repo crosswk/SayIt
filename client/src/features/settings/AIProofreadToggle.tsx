@@ -18,7 +18,6 @@ import { getServerAiAvailability, subscribeServerAiAvailability } from '@/servic
 import { loadAiProfiles, saveAiProfiles } from './aiProfileStore'
 import { isProfileComplete, profileSubtitle, profileTitle, type AiProfile } from './aiProviderCatalog'
 import { SettingsRow } from './SettingsLayout'
-import { inputClass } from '@/components/ui/input'
 
 /** 「整理识别结果」开关那一行。 */
 export default function AIProofreadToggle() {
@@ -160,6 +159,8 @@ export function AiModelRow() {
   )
 }
 
+const MIN_DURATION_STEPS = [0, 1, 2, 3, 5, 8, 10, 15, 30]
+
 /** 「高级」里的「短语音不整理」：只有 AI 整理开着时才出现（整组都跟着开关隐藏）。 */
 export function AiMinDurationRow() {
   const t = useT()
@@ -177,50 +178,27 @@ export function AiMinDurationRow() {
     await refreshRecorderSettings()
   }
 
-  const handleMinDurationChange = (value: string, input: HTMLInputElement) => {
-    const next = value === '' ? 0 : Math.max(0, Math.min(MAX_RECORDING_SEC, Math.round(Number(value) || 0)))
-    // 数值不变时 React 会跳过重渲染，浏览器便会保留 `00` 之类的原始输入；
-    // 直接回写规范值，使 0 始终只有一个，也顺便限制在 0–300 内。
-    input.value = String(next)
-    void saveMinDuration(next)
-  }
-
-  // 数字本身不如「实际会怎样」容易理解，所以把生效结果做成紧跟标签的小徽标。
-  // 只有非默认值才上主色：默认的「始终整理」是常态，不该抢注意力。
-  const minDurationEffect = minDurationSec === 0
-    ? t('aiProofread.minDurationDefaultHint')
-    : t('aiProofread.minDurationActiveHint', { seconds: minDurationSec })
-  const effectToneClass = minDurationSec === 0
-    ? 'bg-muted text-muted-foreground'
-    : 'bg-primary/10 text-primary'
+  // 下拉框，不是数字框：原来的数字框要自己输秒数，旁边还得再挂一个徽标解释「0 = 始终整理」（用户 2026-12-22 嫌乱）。
+  // 以前自己填过的秒数不在档位里时单独列出来，不偷偷改掉。
+  const seconds = [...new Set([...MIN_DURATION_STEPS, minDurationSec])].sort((a, b) => a - b)
 
   return (
     <SettingsRow
-      title={(
-        <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span id="ai-min-duration-label">{t('aiProofread.minDurationLabel')}</span>
-          <span id="ai-min-duration-effect" className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${effectToneClass}`}>
-            {minDurationEffect}
-          </span>
-        </span>
-      )}
-      description={<span id="ai-min-duration-desc">{t('aiProofread.minDurationDesc')}</span>}
+      titleId="ai-min-duration-label"
+      title={t('aiProofread.minDurationLabel')}
+      description={t('aiProofread.minDurationDesc')}
+      compactControl
       control={(
-        <label className="flex items-center gap-1.5">
-          <input
-            type="number"
-            min="0"
-            max={MAX_RECORDING_SEC}
-            step="1"
-            value={minDurationSec}
-            placeholder={t('aiProofread.minDurationOff')}
-            onChange={(event) => handleMinDurationChange(event.target.value, event.currentTarget)}
-            className={inputClass('w-16 text-right tabular-nums')}
-            aria-labelledby="ai-min-duration-label"
-            aria-describedby="ai-min-duration-effect ai-min-duration-desc"
-          />
-          <span className="text-xs text-muted-foreground">{t('aiProofread.seconds')}</span>
-        </label>
+        <Select
+          labelledBy="ai-min-duration-label"
+          className="w-full"
+          value={String(minDurationSec)}
+          onChange={(value) => void saveMinDuration(Number(value))}
+          options={seconds.map((value) => ({
+            value: String(value),
+            label: value === 0 ? t('aiProofread.minDurationDefaultHint') : t('aiProofread.minDurationActiveHint', { seconds: value }),
+          }))}
+        />
       )}
     />
   )

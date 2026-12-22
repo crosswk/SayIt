@@ -1,9 +1,15 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { Loader2, Pencil, Sparkles, Trash2 } from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
+import { Loader2, Pencil, Share2, Sparkles, Trash2 } from 'lucide-react'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Feedback } from '@/components/ui/feedback'
-import { describeProviderError } from '@/lib/errorMessages'
-import { isPromptWriterAvailable, writePreset } from '@/services/promptWriter'
+import {
+  describePromptWriterError,
+  PRESET_DESCRIPTION_MAX_CHARS,
+  resolvePromptWriter,
+  writePreset,
+  writePresetDescription,
+} from '@/services/promptWriter'
 import { useSortable, DragHandle } from '@/components/ui/sortable'
 import { Select } from '@/components/ui/select'
 import {
@@ -11,6 +17,7 @@ import {
   type BuiltinPromptLanguage,
   type PromptPreset,
 } from '@/services/store'
+import { isFromMarket } from '@/services/templateMarket'
 import { ComboShortcutInput, type ShortcutValidate } from './ShortcutInputs'
 import { displayAccelerator } from './utils'
 import { useT } from '@/i18n/useT'
@@ -21,6 +28,8 @@ import { inputClass, textareaClass } from '@/components/ui/input'
 import { choiceCardClass, SelectedCheck } from '@/components/ui/choice-card'
 import { cn } from '@/lib/utils'
 import { iconButtonClass } from '@/components/ui/icon-button'
+import { PresetIcon, presetIconId } from '@/components/ui/preset-icon'
+import { PresetIconPicker } from '@/components/ui/preset-icon-picker'
 import { getPresetDraft, patchPresetDraft, subscribePresetDraft } from '@/stores/presetDraft'
 
 /** 内置润色模式的一句话说明（按 id）。用户改过内置提示词也还是这个模式，说明不变。 */
@@ -45,6 +54,7 @@ export default function PromptPresetSection({
   onCancelEditing,
   onSavePreset,
   onDeletePreset,
+  onSharePreset,
   onMovePreset,
   validateShortcut,
 }: {
@@ -68,11 +78,13 @@ export default function PromptPresetSection({
   onCancelEditing: () => void
   onSavePreset: (preset: PromptPreset) => void
   onDeletePreset: (id: string) => void
+  onSharePreset: (preset: PromptPreset) => void
   /** 拖拽调整自定义模式的顺序（下标是在"自定义"这一段里的下标；内置顺序固定） */
   onMovePreset: (from: number, to: number) => void
   validateShortcut?: ShortcutValidate
 }) {
   const t = useT()
+  const navigate = useNavigate()
   const presetSortable = useSortable({ onMove: onMovePreset })
   const nameInputRef = useRef<HTMLInputElement>(null)
   // 表单里的所有输入都在 stores/presetDraft.ts 里，切页不丢；这里只取出来用
@@ -90,17 +102,19 @@ export default function PromptPresetSection({
   const editingBuiltin = !!editingPreset?.builtin
   const descriptionRef = useRef<HTMLTextAreaElement>(null)
 
-  // 「让 AI 写」：只在 AI 供应商页有一份填齐的服务时提供
-  const [writerAvailable, setWriterAvailable] = useState(false)
+  // 「让 AI 写」：服务器自带的 AI 能写就用它，否则用「AI 服务」页启用的那份（见 promptWriter.ts）。
+  // null = 还没问到结果，这时既不给入口也不说「没有 AI」，免得先闪一下引导又变掉。
+  const [writerAvailable, setWriterAvailable] = useState<boolean | null>(null)
   const aiDescription = draft?.aiDescription ?? ''
   const [writing, setWriting] = useState(false)
+  const [writingDescription, setWritingDescription] = useState(false)
   const [writeError, setWriteError] = useState('')
   // 新建时默认整份交给 AI 写（用户 2026-12-21）：先说想要什么、选一个模式当底稿，名称和提示词都由 AI 写好，
   // 再到下面的表单里改。manual = 用户点了「自己写」；generated = AI 已经写过一次，表单里是它的结果。
   const manual = draft?.manual ?? false
   const generated = draft?.generated ?? false
   const baseId = draft?.baseId ?? ''
-  const describing = isCreating && writerAvailable && !manual && !generated
+  const describing = isCreating && writerAvailable === true && !manual && !generated
 
   // 新建且让 AI 写时焦点放到「想要什么效果」，否则放到名称框（describing 变了也重来一次：
   // 点「自己写」之后名称框才出现）
@@ -112,7 +126,7 @@ export default function PromptPresetSection({
 
   useEffect(() => {
     let disposed = false
-    const load = () => { void isPromptWriterAvailable().then((ok) => { if (!disposed) setWriterAvailable(ok) }) }
+    const load = () => { void resolvePromptWriter().then((source) => { if (!disposed) setWriterAvailable(source !== null) }) }
     load()
     window.addEventListener('ai-profiles-changed', load)
     return () => {
@@ -137,15 +151,44 @@ export default function PromptPresetSection({
       if (current && current.preset.id === editingId) {
         // 名称只在模型给了的时候覆盖：重新生成时用户可能已经改过名字
         patchPresetDraft({
-          preset: { ...current.preset, name: written.name || current.preset.name, systemPrompt: written.prompt },
+          preset: {
+            ...current.preset,
+            name: written.name || current.preset.name,
+            description: written.description || current.preset.description,
+            icon: written.icon ?? current.preset.icon,
+            systemPrompt: written.prompt,
+          },
           generated: true,
         })
       }
     } catch (error) {
-      setWriteError(describeProviderError(error).message)
+      setWriteError(describePromptWriterError(error))
     } finally {
       setWriting(false)
     }
+  }
+
+  /** 只补摘要：自己写的提示词，或者以前建的、还没有摘要的模式。 */
+  const handleWriteDescription = async () => {
+    const prompt = editingPreset?.systemPrompt.trim()
+    if (!prompt || writingDescription) return
+    setWritingDescription(true)
+    setWriteError('')
+    try {
+      const description = await writePresetDescription(prompt)
+      const current = getPresetDraft()
+      if (current && current.preset.id === editingId) patchPresetDraft({ preset: { ...current.preset, description } })
+    } catch (error) {
+      setWriteError(describePromptWriterError(error))
+    } finally {
+      setWritingDescription(false)
+    }
+  }
+
+  const goToAiService = () => {
+    // 已经动手写了的，配好 AI 回来还停在这张表单上，不要换成「想要什么效果」把写的东西盖住
+    if (editingPreset?.name.trim() || editingPreset?.systemPrompt.trim()) patchPresetDraft({ manual: true })
+    navigate('/ai-service')
   }
 
   const baseOptions = [
@@ -210,7 +253,7 @@ export default function PromptPresetSection({
               <div className="flex items-center justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => patchPresetDraft({ manual: true })}
+                  onClick={() => { setWriteError(''); patchPresetDraft({ manual: true }) }}
                   disabled={writing}
                   className="mr-auto text-xs text-muted-foreground underline decoration-dotted underline-offset-2 transition-colors hover:text-foreground disabled:opacity-50"
                 >
@@ -225,22 +268,65 @@ export default function PromptPresetSection({
             </>
           ) : (<>
 
-            <div>
-              <label className="mb-1.5 block text-xs font-medium text-foreground">{t('promptPreset.name')}</label>
-              <input
-                ref={nameInputRef}
-                value={editingPreset.builtin ? editingPresetName : editingPreset.name}
-                onChange={(event) => onEditingPresetChange({ ...editingPreset, name: event.target.value })}
-                placeholder={t('promptPreset.namePlaceholder')}
-                className={inputClass()}
-                disabled={editingPreset.builtin}
+            {/* 没有可用的 AI：自己从头写很费劲，先劝去配一个（用户 2026-12-22 定）。不拦着，下面照样能自己写。
+                写到一半去配也不丢，草稿在 store 里。 */}
+            {isCreating && writerAvailable === false && (
+              <Feedback
+                tone="info"
+                message={t('promptPreset.aiWriteUnavailable')}
+                actions={[{ label: t('promptPreset.aiWriteSetup'), onClick: goToAiService }]}
               />
+            )}
+
+            <div>
+              <label htmlFor="preset-name" className="mb-1.5 block text-xs font-medium text-foreground">{t('promptPreset.name')}</label>
+              <div className="flex items-center gap-2">
+                {!editingPreset.builtin && (
+                  <PresetIconPicker value={presetIconId(editingPreset)} onChange={(icon) => onEditingPresetChange({ ...editingPreset, icon })} />
+                )}
+                <input
+                  id="preset-name"
+                  ref={nameInputRef}
+                  value={editingPreset.builtin ? editingPresetName : editingPreset.name}
+                  onChange={(event) => onEditingPresetChange({ ...editingPreset, name: event.target.value })}
+                  placeholder={t('promptPreset.namePlaceholder')}
+                  className={inputClass('min-w-0 flex-1')}
+                  disabled={editingPreset.builtin}
+                />
+              </div>
             </div>
 
-            {/* 没配好 AI 服务时只能自己写：留一行说明，下面的「从现有模式改起」照样能用 */}
-            {isCreating && !writerAvailable && (
-              <p className="text-xs text-muted-foreground">{t('promptPreset.aiWriteUnavailable')}</p>
+            {/* 内置模式的摘要跟着界面语言走，不给改 */}
+            {!editingPreset.builtin && (
+              <div>
+                <div className="mb-1.5 flex items-center justify-between gap-3">
+                  <label htmlFor="preset-description" className="block text-xs font-medium text-foreground">{t('promptPreset.description')}</label>
+                  {writerAvailable && !!editingPreset.systemPrompt.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => void handleWriteDescription()}
+                      disabled={writingDescription}
+                      className="inline-flex items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
+                    >
+                      {writingDescription
+                        ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
+                        : <Sparkles className="h-3 w-3" aria-hidden />}
+                      {t('promptPreset.aiWriteDescription')}
+                    </button>
+                  )}
+                </div>
+                <input
+                  id="preset-description"
+                  value={editingPreset.description ?? ''}
+                  onChange={(event) => onEditingPresetChange({ ...editingPreset, description: event.target.value || undefined })}
+                  placeholder={t('promptPreset.descriptionPlaceholder')}
+                  maxLength={PRESET_DESCRIPTION_MAX_CHARS}
+                  disabled={writingDescription}
+                  className={inputClass()}
+                />
+              </div>
             )}
+            {writeError && <Feedback tone="error" message={writeError} />}
 
             {/* 自己写时给个起点：从零写 System Prompt 门槛太高，内置模式本身就是好模板。
                 AI 写过之后不再显示：选一个模板会把 AI 写的提示词整份换掉。 */}
@@ -288,7 +374,7 @@ export default function PromptPresetSection({
                 value={editingPreset.systemPrompt}
                 onChange={(event) => onEditingPresetChange({ ...editingPreset, systemPrompt: event.target.value })}
                 placeholder={t('promptPreset.systemPromptPlaceholder')}
-                rows={8}
+                rows={12}
                 className={textareaClass()}
               />
             </div>
@@ -354,11 +440,16 @@ export default function PromptPresetSection({
           const canMove = !preset.builtin && customPresets.length > 1
           const presetName = promptPresetDisplayName(preset)
           const active = activePresetId === preset.id
+          const builtinDescription = BUILTIN_PRESET_DESC[preset.id]
+          // 没写摘要的自建模式也占一行：只有标题的卡片排在一起显得空（用户 2026-12-22）
+          const presetDescription = builtinDescription
+            ? t(builtinDescription)
+            : preset.description || t('promptPreset.customDesc')
           return (
             <div
               key={preset.id}
               {...(canMove ? presetSortable.rowProps(customIndex) : {})}
-              className={choiceCardClass(active, cn('group relative flex min-h-[4.25rem] flex-col px-3.5 py-3', canMove && presetSortable.rowClassName(customIndex)))}
+              className={choiceCardClass(active, cn('group relative flex min-h-[4.75rem] items-start gap-3 p-3.5', canMove && presetSortable.rowClassName(customIndex)))}
             >
               {/* 铺满整卡的单选按钮，和识别服务的卡片同一种做法：卡上还有编辑、删除，不能把整张卡做成按钮。
                   原来点击挂在外层 div 上，键盘 Tab 不到，没法用键盘换模式。 */}
@@ -370,34 +461,33 @@ export default function PromptPresetSection({
                 onClick={() => onSelectPreset(preset.id)}
                 className="absolute inset-0 rounded-xl"
               />
-              <div className="flex items-center gap-2 pr-14">
-                {/* 选中标记和别的卡片一样：标题前一个绿色对勾。这里先后用过单选圈、「使用中」胶囊，都换掉了 */}
-                {active && <SelectedCheck label={t('promptPreset.inUse')} />}
-                <p className="min-w-0 truncate text-sm font-medium">{presetName}</p>
-              </div>
-
-              {/* 原来显示提示词原文的前 60 个字，看不出几个模式的区别。内置模式是一句说明；自建模式没有说明。
-                  「内置」标签去掉了：有这句说明的就是内置的，自建的会显示删除按钮。 */}
-              {BUILTIN_PRESET_DESC[preset.id] && (
-                <p className="mt-1 line-clamp-2 text-xs leading-normal text-muted-foreground">{t(BUILTIN_PRESET_DESC[preset.id])}</p>
-              )}
-
-              {(preset.builtinPromptModified || presetShortcuts[preset.id]) && (
-                <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                  {preset.builtinPromptModified && (
-                    <span className="rounded border border-warning/40 bg-warning/10 px-1 text-2xs text-warning-strong">
-                      {preset.builtinPromptUpdateAvailable
-                        ? t('promptPreset.updateAvailable')
-                        : t('promptPreset.modified')}
-                    </span>
-                  )}
-                  {presetShortcuts[preset.id] && (
-                    <span className="rounded border border-border bg-card px-1.5 text-2xs text-muted-foreground">
-                      {displayAccelerator(presetShortcuts[preset.id]).join(' ')}
-                    </span>
-                  )}
+              <PresetIcon icon={presetIconId(preset)} className="mt-0.5" />
+              <div className="min-w-0 flex-1">
+                {/* 右上角的操作按钮悬停才出来，那时标题让出位置 */}
+                <div className={cn('flex items-center gap-1.5', preset.builtin ? 'group-hover:pr-7' : 'group-hover:pr-24')}>
+                  {/* 选中标记和别的卡片一样：标题前一个绿色对勾。这里先后用过单选圈、「使用中」胶囊，都换掉了 */}
+                  {active && <SelectedCheck label={t('promptPreset.inUse')} />}
+                  <p className="min-w-0 truncate text-sm font-medium">{presetName}</p>
                 </div>
-              )}
+                {/* 只放一句摘要。写过「在微信里自动使用」，用户要卡片保持简洁，去掉了：哪些软件用它在「应用规则」里看 */}
+                <p className="mt-0.5 line-clamp-2 text-xs leading-normal text-muted-foreground">{presetDescription}</p>
+                {(preset.builtinPromptModified || presetShortcuts[preset.id]) && (
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                    {preset.builtinPromptModified && (
+                      <span className="rounded border border-warning/40 bg-warning/10 px-1 text-2xs text-warning-strong">
+                        {preset.builtinPromptUpdateAvailable
+                          ? t('promptPreset.updateAvailable')
+                          : t('promptPreset.modified')}
+                      </span>
+                    )}
+                    {presetShortcuts[preset.id] && (
+                      <span className="rounded border border-border bg-card px-1.5 text-2xs text-muted-foreground">
+                        {displayAccelerator(presetShortcuts[preset.id]).join(' ')}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
 
               {/* 编辑 / 删除 / 拖拽叠在右上角，平时淡出，悬停或键盘聚焦时才出来：每张卡常驻两三个图标太吵，
                   但键盘用户 Tab 过来时必须看得见（focus-visible / focus-within） */}
@@ -419,6 +509,20 @@ export default function PromptPresetSection({
                 >
                   <Pencil className="h-3.5 w-3.5" />
                 </button>
+                {/* 从市场添加来的不给分享，免得同一份来回传 */}
+                {!preset.builtin && !isFromMarket(preset.id) && (
+                  <button
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      onSharePreset(preset)
+                    }}
+                    className={iconButtonClass('sm')}
+                    aria-label={t('templateMarket.share')}
+                    title={t('templateMarket.share')}
+                  >
+                    <Share2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
                 {!preset.builtin && (
                   <button
                     onClick={(event) => {

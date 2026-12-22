@@ -748,3 +748,92 @@
   border-width: 2px;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
 }
+
+/*
+ * 润色模式 / 模板的图标底色和图形色（components/ui/preset-icon.tsx）。
+ * 这是界面里唯一成片的彩色，所以底色压得很淡；深色主题反过来，底色暗、图形亮。
+ */
+.preset-icon {
+  background-color: var(--preset-icon-bg);
+  color: var(--preset-icon-fg);
+}
+
+.preset-icon[data-tone="blue"] {
+  --preset-icon-bg: hsl(214 80% 95.5%);
+  --preset-icon-fg: hsl(214 85% 46%);
+}
+
+.dark .preset-icon[data-tone="blue"] {
+  --preset-icon-bg: hsl(214 36% 19%);
+  --preset-icon-fg: hsl(214 68% 70%);
+}
+
+.preset-icon[data-tone="violet"] {
+  --preset-icon-bg: hsl(258 62% 95.5%);
+  --preset-icon-fg: hsl(258 62% 56%);
+}
+
+.dark .preset-icon[data-tone="violet"] {
+  --preset-icon-bg: hsl(258 26% 19%);
+  --preset-icon-fg: hsl(258 50% 70%);
+}
+
+.preset-icon[data-tone="teal"] {
+  --preset-icon-bg: hsl(178 70% 95.5%);
+  --preset-icon-fg: hsl(178 70% 33%);
+}
+
+.dark .preset-icon[data-tone="teal"] {
+  --preset-icon-bg: hsl(178 29% 19%);
+  --preset-icon-fg: hsl(178 56% 70%);
+}
+
+.preset-icon[data-tone="green"] {
+  --preset-icon-bg: hsl(148 55% 95.5%);
+  --preset-icon-fg: hsl(148 55% 36%);
+}
+
+.dark .preset-icon[data-tone="green"] {
+  --preset-icon-bg: hsl(148 23% 19%);
+  --preset-icon-fg: hsl(148 44% 70%);
+}
+
+.preset-icon[data-tone="amber"] {
+  --preset-icon-bg: hsl(36 80% 95.5%);
+  --preset-icon-fg: hsl(36 88% 41%);
+}
+
+.dark .preset-icon[data-tone="amber"] {
+  --preset-icon-bg: hsl(36 37% 19%);
+  --preset-icon-fg: hsl(36 70% 70%);
+}
+
+.preset-icon[data-tone="orange"] {
+  --preset-icon-bg: hsl(18 80% 95.5%);
+  --preset-icon-fg: hsl(18 80% 50%);
+}
+
+.dark .preset-icon[data-tone="orange"] {
+  --preset-icon-bg: hsl(18 34% 19%);
+  --preset-icon-fg: hsl(18 64% 70%);
+}
+
+.preset-icon[data-tone="pink"] {
+  --preset-icon-bg: hsl(338 66% 95.5%);
+  --preset-icon-fg: hsl(338 66% 51%);
+}
+
+.dark .preset-icon[data-tone="pink"] {
+  --preset-icon-bg: hsl(338 28% 19%);
+  --preset-icon-fg: hsl(338 53% 70%);
+}
+
+.preset-icon[data-tone="slate"] {
+  --preset-icon-bg: hsl(215 20% 94.5%);
+  --preset-icon-fg: hsl(215 20% 40%);
+}
+
+.dark .preset-icon[data-tone="slate"] {
+  --preset-icon-bg: hsl(215 8% 19%);
+  --preset-icon-fg: hsl(215 16% 70%);
+}

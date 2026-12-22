@@ -2,6 +2,7 @@
 // Loaded from dev-preview/gallery.html; not imported by the app, so it never ships.
 // Labels are English on purpose (the i18n check forbids hard-coded Chinese outside locale files).
 
+import { PRESET_ICON_IDS, PresetIcon } from '@/components/ui/preset-icon'
 import { useState, type ReactNode } from 'react'
 import { Download, FolderOpen, Mic, Plus, RefreshCw, Settings2, Trash2, CheckCircle2, AudioLines } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -103,6 +104,15 @@ export default function UiGallery() {
           </div>
         </Section>
 
+        <Section title="Preset icons" note="presets and market templates; sm 24, md 36, lg 48">
+          <div className="flex flex-wrap gap-3">
+            {PRESET_ICON_IDS.map((id) => (
+              <div key={id} className="flex w-16 flex-col items-center gap-1.5"><PresetIcon icon={id} size="lg" /><span className="text-2xs text-muted-foreground">{id}</span></div>
+            ))}
+          </div>
+          <div className="mt-4 flex flex-wrap gap-2">{PRESET_ICON_IDS.map((id) => <PresetIcon key={id} icon={id} />)}</div>
+          <div className="mt-3 flex flex-wrap gap-2">{PRESET_ICON_IDS.map((id) => <PresetIcon key={id} icon={id} size="sm" />)}</div>
+        </Section>
         <Section title="Surfaces and lines">
           <div className="flex flex-wrap gap-3">
             <Swatch name="background" className="bg-background" border />

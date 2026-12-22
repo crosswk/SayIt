@@ -172,7 +172,7 @@ export function Modal({
         // 单靠这一条挡不住拖选出面板的情况 —— 那时 click 压根不走面板这条路径。
         onClick={(e) => e.stopPropagation()}
         className={cn(
-          'modal-panel-enter relative max-h-[calc(100vh-2rem)] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border bg-card p-6 shadow-2xl',
+          'modal-panel-enter custom-scrollbar relative max-h-[calc(100vh-2rem)] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border bg-card p-6 shadow-2xl',
           panelClassName,
         )}
       >

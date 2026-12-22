@@ -2,7 +2,7 @@
 // 原来在设置弹窗的通用页里；它只在 AI 整理开着时生效，所以放在 AI 整理页、跟着那个开关变灰。
 
 import { useEffect, useState } from 'react'
-import { Info, Pencil, RotateCcw } from 'lucide-react'
+import { Info, RotateCcw } from 'lucide-react'
 import { IS_MAC } from '@/lib/platform'
 import { Modal } from '@/components/ui/modal'
 import { Switch } from '@/components/ui/switch'
@@ -18,7 +18,8 @@ import {
 import { useT } from '@/i18n/useT'
 import ContextSelectionModelSetting from './ContextSelectionModelSetting'
 import { textareaClass } from '@/components/ui/input'
-import { buttonVariants } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
+import { SettingsRow } from './SettingsLayout'
 import { useDiscardConfirm } from '@/hooks/useDiscardConfirm'
 
 export default function ContextAwareSection() {
@@ -94,49 +95,33 @@ export default function ContextAwareSection() {
 
   return (
     <>
-      {/* 「高级」分组面板里的一行 */}
-      <div className="py-3">
-        <div className="flex items-center justify-between gap-6">
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <p id="context-aware-title" className={`text-sm font-medium ${aiEnabled ? '' : 'text-muted-foreground'}`}>{t('settings.contextAware.title')}</p>
-              <Tooltip
-                variant="light"
-                content={(
-                  <div className="w-[32rem] max-w-[calc(100vw-3rem)] space-y-2">
-                    <p>{t(IS_MAC ? 'settings.contextAware.infoFunctionMac' : 'settings.contextAware.infoFunction')}</p>
-                    <p>{t('settings.contextAware.infoUsage')}</p>
-                    <p>{t('settings.contextAware.infoPrinciple')}</p>
-                  </div>
-                )}
-              >
-                <Info
-                  aria-label={t('settings.contextAware.infoAria')}
-                  className="h-3.5 w-3.5 shrink-0 cursor-help text-faint transition-colors hover:text-muted-foreground"
-                />
-              </Tooltip>
-            </div>
-            <div className="mt-1 space-y-1 text-xs leading-relaxed text-muted-foreground">
-              {aiEnabled ? (
-                <>
-                  <p>{t('settings.contextAware.descContinue')}</p>
-                  <p>{t('settings.contextAware.descSelection')}</p>
-                </>
-              ) : (
-                <p>{t('aiInstructions.requiresAiCleanup')}</p>
+      <SettingsRow
+        titleId="context-aware-title"
+        muted={!aiEnabled}
+        title={(
+          <span className="inline-flex items-center gap-1.5">
+            {t('settings.contextAware.title')}
+            <Tooltip
+              variant="light"
+              content={(
+                <div className="w-[32rem] max-w-[calc(100vw-3rem)] space-y-2">
+                  <p>{t(IS_MAC ? 'settings.contextAware.infoFunctionMac' : 'settings.contextAware.infoFunction')}</p>
+                  <p>{t('settings.contextAware.infoUsage')}</p>
+                  <p>{t('settings.contextAware.infoPrinciple')}</p>
+                </div>
               )}
-            </div>
-            <button
-              type="button"
-              onClick={openPrompt}
-              className="mt-2 inline-flex items-center gap-1.5 py-1 text-xs font-medium text-primary transition-colors hover:text-primary/75 hover:underline hover:underline-offset-4"
             >
-              <Pencil className="h-3.5 w-3.5" aria-hidden />
-              {t('settings.contextAware.editPrompt')}
-            </button>
-          </div>
-          {/* AI 整理关着时录音器根本不读文本框（见 RecorderOrchestrator 的 includeTextContext），
-                所以开关画成关闭 + 禁用，不显示一个"开着却不生效"的状态；保存的值不动，AI 整理打开后照旧。 */}
+              <Info
+                aria-label={t('settings.contextAware.infoAria')}
+                className="h-3.5 w-3.5 shrink-0 cursor-help text-faint transition-colors hover:text-muted-foreground"
+              />
+            </Tooltip>
+          </span>
+        )}
+        description={t(aiEnabled ? 'settings.contextAware.desc' : 'aiInstructions.requiresAiCleanup')}
+        control={(
+          // AI 整理关着时录音器根本不读文本框（见 RecorderOrchestrator 的 includeTextContext），
+          // 所以开关画成关闭 + 禁用，不显示一个"开着却不生效"的状态；保存的值不动，AI 整理打开后照旧。
           <Switch
             checked={enabled && aiEnabled}
             labelledBy="context-aware-title"
@@ -145,11 +130,23 @@ export default function ContextAwareSection() {
             noAnimation={!animate}
             hidden={!ready}
           />
-        </div>
-        {/* 只有开关真正生效时才给选模型：关着时录音器不读选区，这个选择不会被用到。
-              ready 之前也不渲染，免得读回已保存值前先闪出一行再消失。 */}
-        {ready && enabled && aiEnabled && <ContextSelectionModelSetting />}
-      </div>
+        )}
+      >
+        {/* 模型和提示词只在开关真正生效时才给：关着时录音器不读选区，这两样都不会被用到。
+            ready 之前也不渲染，免得读回已保存值前先闪出来再消失。 */}
+        {ready && enabled && aiEnabled && (
+          <div className="rounded-lg bg-panel px-4">
+            <ContextSelectionModelSetting />
+            <div className="flex items-center justify-between gap-6 pb-3.5">
+              <div className="min-w-0">
+                <p className="text-sm">{t('settings.contextAware.promptRow')}</p>
+                <p className="mt-0.5 text-xs text-muted-foreground">{t('settings.contextAware.promptRowDesc')}</p>
+              </div>
+              <Button variant="outline" size="xs" className="shrink-0" onClick={openPrompt}>{t('settings.contextAware.editPrompt')}</Button>
+            </div>
+          </div>
+        )}
+      </SettingsRow>
 
       {discard.dialog}
       {promptOpen && (

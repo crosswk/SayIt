@@ -1,20 +1,31 @@
-import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, ChevronUp, Trash2, Crosshair } from 'lucide-react'
+// 「应用规则」：在不同软件里自动换用润色模式。
+//
+// 2026-12-22 重做：内置软件从 9 个加到 25 个以后，原来一条一行、每行一个开关的列表划不到头。
+// 改成按模式分组，软件是小标签，点一下就开 / 关；整组还有一个开关。
+// 改用哪个模式、附加提示词、进程名这些很少动，收进编辑弹窗（标签悬停时的铅笔）。
+// 拖动排序去掉了：内置软件的进程名互不重叠，顺序不影响结果；自己建的规则启用时排最前（见 AIInstructionsPage）。
+
+import { useState } from 'react'
+import { Check, Crosshair, Pencil, Plus, Trash2 } from 'lucide-react'
 import * as bridge from '@/services/bridge'
-import { Button, buttonVariants } from '@/components/ui/button'
-import { SettingsRow } from './SettingsLayout'
-import { Select } from '@/components/ui/select'
-import { Switch } from '@/components/ui/switch'
-import { useSortable, DragHandle } from '@/components/ui/sortable'
-import { cn } from '@/lib/utils'
-import type { PromptPreset } from '@/services/store'
-import type { AppPromptRule } from '@/services/personalization/types'
-import { parseProcessNameList } from '@/services/personalization/promptRouter'
-import { useT } from '@/i18n/useT'
-import { appPromptRuleDisplayName, promptPresetDisplayName } from '@/i18n/displayNames'
+import { Button } from '@/components/ui/button'
 import { InfoTip } from '@/components/ui/info-tip'
-import { IS_MAC } from '@/lib/platform'
 import { inputClass, textareaClass } from '@/components/ui/input'
+import { Modal } from '@/components/ui/modal'
+import { PresetIcon, presetIconId, type PresetIconId } from '@/components/ui/preset-icon'
+import { Select, type SelectOption } from '@/components/ui/select'
+import { Switch } from '@/components/ui/switch'
+import { useDiscardConfirm } from '@/hooks/useDiscardConfirm'
+import { appPromptRuleDisplayName, promptPresetDisplayName } from '@/i18n/displayNames'
+import { useLocale, useT } from '@/i18n/useT'
+import { IS_MAC } from '@/lib/platform'
+import { cn } from '@/lib/utils'
+import { BUILTIN_APP_RULES } from '@/services/personalization/defaults'
+import { PRESET_TEMPLATES } from '@/services/personalization/presetTemplates'
+import { parseProcessNameList } from '@/services/personalization/promptRouter'
+import type { AppPromptRule } from '@/services/personalization/types'
+import type { PromptPreset } from '@/services/store'
+import { SettingsRow } from './SettingsLayout'
 
 /**
  * 「检测当前应用」的倒计时秒数。
@@ -25,30 +36,175 @@ import { inputClass, textareaClass } from '@/components/ui/input'
  */
 const DETECT_COUNTDOWN_SEC = 5
 
-/**
- * 只展示"真正决定命中"的条件。
- * 写了进程名的规则一律只按进程名判定（见 promptRouter.matchesAppPromptRule），
- * 此时再把窗口标题/类名列出来会让人误以为它们也会触发。
- */
-function formatMatcher(rule: AppPromptRule, t: ReturnType<typeof useT>) {
-  if (rule.matcher.processNames.length > 0) {
-    return t(IS_MAC ? 'appPrompt.matcherProcessMac' : 'appPrompt.matcherProcess', { value: rule.matcher.processNames.join(', ') })
-  }
-  const parts: string[] = []
-  if (rule.matcher.windowTitleIncludes?.length) {
-    parts.push(t('appPrompt.matcherWindow', { value: rule.matcher.windowTitleIncludes.join(', ') }))
-  }
-  if (rule.matcher.windowClasses?.length) {
-    parts.push(t('appPrompt.matcherClass', { value: rule.matcher.windowClasses.join(', ') }))
-  }
-  if (rule.matcher.automationIds?.length) {
-    parts.push(t('appPrompt.matcherControl', { value: rule.matcher.automationIds.join(', ') }))
-  }
-  return parts.join(' | ')
+const BUILTIN_ORDER = new Map(BUILTIN_APP_RULES.map((rule, index) => [rule.id, index]))
+
+export interface AppRuleDraft {
+  name: string
+  processNames: string[]
+  presetId?: string
+  promptAppend: string
 }
 
-function isSameRule(left: AppPromptRule, right: AppPromptRule) {
-  return JSON.stringify(left) === JSON.stringify(right)
+interface PresetChoice {
+  id: string
+  label: string
+  icon: PresetIconId
+}
+
+export default function AppPromptRulesSection({
+  presets,
+  rules,
+  onToggleRules,
+  onSaveRule,
+  onResetRule,
+  onCreateRule,
+  onDeleteRule,
+}: {
+  presets: PromptPreset[]
+  rules: AppPromptRule[]
+  /** 按下即落库，见 AIInstructionsPage.handleToggleAppRules */
+  onToggleRules: (ruleIds: string[], enabled: boolean) => void
+  onSaveRule: (rule: AppPromptRule) => Promise<void>
+  onResetRule: (ruleId: string) => Promise<void>
+  onCreateRule: (draft: AppRuleDraft) => Promise<void>
+  onDeleteRule: (ruleId: string) => Promise<void>
+}) {
+  const t = useT()
+  const locale = useLocale()
+  /** 正在编辑哪条；'new' = 添加软件 */
+  const [editing, setEditing] = useState<AppPromptRule | 'new' | null>(null)
+
+  // 模板不用先添加就能选：内置规则默认指向的就是它们
+  const templates = PRESET_TEMPLATES.filter((item) => !presets.some((preset) => preset.id === item.id))
+  const choices: PresetChoice[] = [
+    ...presets.map((preset) => ({ id: preset.id, label: promptPresetDisplayName(preset), icon: presetIconId(preset) })),
+    ...templates.map((item) => ({ id: item.id, label: item.text[locale].name, icon: item.icon })),
+  ]
+  const options: SelectOption[] = [
+    { value: '', label: t('appPrompt.inheritGlobal'), group: t('appSwitch.presetGroup') },
+    ...choices.map((choice, index) => ({
+      value: choice.id,
+      label: choice.label,
+      group: t(index < presets.length ? 'appSwitch.presetGroup' : 'appSwitch.templateGroup'),
+    })),
+  ]
+
+  // 组和标签的顺序固定，不跟着启用顺序变：点一下标签它自己跳到别处去，会以为点错了
+  const position = (rule: AppPromptRule) => BUILTIN_ORDER.get(rule.id) ?? BUILTIN_ORDER.size
+  const groups = new Map<string, AppPromptRule[]>()
+  for (const rule of [...rules].sort((a, b) => position(a) - position(b) || a.id.localeCompare(b.id))) {
+    // 指向的模式已经被删掉的，实际用的是当前模式，和「跟随当前模式」归到一组
+    const key = choices.some((choice) => choice.id === rule.presetId) ? rule.presetId! : ''
+    groups.set(key, [...(groups.get(key) ?? []), rule])
+  }
+
+  return (
+    <>
+      <SettingsRow
+        title={(
+          <span className="inline-flex items-center gap-1.5">
+            {t('appPrompt.title')}
+            <InfoTip content={<p>{t(IS_MAC ? 'appPrompt.descMac' : 'appPrompt.desc')}</p>} label={t('appPrompt.title')} />
+          </span>
+        )}
+        description={t('appPrompt.shortDesc')}
+        control={(
+          <Button variant="outline" size="xs" onClick={() => setEditing('new')}>
+            <Plus className="h-3.5 w-3.5" aria-hidden />
+            {t('appPrompt.newRule')}
+          </Button>
+        )}
+      >
+        <div className="space-y-4">
+          {[...groups].map(([presetId, group]) => {
+            const choice = choices.find((item) => item.id === presetId)
+            const label = choice?.label ?? t('appPrompt.inheritGlobal')
+            const allOn = group.every((rule) => rule.enabled)
+            return (
+              <div key={presetId} role="group" aria-label={label} className="flex items-start gap-3">
+                <PresetIcon icon={choice?.icon ?? 'sparkle'} size="sm" className="mt-0.5" />
+                <p className="w-24 shrink-0 truncate text-sm leading-7">{label}</p>
+                <div className="flex min-w-0 flex-1 flex-wrap gap-1.5">
+                  {group.map((rule) => (
+                    <AppChip
+                      key={rule.id}
+                      name={appPromptRuleDisplayName(rule)}
+                      on={rule.enabled}
+                      onToggle={() => onToggleRules([rule.id], !rule.enabled)}
+                      onEdit={() => setEditing(rule)}
+                    />
+                  ))}
+                </div>
+                <span id={`app-group-${presetId}`} className="sr-only">{t('appPrompt.groupSwitch', { name: label })}</span>
+                <Switch
+                  size="sm"
+                  className="mt-1.5"
+                  checked={allOn}
+                  labelledBy={`app-group-${presetId}`}
+                  onChange={() => onToggleRules(group.map((rule) => rule.id), !allOn)}
+                />
+              </div>
+            )
+          })}
+        </div>
+      </SettingsRow>
+
+      {editing && (
+        <RuleDialog
+          rule={editing === 'new' ? null : editing}
+          options={options}
+          onClose={() => setEditing(null)}
+          onSubmit={async (draft) => {
+            if (editing === 'new') await onCreateRule(draft)
+            else {
+              await onSaveRule({
+                ...editing,
+                name: draft.name,
+                presetId: draft.presetId,
+                promptAppend: draft.promptAppend,
+                matcher: { ...editing.matcher, processNames: draft.processNames },
+              })
+            }
+            setEditing(null)
+          }}
+          onReset={async () => { if (editing !== 'new') await onResetRule(editing.id); setEditing(null) }}
+          onDelete={async () => { if (editing !== 'new') await onDeleteRule(editing.id); setEditing(null) }}
+        />
+      )}
+    </>
+  )
+}
+
+/** 一个软件：点名字开 / 关；右边那一格平时是开关状态，悬停或键盘聚焦时变成编辑。 */
+function AppChip({ name, on, onToggle, onEdit }: { name: string; on: boolean; onToggle: () => void; onEdit: () => void }) {
+  const t = useT()
+  const Mark = on ? Check : Plus
+  return (
+    <span
+      className={cn(
+        'group/chip relative inline-flex h-7 items-center rounded-full border text-xs transition-colors',
+        on ? 'border-border bg-card' : 'border-transparent bg-muted text-muted-foreground',
+      )}
+    >
+      <button
+        type="button"
+        aria-pressed={on}
+        onClick={onToggle}
+        className="flex h-full items-center gap-1.5 rounded-full pl-3 pr-2.5 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        {name}
+        <Mark className={cn('h-3 w-3 transition-opacity group-focus-within/chip:opacity-0 group-hover/chip:opacity-0', on ? 'text-success-strong' : 'text-faint')} aria-hidden />
+      </button>
+      <button
+        type="button"
+        aria-label={t('appPrompt.editRule', { name })}
+        onClick={onEdit}
+        className="absolute right-1 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground opacity-0 outline-none transition-opacity hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring group-focus-within/chip:opacity-100 group-hover/chip:opacity-100"
+      >
+        <Pencil className="h-3 w-3" aria-hidden />
+      </button>
+    </span>
+  )
 }
 
 type DetectHint =
@@ -56,115 +212,41 @@ type DetectHint =
   | { kind: 'found'; process: string; title: string }
   | null
 
-export default function AppPromptRulesSection({
-  presets,
-  rules,
-  onSaveRule,
-  onToggleRule,
-  onMoveRule,
-  onResetRule,
-  onCreateRule,
-  onDeleteRule,
+/** 添加软件，或者改一条规则。内置软件的名字和进程名不能改。 */
+function RuleDialog({
+  rule,
+  options,
+  onSubmit,
+  onReset,
+  onDelete,
+  onClose,
 }: {
-  presets: PromptPreset[]
-  rules: AppPromptRule[]
-  onSaveRule: (rule: AppPromptRule) => Promise<void> | void
-  /** 开关不走草稿，按下即落库（并把启用的规则置顶），见 AIInstructionsPage.handleToggleAppRule */
-  onToggleRule: (ruleId: string, enabled: boolean) => Promise<void> | void
-  onMoveRule: (from: number, to: number) => Promise<void> | void
-  onResetRule: (ruleId: string) => Promise<void> | void
-  onCreateRule: (draft: { name: string; processNames: string[]; presetId?: string; promptAppend: string }) => Promise<void> | void
-  onDeleteRule: (ruleId: string) => Promise<void> | void
+  rule: AppPromptRule | null
+  options: SelectOption[]
+  onSubmit: (draft: AppRuleDraft) => Promise<void>
+  onReset: () => Promise<void>
+  onDelete: () => Promise<void>
+  onClose: () => void
 }) {
   const t = useT()
-  const [drafts, setDrafts] = useState<Record<string, AppPromptRule>>({})
-  const [expandedRules, setExpandedRules] = useState<Set<string>>(new Set())
-  const [savingId, setSavingId] = useState<string | null>(null)
-  // 新建规则表单（null = 未展开）
-  const [newRule, setNewRule] = useState<{ name: string; processName: string; presetId: string; promptAppend: string } | null>(null)
+  const builtin = rule?.builtin === true
+  const initial = {
+    name: rule?.name ?? '',
+    // 输入框存原文，不存解析后的列表：那样刚敲下的逗号会被立刻吃掉，第二个进程名输不进去
+    process: rule?.matcher.processNames.join(', ') ?? '',
+    presetId: rule?.presetId ?? '',
+    append: rule?.promptAppend ?? '',
+  }
+  const [form, setForm] = useState(initial)
+  const [busy, setBusy] = useState(false)
   // 「检测当前应用」倒计时：给用户时间切到目标程序，否则测到的就是 SayIt 自己
   const [countdown, setCountdown] = useState(0)
-  const [detectHint, setDetectHint] = useState<DetectHint>(null)
-  const [deletingId, setDeletingId] = useState<string | null>(null)
-  // 规则列表默认收起，见下方 return 的说明
-  const [managing, setManaging] = useState(false)
-  // 编辑中的「进程名」原文。输入框不能直接显示「解析后再 join」的结果：
-  // 那样刚敲下的逗号或末尾空格会被立刻吃掉，第二个进程名、带空格的 exe 名都输不进去。
-  const [processText, setProcessText] = useState<Record<string, string>>({})
-  /** 上一轮的已存值，用来分辨"外部真改了内容"和"只是开关或顺序变了" */
-  const savedSnapshot = useRef<Record<string, AppPromptRule>>({})
+  const [hint, setHint] = useState<DetectHint>(null)
+  const discard = useDiscardConfirm(JSON.stringify(form) !== JSON.stringify(initial))
+  const patch = (next: Partial<typeof form>) => setForm((current) => ({ ...current, ...next }))
 
-  const canSort = rules.length > 1
-  const ruleSortable = useSortable({ onMove: (from, to) => void onMoveRule(from, to) })
-
-  useEffect(() => {
-    setDrafts((current) => {
-      const nextDrafts: Record<string, AppPromptRule> = {}
-      for (const rule of rules) {
-        const previous = savedSnapshot.current[rule.id]
-        const draft = current[rule.id]
-        // 开关和拖拽都是即时落库的，一动就会走到这里。此时若把草稿整个重置，
-        // 用户正在编辑、还没点"保存规则"的附加提示词就被静默冲掉了。
-        // 所以只在「除 enabled 之外确实变了」（保存过、恢复默认）时才用已存值覆盖草稿。
-        const contentChanged = !previous || !isSameRule({ ...previous, enabled: rule.enabled }, rule)
-        nextDrafts[rule.id] = draft && !contentChanged
-          ? { ...draft, enabled: rule.enabled }
-          : { ...rule, matcher: { ...rule.matcher } }
-      }
-      return nextDrafts
-    })
-    savedSnapshot.current = Object.fromEntries(rules.map((rule) => [rule.id, rule]))
-  }, [rules])
-
-  const presetOptions = [
-    { id: '', name: t('appPrompt.inheritGlobal') },
-    ...presets.map((preset) => ({ id: preset.id, name: promptPresetDisplayName(preset) })),
-  ]
-
-  const updateDraft = (ruleId: string, patch: Partial<AppPromptRule>) => {
-    setDrafts((current) => {
-      const existing = current[ruleId]
-      if (!existing) return current
-      return {
-        ...current,
-        [ruleId]: {
-          ...existing,
-          ...patch,
-        },
-      }
-    })
-  }
-
-  /**
-   * 启用/停用即时落库（不需要再点"保存规则"）—— 开关是个状态类控件，
-   * 按下去却要另外点保存才算数，用户会以为已经生效了。
-   *
-   * 展开状态只由用户点标题行决定：载入时一律折叠，启用/停用也不碰它。
-   * 以前「已启用就展开、刚启用就展开」，规则一多，页面一进来就是一长串展开的配置，
-   * 用户明确要求改掉（2026-10）。别加回去。
-   */
-  const handleToggle = (rule: AppPromptRule) => {
-    void onToggleRule(rule.id, !rule.enabled)
-  }
-
-  const toggleExpanded = (ruleId: string) => {
-    setExpandedRules((current) => {
-      const next = new Set(current)
-      if (next.has(ruleId)) {
-        next.delete(ruleId)
-      } else {
-        next.add(ruleId)
-      }
-      return next
-    })
-  }
-
-  /**
-   * 检测当前应用：先倒计时，让用户切到目标程序，再读前台窗口的进程名。
-   * 直接读的话只会读到 SayIt 自己（用户正在点这个按钮）。
-   */
-  const detectCurrentApp = async () => {
-    setDetectHint(null)
+  const detect = async () => {
+    setHint(null)
     for (let s = DETECT_COUNTDOWN_SEC; s > 0; s -= 1) {
       setCountdown(s)
       await new Promise((resolve) => setTimeout(resolve, 1000))
@@ -174,339 +256,103 @@ export default function AppPromptRulesSection({
       const ctx = await bridge.getActiveAppContext()
       // mac 上可执行文件名不可靠（VS Code 叫 Electron），优先用 Bundle ID
       const raw = String(((IS_MAC ? ctx?.bundleId || ctx?.processName : ctx?.processName) as string) || '').trim()
-      if (!raw) {
-        setDetectHint({ kind: 'missing' })
-        return
-      }
-      if (raw.toLowerCase() === 'sayit.exe' || raw.toLowerCase() === 'com.sayit.app') {
-        setDetectHint({ kind: 'sayit' })
-        return
-      }
-      setNewRule((current) => (current ? { ...current, processName: raw } : current))
-      const title = String((ctx?.windowTitle as string) || '').trim()
-      setDetectHint({ kind: 'found', process: raw, title })
+      if (!raw) return setHint({ kind: 'missing' })
+      if (['sayit.exe', 'com.sayit.app'].includes(raw.toLowerCase())) return setHint({ kind: 'sayit' })
+      patch({ process: raw })
+      setHint({ kind: 'found', process: raw, title: String((ctx?.windowTitle as string) || '').trim() })
     } catch {
-      setDetectHint({ kind: 'failed' })
+      setHint({ kind: 'failed' })
     }
   }
 
-  const handleCreate = async () => {
-    if (!newRule) return
-    const name = newRule.name.trim()
-    const processNames = parseProcessNameList(newRule.processName)
-    if (!name || processNames.length === 0) return
-    await onCreateRule({
-      name,
-      processNames,
-      presetId: newRule.presetId || undefined,
-      promptAppend: newRule.promptAppend.trim(),
-    })
-    setNewRule(null)
-    setDetectHint(null)
+  const hintText = countdown > 0
+    ? t('appPrompt.switchHint')
+    : hint?.kind === 'found'
+      ? t('appPrompt.detectFound', { process: hint.process, title: hint.title ? t('appPrompt.detectTitle', { title: hint.title }) : '' })
+      : hint?.kind === 'sayit'
+        ? t('appPrompt.detectSayIt')
+        : hint?.kind === 'missing'
+          ? t(IS_MAC ? 'appPrompt.detectMissingMac' : 'appPrompt.detectMissing')
+          : hint?.kind === 'failed'
+            ? t(IS_MAC ? 'appPrompt.detectFailedMac' : 'appPrompt.detectFailed')
+            : t(IS_MAC ? 'appPrompt.detectHintMac' : 'appPrompt.detectHint', { seconds: DETECT_COUNTDOWN_SEC })
+
+  const processNames = parseProcessNameList(form.process)
+  // 按窗口标题匹配的老规则没有进程名，改别的字段时不能因此存不了
+  const needsProcess = !rule || rule.matcher.processNames.length > 0
+  const incomplete = !form.name.trim() || (needsProcess && processNames.length === 0)
+  const run = async (action: () => Promise<void>) => {
+    setBusy(true)
+    try { await action() } finally { setBusy(false) }
   }
+  const labelClass = 'mb-1.5 block text-xs font-medium text-foreground'
 
-  const handleSave = async (ruleId: string) => {
-    const draft = drafts[ruleId]
-    if (!draft) return
-    setSavingId(ruleId)
-    try {
-      await onSaveRule(draft)
-      // 保存后输入框改回显示已存的列表（规范成「a, b」的格式）
-      setProcessText((current) => {
-        const { [ruleId]: _saved, ...rest } = current
-        return rest
-      })
-    } finally {
-      setSavingId(null)
-    }
-  }
-
-  const enabledRules = rules.filter((rule) => rule.enabled)
-
-  // 平时只露一行：名称、说明、启用了哪些程序。内置规则有 9 条、默认全关，全部平铺时
-  // 这一块比整页其余部分加起来还长（用户 2026-12 嫌 AI 整理页太复杂）。点「管理规则」才展开列表。
   return (
-    <div className="space-y-3">
-      {/* 外面的 SettingsGroup 已经画了标题下那条线，这里不再套 SettingsPanel（套了就是两条线） */}
-      <div>
-        <SettingsRow
-          title={(
-            <span className="inline-flex items-center gap-1.5">
-              {t('appPrompt.title')}
-              {/* 完整说明（内置了哪些应用、匹配顺序）收进 ⓘ */}
-              <InfoTip
-                content={(
-                  <div className="space-y-2">
-                    <p>{t(IS_MAC ? 'appPrompt.descMac' : 'appPrompt.desc')}</p>
-                    <p>{t('appPrompt.orderHint')}</p>
-                  </div>
-                )}
-                label={t('appPrompt.title')}
-              />
-            </span>
-          )}
-          description={t('appPrompt.shortDesc')}
-          control={(
-            <Button variant="outline" size="xs" aria-expanded={managing} onClick={() => setManaging(!managing)}>
-              {managing ? t('aiPage.rulesDone') : t('aiPage.manageRules')}
+    <Modal
+      title={rule ? appPromptRuleDisplayName(rule) : t('appPrompt.newRule')}
+      onClose={() => discard.guard(onClose)}
+      locked={busy || discard.confirming}
+      showCloseButton
+      panelClassName="w-[480px]"
+    >
+      {discard.dialog}
+      <div className="mt-4 space-y-4">
+        {!builtin && (
+          <>
+            <div>
+              <label htmlFor="rule-name" className={labelClass}>{t('appPrompt.appName')}</label>
+              <input id="rule-name" value={form.name} onChange={(event) => patch({ name: event.target.value })} placeholder={t('appPrompt.appNamePlaceholder')} className={inputClass()} />
+            </div>
+            <div>
+              <label htmlFor="rule-process" className={labelClass}>{t(IS_MAC ? 'appPrompt.processNameMac' : 'appPrompt.processName')}</label>
+              <div className="flex gap-2">
+                <input
+                  id="rule-process"
+                  value={form.process}
+                  onChange={(event) => patch({ process: event.target.value })}
+                  placeholder={t(IS_MAC ? 'appPrompt.processPlaceholderMac' : 'appPrompt.processPlaceholder')}
+                  className={inputClass('w-0 flex-1')}
+                />
+                <Button variant="outline" className="shrink-0" disabled={countdown > 0} onClick={() => void detect()}>
+                  <Crosshair className="h-3.5 w-3.5" aria-hidden />
+                  {countdown > 0 ? t('appPrompt.detectCountdown', { seconds: countdown }) : t('appPrompt.detectCurrent')}
+                </Button>
+              </div>
+              <p className="mt-1.5 text-xs text-muted-foreground">{hintText}</p>
+            </div>
+          </>
+        )}
+        <div>
+          <p id="rule-preset-label" className={labelClass}>{t('appPrompt.basePreset')}</p>
+          <Select labelledBy="rule-preset-label" value={form.presetId} onChange={(presetId) => patch({ presetId })} options={options} />
+        </div>
+        <div>
+          <label htmlFor="rule-append" className={labelClass}>{t('appPrompt.appendPrompt')}</label>
+          <textarea id="rule-append" value={form.append} onChange={(event) => patch({ append: event.target.value })} rows={3} placeholder={t('appPrompt.appendPlaceholder')} className={textareaClass()} />
+        </div>
+        {builtin && (
+          <p className="text-xs text-muted-foreground">
+            {t(IS_MAC ? 'appPrompt.matcherProcessMac' : 'appPrompt.matcherProcess', { value: rule.matcher.processNames.join(', ') })}
+          </p>
+        )}
+        <div className="flex items-center justify-end gap-2">
+          {builtin && <Button variant="ghost" size="xs" className="mr-auto" disabled={busy} onClick={() => void run(onReset)}>{t('appPrompt.restoreDefault')}</Button>}
+          {rule && !builtin && (
+            <Button variant="ghost" size="xs" className="mr-auto text-destructive" disabled={busy} onClick={() => void run(onDelete)}>
+              <Trash2 className="h-3.5 w-3.5" aria-hidden />
+              {t('appPrompt.delete')}
             </Button>
           )}
-        >
-          {enabledRules.length > 0 ? (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="mr-0.5 text-xs text-muted-foreground">{t('aiPage.rulesOn')}</span>
-              {enabledRules.map((rule) => (
-                <span key={rule.id} className="rounded-full border border-border bg-panel px-2.5 py-0.5 text-xs">
-                  {appPromptRuleDisplayName(rule)}
-                </span>
-              ))}
-            </div>
-          ) : (
-            <p className="text-xs text-muted-foreground">{t('aiPage.rulesNone')}</p>
-          )}
-        </SettingsRow>
-      </div>
-
-      {managing && (
-        <div className="space-y-3">
-          {!newRule && (
-            <button
-              type="button"
-              onClick={() => { setNewRule({ name: '', processName: '', presetId: '', promptAppend: '' }); setDetectHint(null) }}
-              className="flex h-10 w-full items-center justify-center rounded-xl border border-border bg-card text-xs text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground"
-            >
-              {t('appPrompt.newRule')}
-            </button>
-          )}
-
-          {/* 新建规则表单 */}
-          {newRule && (
-            <div className="rounded-lg border border-dashed p-4">
-              <div className="space-y-3">
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-foreground">{t('appPrompt.appName')}</label>
-                    <input
-                      value={newRule.name}
-                      onChange={(event) => setNewRule({ ...newRule, name: event.target.value })}
-                      placeholder={t('appPrompt.appNamePlaceholder')}
-                      className={inputClass()}
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-foreground">{t(IS_MAC ? 'appPrompt.processNameMac' : 'appPrompt.processName')}</label>
-                    <div className="flex gap-2">
-                      <input
-                        value={newRule.processName}
-                        onChange={(event) => setNewRule({ ...newRule, processName: event.target.value })}
-                        placeholder={t(IS_MAC ? 'appPrompt.processPlaceholderMac' : 'appPrompt.processPlaceholder')}
-                        className={inputClass('w-0 flex-1')}
-                      />
-                      <Button
-                        variant="outline"
-                        className="shrink-0 gap-1.5"
-                        disabled={countdown > 0}
-                        onClick={() => void detectCurrentApp()}
-                      >
-                        <Crosshair className="h-3.5 w-3.5" />
-                        {countdown > 0 ? t('appPrompt.detectCountdown', { seconds: countdown }) : t('appPrompt.detectCurrent')}
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  {countdown > 0
-                    ? t('appPrompt.switchHint')
-                    : detectHint?.kind === 'found'
-                      ? t('appPrompt.detectFound', {
-                        process: detectHint.process,
-                        title: detectHint.title ? t('appPrompt.detectTitle', { title: detectHint.title }) : '',
-                      })
-                      : detectHint
-                        ? t(detectHint.kind === 'sayit'
-                          ? 'appPrompt.detectSayIt'
-                          : detectHint.kind === 'missing'
-                            ? (IS_MAC ? 'appPrompt.detectMissingMac' : 'appPrompt.detectMissing')
-                            : (IS_MAC ? 'appPrompt.detectFailedMac' : 'appPrompt.detectFailed'))
-                        : t(IS_MAC ? 'appPrompt.detectHintMac' : 'appPrompt.detectHint', { seconds: DETECT_COUNTDOWN_SEC })}
-                </p>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-foreground">{t('appPrompt.basePreset')}</label>
-                  <Select
-                    value={newRule.presetId}
-                    onChange={(value) => setNewRule({ ...newRule, presetId: value })}
-                    options={presetOptions.map((opt) => ({ value: opt.id, label: opt.name }))}
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-foreground">{t('appPrompt.appendPrompt')}</label>
-                  <textarea
-                    value={newRule.promptAppend}
-                    onChange={(event) => setNewRule({ ...newRule, promptAppend: event.target.value })}
-                    rows={2}
-                    className={textareaClass('default', 'resize-none')}
-                    placeholder={t('appPrompt.appendPlaceholderNew')}
-                  />
-                </div>
-
-                <div className="flex justify-end gap-2">
-                  <button
-                    onClick={() => { setNewRule(null); setDetectHint(null) }}
-                    className={buttonVariants({ variant: 'outline', size: 'xs' })}
-                  >
-                    {t('appPrompt.cancel')}
-                  </button>
-                  <button
-                    disabled={!newRule.name.trim() || !newRule.processName.trim()}
-                    onClick={() => void handleCreate()}
-                    className={buttonVariants({ size: 'xs' })}
-                  >
-                    {t('appPrompt.add')}
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          <div className="space-y-2">
-            {rules.map((rule, index) => {
-              const draft = drafts[rule.id] || rule
-              const dirty = !isSameRule(draft, rule)
-              const isExpanded = expandedRules.has(rule.id)
-
-              return (
-                <div
-                  key={rule.id}
-                  {...(canSort ? ruleSortable.rowProps(index) : {})}
-                  className={cn('group rounded-lg border bg-card', canSort && ruleSortable.rowClassName(index))}
-                >
-                  {/* 标题栏 */}
-                  <div
-                    className="flex cursor-pointer items-center justify-between gap-4 rounded-t-lg bg-panel px-4 py-2.5"
-                    onClick={() => toggleExpanded(rule.id)}
-                  >
-                    <div className="flex min-w-0 flex-1 items-center gap-2">
-                      {canSort && (
-                        <DragHandle
-                          {...ruleSortable.handleProps(index, t('appPrompt.drag', { name: appPromptRuleDisplayName(rule) }))}
-                          onClick={(event) => event.stopPropagation()}
-                        />
-                      )}
-                      <div className="shrink-0">
-                        {isExpanded ? (
-                          <ChevronUp className="h-3.5 w-3.5 text-muted-foreground" />
-                        ) : (
-                          <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
-                        )}
-                      </div>
-
-                      <p className="text-sm font-medium">{appPromptRuleDisplayName(rule)}</p>
-                      <span className="rounded border px-1.5 py-0.5 text-xs text-faint">{rule.builtin ? t('appPrompt.builtin') : t('appPrompt.custom')}</span>
-                      <p className="ml-1 truncate text-xs text-faint">{formatMatcher(rule, t)}</p>
-                    </div>
-
-                    <div onClick={(e) => e.stopPropagation()}>
-                      <Switch
-                        checked={rule.enabled}
-                        onChange={() => handleToggle(rule)}
-                      />
-                    </div>
-                  </div>
-
-                  {/* 展开内容 */}
-                  {isExpanded && (
-                    <div className="border-t px-4 pb-3 pt-3">
-                      <div className="space-y-3">
-                        {!rule.builtin && (
-                          <div className="space-y-1.5">
-                            <label className="text-xs font-medium text-foreground">{t(IS_MAC ? 'appPrompt.processNameMac' : 'appPrompt.processName')}</label>
-                            <input
-                              value={processText[rule.id] ?? (draft.matcher.processNames || []).join(', ')}
-                              onChange={(event) => {
-                                const text = event.target.value
-                                setProcessText((current) => ({ ...current, [rule.id]: text }))
-                                updateDraft(rule.id, {
-                                  matcher: { ...draft.matcher, processNames: parseProcessNameList(text) },
-                                })
-                              }}
-                              placeholder={t(IS_MAC ? 'appPrompt.processPlaceholderMac' : 'appPrompt.processPlaceholder')}
-                              className={inputClass()}
-                            />
-                          </div>
-                        )}
-
-                        <div className="space-y-1.5">
-                          <label className="text-xs font-medium text-foreground">{t('appPrompt.basePreset')}</label>
-                          <Select
-                            value={draft.presetId || ''}
-                            onChange={(value) => updateDraft(rule.id, { presetId: value || undefined })}
-                            options={presetOptions.map((opt) => ({ value: opt.id, label: opt.name }))}
-                          />
-                        </div>
-
-                        <div className="space-y-1.5">
-                          <label className="text-xs font-medium text-foreground">{t('appPrompt.appendPrompt')}</label>
-                          <textarea
-                            value={draft.promptAppend}
-                            onChange={(event) => updateDraft(rule.id, { promptAppend: event.target.value })}
-                            rows={1}
-                            className={textareaClass('default', 'resize-none')}
-                            style={{ fieldSizing: 'content' as never, minHeight: '2.25rem', maxHeight: '7rem' }}
-                            placeholder={t('appPrompt.appendPlaceholder')}
-                          />
-                        </div>
-
-                        <div className="flex justify-end gap-2">
-                          {rule.builtin ? (
-                            <button
-                              onClick={() => void onResetRule(rule.id)}
-                              className={buttonVariants({ variant: 'outline', size: 'xs' })}
-                            >
-                              {t('appPrompt.restoreDefault')}
-                            </button>
-                          ) : deletingId === rule.id ? (
-                            <>
-                              <button
-                                onClick={() => setDeletingId(null)}
-                                className={buttonVariants({ variant: 'outline', size: 'xs' })}
-                              >
-                                {t('appPrompt.cancel')}
-                              </button>
-                              <button
-                                onClick={() => { setDeletingId(null); void onDeleteRule(rule.id) }}
-                                className="rounded-md bg-destructive px-3 py-1.5 text-xs text-destructive-foreground transition-colors hover:bg-destructive/90"
-                              >
-                                {t('appPrompt.confirmDelete')}
-                              </button>
-                            </>
-                          ) : (
-                            <button
-                              onClick={() => setDeletingId(rule.id)}
-                              className="inline-flex items-center gap-1.5 rounded-md border bg-card px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                              {t('appPrompt.delete')}
-                            </button>
-                          )}
-                          <button
-                            disabled={!dirty || savingId === rule.id}
-                            onClick={() => void handleSave(rule.id)}
-                            className={buttonVariants({ size: 'xs' })}
-                          >
-                            {savingId === rule.id ? t('appPrompt.saving') : t('appPrompt.saveRule')}
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )
-            })}
-          </div>
+          <Button variant="outline" size="xs" disabled={busy} onClick={() => discard.guard(onClose)}>{t('appPrompt.cancel')}</Button>
+          <Button
+            size="xs"
+            disabled={busy || incomplete}
+            onClick={() => void run(() => onSubmit({ name: form.name.trim(), processNames, presetId: form.presetId || undefined, promptAppend: form.append.trim() }))}
+          >
+            {t(rule ? 'common.save' : 'appPrompt.add')}
+          </Button>
         </div>
-      )}
-    </div>
+      </div>
+    </Modal>
   )
 }

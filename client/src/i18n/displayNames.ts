@@ -21,6 +21,10 @@ const BUILTIN_APP_NAME_KEYS: Record<string, TranslationKey> = {
   codex: 'builtinApp.codex',
   weixin: 'builtinApp.weixin',
   qq: 'builtinApp.qq',
+  // 别的内置应用都是品牌名，两种语言写法一样，直接用规则里的 name
+  wecom: 'builtinApp.wecom',
+  dingtalk: 'builtinApp.dingtalk',
+  doubao: 'builtinApp.doubao',
 }
 
 const LOCAL_MODEL_KEYS: Record<string, {

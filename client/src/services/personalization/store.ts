@@ -1,5 +1,5 @@
 import { getSetting, setSetting } from '@/services/store'
-import { BUILTIN_APP_RULES, createDefaultUserStats } from './defaults'
+import { BUILTIN_APP_RULES, createDefaultUserStats, enableRecommendedRules, upgradeBuiltinRule } from './defaults'
 import type {
   AppPromptMatcher,
   AppPromptRule,
@@ -107,7 +107,7 @@ export async function getAppPromptRules(): Promise<AppPromptRule[]> {
       const normalized = normalizeAppPromptRule(item, skeleton)
       if (!normalized || seen.has(normalized.id)) continue
       seen.add(normalized.id)
-      ordered.push(skeleton ? normalized : { ...normalized, builtin: false })
+      ordered.push(skeleton ? upgradeBuiltinRule(normalized, skeleton) : { ...normalized, builtin: false })
     }
   }
 
@@ -123,6 +123,15 @@ export async function getAppPromptRules(): Promise<AppPromptRule[]> {
 
 export async function saveAppPromptRules(rules: AppPromptRule[]): Promise<void> {
   await setSetting(APP_PROMPT_RULES_KEY, rules)
+}
+
+/**
+ * 新装的用户默认打开「按软件自动切换」（用户 2026-12-22 定：预置好，默认就能用）。
+ * 只在第一次走完新手引导时调一次。老用户不自动开：什么都没点，写法就变了，会当成 bug；
+ * 他们在 AI 整理页看到一条引导，自己点。
+ */
+export async function enableRecommendedRulesForNewUser(): Promise<void> {
+  await saveAppPromptRules(enableRecommendedRules(await getAppPromptRules()))
 }
 
 export async function getUserStats(): Promise<UserStats> {

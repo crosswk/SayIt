@@ -12,7 +12,8 @@ import VoiceEnginePage from './features/settings/VoiceEnginePage'
 import AIServicePage from './features/settings/AIServicePage'
 import AIInstructionsPage from './features/settings/AIInstructionsPage'
 import About from './pages/About'
-import { initRecorder, cleanup } from './services/recorder'
+import { initRecorder, cleanup, refreshRecorderSettings } from './services/recorder'
+import { enableRecommendedRulesForNewUser } from './services/personalization/store'
 import { initTheme } from './stores/theme'
 import { initAiEnabled } from './stores/aiEnabled'
 import { initActivePreset } from './stores/activePreset'
@@ -79,7 +80,12 @@ export default function App() {
 
   const handleWelcomeComplete = () => {
     setShowWelcome(false)
-    void setSetting('onboardingVersion', __APP_VERSION__)
+    void getSetting('onboardingVersion', '').then(async (previous) => {
+      await setSetting('onboardingVersion', __APP_VERSION__)
+      if (previous) return
+      await enableRecommendedRulesForNewUser()
+      await refreshRecorderSettings()
+    })
     // 向导完成后通知 Rust 端重新加载快捷键配置
     bridge.notifyShortcutsChanged()
   }
