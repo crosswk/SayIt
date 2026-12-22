@@ -1,3 +1,4 @@
+import { IS_MAC } from '@/lib/platform'
 import * as bridge from '../bridge'
 import { matchRealEndpoint, startCapture, stopCapture, type ActiveMicrophoneInfo } from '../audio'
 import { isVirtualLabel, rememberWorkingMic, resolveMicPlan, type CaptureEndpoint, type MicPlan } from '../micRouting'
@@ -124,6 +125,8 @@ const MODIFIER_PTT_RELEASE_GUARD_MS = 200
  * 不能让悬浮窗一直停在等待状态；麦克风真没数据时由音量提醒那一路报。
  */
 const LISTENING_START_MAX_WAIT_MS = 1500
+// macOS 上 WebKit 重配音频设备时，从全零首帧到有效输入可能超过两秒。
+const MAC_LISTENING_START_MAX_WAIT_MS = 3500
 /**
  * 语音翻译的 AI 超时。润色超时只是插原文，翻译超时等于整次白说，所以比润色的 8 秒长；
  * 又必须短于处理超时（服务器模式基础 15 秒 + 按时长追加），否则界面先报「处理超时」。
@@ -1864,6 +1867,8 @@ export class RecorderOrchestrator {
 
     try {
 
+      // 建连和采集并行。只用此标记控制提示音与波形，所有帧仍照常发送和存档。
+      let inputReady = false
       const openCapture = (deviceId: string) => startCapture(
         deviceId || undefined,
         (buffer) => {
@@ -1882,7 +1887,11 @@ export class RecorderOrchestrator {
           if (!this.isRunCurrent(runId)) return
           this.run.audioSentSamples += pcmFrame.length
           // 先开始计时再推波形：pushListeningBars 发的是 listening 状态，抢在前面会跳过提示音
-          if (pcmFrame.length > 0 && this.listeningStartRunId === runId) this.beginListening(runId, 'first_pcm')
+          // Mac 不把全零占位帧当作就绪。无需等人开口，微弱的底噪就足够。
+          if (!inputReady && pcmFrame.length > 0 && (!IS_MAC || pcmFrame.some(sample => sample !== 0))) {
+            inputReady = true
+            if (this.listeningStartRunId === runId) this.beginListening(runId, 'first_pcm')
+          }
           // 计时开始前不推波形：建连期间就到的帧会把悬浮窗切成 listening，
           // 用户看到波形就开口，而此时提示音没响、识别端还没 start，说的话送不出去。
           if (this.listeningRunId === runId) {
@@ -1929,6 +1938,7 @@ export class RecorderOrchestrator {
           finalPlan = retry.plan
           if (retry.plan.reason === 'virtual_avoided') {
             // 虚拟声卡那一小段（约百毫秒的全 0）不必清掉：服务端和本地存档拿到的是同一份
+            inputReady = false
             result = await openCapture(retry.plan.deviceId)
           }
         }
@@ -1992,10 +2002,11 @@ export class RecorderOrchestrator {
       void this.applyStreamingActive()
       // 第一帧多半已经在建连期间到了，这时立刻开始；还没到就等它（见 LISTENING_START_MAX_WAIT_MS）
       this.listeningStartRunId = runId
-      if (this.run.audioSentSamples > 0) {
+      if (inputReady) {
         this.beginListening(runId, 'pcm_already_flowing')
       } else {
-        this.listeningStartTimerId = setTimeout(() => this.beginListening(runId, 'wait_timeout'), LISTENING_START_MAX_WAIT_MS)
+        const waitMs = IS_MAC ? MAC_LISTENING_START_MAX_WAIT_MS : LISTENING_START_MAX_WAIT_MS
+        this.listeningStartTimerId = setTimeout(() => this.beginListening(runId, 'wait_timeout'), waitMs)
       }
       if (micPlan.reason !== 'default' && micPlan.reason !== 'explicit') {
         addRuntimeEvent(micPlan.reason === 'virtual_avoided' ? 'info' : 'warn', 'recorder',

@@ -10,6 +10,9 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+const platform = vi.hoisted(() => ({ isMac: false }))
+vi.mock('@/lib/platform', () => ({ get IS_MAC() { return platform.isMac } }))
+
 type Handler = (payload?: unknown) => void
 
 const h = vi.hoisted(() => {
@@ -266,6 +269,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  platform.isMac = false
   orch?.cleanup()
   vi.useRealTimers()
 })
@@ -304,6 +308,61 @@ describe('RecorderOrchestrator 计时等第一帧再开始', () => {
     await flush()
     expect(overlayStates()).toContain('listening')
     expect(listeningStarts()).toEqual(['pcm_already_flowing'])
+  })
+
+  it('macOS：全零首包后断流，恢复到微弱底噪才提示，所有采样照常发送', async () => {
+    platform.isMac = true
+    vi.useFakeTimers()
+    await startedOrchestrator()
+    emit('ptt-down')
+    await flush()
+    feedAudio(0.008, 0)
+    await vi.advanceTimersByTimeAsync(2400)
+    expect(listeningStarts()).toEqual([])
+    expect(overlayStates()).not.toContain('listening')
+    feedAudio(0.008, 1)
+    feedAudio(0.008, 1)
+    expect(listeningStarts()).toEqual(['first_pcm'])
+    expect(provider.sendAudio).toHaveBeenCalledTimes(3)
+  })
+
+  it('macOS：建连期间的全零帧不能提前触发提示音', async () => {
+    platform.isMac = true
+    await startedOrchestrator()
+    let connected!: () => void
+    provider.connect.mockImplementationOnce(() => new Promise<void>((resolve) => { connected = resolve }))
+    emit('ptt-down')
+    await flush()
+    feedAudio(0.1, 0)
+    connected()
+    await flush()
+    expect(listeningStarts()).toEqual([])
+    feedAudio(0.008, 1)
+    expect(listeningStarts()).toEqual(['first_pcm'])
+  })
+
+  it('macOS：持续数字静音有等待上限', async () => {
+    platform.isMac = true
+    vi.useFakeTimers()
+    await startedOrchestrator()
+    emit('ptt-down')
+    await flush()
+    feedAudio(0.008, 0)
+    await vi.advanceTimersByTimeAsync(3600)
+    expect(listeningStarts()).toEqual(['wait_timeout'])
+  })
+
+  it('macOS：等待有效输入期间停止，不在录音结束后播提示音', async () => {
+    platform.isMac = true
+    vi.useFakeTimers()
+    await startedOrchestrator()
+    emit('ptt-down')
+    await flush()
+    feedAudio(0.008, 0)
+    emit('ptt-up')
+    await flush()
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(listeningStarts()).toEqual([])
   })
 
   it('一直等不到第一帧：1.5 秒后照常开始，不卡在等待', async () => {

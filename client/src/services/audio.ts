@@ -29,9 +29,24 @@ const STARTUP_WINDOW_COUNT = 12 // 前 6 秒
 /** 约 -40 dBFS，和 MicLevelMonitor 的 SILENCE_RMS_THRESHOLD 一致（不能反向 import recorder）。 */
 const STARTUP_SIGNAL_RMS = 0.01
 let captureRequestedAt = 0
-let startupTiming: { gumMs: number | null; graphReadyMs: number | null; firstPcmMs: number | null; firstSignalMs: number | null } = {
-  gumMs: null, graphReadyMs: null, firstPcmMs: null, firstSignalMs: null,
+// WebKit 在音频设备重配期间可能先交全零帧，再长时间不交数据。
+// 只记录时序，区分应用收到第一帧、开始收到非零采样和达到语音电平。
+interface StartupTiming {
+  gumMs: number | null
+  graphReadyMs: number | null
+  firstPcmMs: number | null
+  firstNonZeroPcmMs: number | null
+  firstSignalMs: number | null
+  maxStartupPcmGapMs: number | null
 }
+function emptyStartupTiming(): StartupTiming {
+  return {
+    gumMs: null, graphReadyMs: null, firstPcmMs: null, firstNonZeroPcmMs: null,
+    firstSignalMs: null, maxStartupPcmGapMs: null,
+  }
+}
+let startupTiming = emptyStartupTiming()
+let previousPcmMs: number | null = null
 let startupLevelsDb: number[] = []
 let startupWindowSumSq = 0
 let startupWindowSamples = 0
@@ -42,7 +57,8 @@ function msSinceCaptureRequested() {
 
 function resetStartupStats() {
   captureRequestedAt = performance.now()
-  startupTiming = { gumMs: null, graphReadyMs: null, firstPcmMs: null, firstSignalMs: null }
+  startupTiming = emptyStartupTiming()
+  previousPcmMs = null
   startupLevelsDb = []
   startupWindowSumSq = 0
   startupWindowSamples = 0
@@ -50,15 +66,22 @@ function resetStartupStats() {
 
 function observeStartupPcm(pcm: Int16Array) {
   if (pcm.length === 0) return
-  if (startupTiming.firstPcmMs === null) startupTiming.firstPcmMs = msSinceCaptureRequested()
   if (startupLevelsDb.length >= STARTUP_WINDOW_COUNT && startupTiming.firstSignalMs !== null) return
+  const now = msSinceCaptureRequested()
+  if (startupTiming.firstPcmMs === null) startupTiming.firstPcmMs = now
+  // 限于开头的采样窗口，统计相邻 PCM 回调的间隔（包括主线程调度时间）。
+  if (startupLevelsDb.length < STARTUP_WINDOW_COUNT && previousPcmMs !== null) {
+    startupTiming.maxStartupPcmGapMs = Math.max(startupTiming.maxStartupPcmGapMs ?? 0, now - previousPcmMs)
+  }
+  previousPcmMs = now
   let frameSumSq = 0
   for (let i = 0; i < pcm.length; i++) {
     const s = pcm[i] / 32768
     frameSumSq += s * s
   }
+  if (startupTiming.firstNonZeroPcmMs === null && frameSumSq > 0) startupTiming.firstNonZeroPcmMs = now
   if (startupTiming.firstSignalMs === null && Math.sqrt(frameSumSq / pcm.length) >= STARTUP_SIGNAL_RMS) {
-    startupTiming.firstSignalMs = msSinceCaptureRequested()
+    startupTiming.firstSignalMs = now
   }
   if (startupLevelsDb.length >= STARTUP_WINDOW_COUNT) return
   startupWindowSumSq += frameSumSq
@@ -884,7 +907,7 @@ export async function stopCapture() {
     // 「一帧 PCM 都没到过」需要一条肯定式证据。只靠「日志里没有 First PCM frame received」
     // 来推，读日志的人无法区分它与「这条日志没被镜像」。
     receivedPcm: firstPCMFrameLogged,
-    // 都是相对「开始请求麦克风」的毫秒数：开流、音频图搭好、第一帧、第一次超过约 -40 dBFS
+    // 事件时间相对「开始请求麦克风」，maxStartupPcmGapMs 是相邻回调间隔。单位均为毫秒。
     startupTiming: { ...startupTiming },
     // 前 6 秒每 500ms 的电平（dBFS，-120 = 全 0）。开头低、后面高 = 开头被压低了
     startupLevelsDb: [...startupLevelsDb],

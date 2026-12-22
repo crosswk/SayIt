@@ -9,6 +9,7 @@ import { startCapture, stopCapture } from '../audio'
 
 afterEach(async () => {
   await stopCapture()
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   platform.isMac = false
 })
@@ -73,6 +74,29 @@ describe('开头几秒的电平随 Capture stop summary 落盘', () => {
     for (let i = 0; i < input.length; i++) input[i] = i % 2 === 0 ? amplitude : -amplitude
     spn.onaudioprocess?.({ inputBuffer: { getChannelData: () => input } })
   }
+
+  it('全零首包、断流和低电平分别计时，下一次开麦重新统计', async () => {
+    vi.useFakeTimers()
+    await startCapture(undefined, vi.fn())
+    feed(0)
+    await vi.advanceTimersByTimeAsync(1663)
+    feed(0.001)
+    await vi.advanceTimersByTimeAsync(500)
+    feed(0.1)
+    await stopCapture()
+    await startCapture(undefined, vi.fn())
+    feed(0)
+    await stopCapture()
+
+    const summaries = vi.mocked(addRuntimeEvent).mock.calls
+      .filter(c => c[2] === 'Capture stop summary').map(c => c[3])
+    expect(summaries[0]).toMatchObject({ startupTiming: {
+      firstPcmMs: 0, firstNonZeroPcmMs: 1663, firstSignalMs: 2163, maxStartupPcmGapMs: 1663,
+    } })
+    expect(summaries[1]).toMatchObject({ startupTiming: {
+      firstPcmMs: 0, firstNonZeroPcmMs: null, firstSignalMs: null, maxStartupPcmGapMs: null,
+    } })
+  })
 
   it('先全 0、后有声音：记成 -120 与真实 dBFS，并记下第一帧和第一次有声的时刻', async () => {
     await startCapture(undefined, vi.fn())
