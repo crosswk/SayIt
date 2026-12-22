@@ -213,6 +213,8 @@ python -m pytest backend/tests/ -v
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/healthz` | Health check |
+| GET / POST | `/api/preset-templates` | Shared polish presets: list approved ones, submit one for review |
+| POST | `/api/ai-write` | Runs the configured LLM on a short text; the desktop client uses it to draft polish modes |
 | GET | `/api/public/config` | Public site configuration |
 
 The full list of routes is at `/openapi.json` on a running server.

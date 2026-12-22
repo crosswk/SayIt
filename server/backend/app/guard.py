@@ -729,6 +729,24 @@ class Guard:
             self, cid=cid, ip=ip, real_ip=real, is_web_demo=is_web_demo, whitelisted=whitelisted, origin=origin,
         )
 
+    def ai_budget_for(
+        self, *, cid: str, peer: str | None, forwarded: str | None, xff: str | None, device: str, lane: str,
+    ) -> GuardConnection | _NullConnection:
+        """不走 WebSocket 的 AI 调用（/api/ai-write）查额度和记账用：只用它的 ai_blocked / charge_ai。
+
+        和润色记在同一本账上，否则换个入口就能绕过润色额度。不算会话数，也不做准入检查。
+        """
+        if not self.present:
+            return _NULL_CONNECTION
+        ip, real = self.ip_for(peer, xff, forwarded)
+        conn = GuardConnection(
+            self, cid=cid, ip=ip, real_ip=real, is_web_demo=False, whitelisted=ip_in(real, self.allow),
+        )
+        conn.session = _Session(
+            lane=lane, source="ai_write", device=_device_key(device), sid="-", t_start=self._mono(), compare=False,
+        )
+        return conn
+
     # ── 日志 ──────────────────────────────────────────────────────────
 
     def _event(self, kind: str, dim: str, conn: GuardConnection, *, mode: str, detail: str) -> None:

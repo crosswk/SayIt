@@ -32,6 +32,8 @@ from .releases import read_public_download, read_release_manifest, resolve_relea
 from .telemetry import TelemetryService
 from .bodylimit import BodyLimitMiddleware, build_body_limit_rules
 from .feedback_input import FeedbackInputError, parse_feedback
+from .ai_write import router as ai_write_router
+from .preset_templates import router as preset_templates_router
 from .ratelimit import KeyedWindowLimiter
 from .errors import public_error_message
 from . import halluc_guard
@@ -161,6 +163,8 @@ async def _lifespan(app: FastAPI):
 
 
 app = FastAPI(title="SayIt", lifespan=_lifespan)
+app.include_router(ai_write_router)
+app.include_router(preset_templates_router)
 app.state.config = cfg
 app.include_router(diagnostics_router)
 app.include_router(asr_corrections_router)
@@ -581,7 +585,9 @@ async def _run_asr_llm(
 
 @app.get("/healthz")
 async def healthz():
-    return {"status": "ok", "asr": asr_engine is not None, "llm": cfg.llm.enabled and llm_engine is not None}
+    llm = cfg.llm.enabled and llm_engine is not None
+    # ai_write：有 /api/ai-write 这个接口。旧版服务器没有这个字段，客户端据此判断能不能让服务器写润色模式
+    return {"status": "ok", "asr": asr_engine is not None, "llm": llm, "ai_write": llm}
 
 
 # ── Feedback ──────────────────────────────────────────────────────────────────
