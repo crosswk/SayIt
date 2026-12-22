@@ -96,6 +96,9 @@ export abstract class BufferedProvider implements TranscriptionProvider {
    */
   protected abstract processAudio(pcm: Uint8Array, durationSec: number, runId: number): Promise<void>
 
+  /** 录音太短、没有音频而跳过处理时调用。子类借它释放为这次录音开的资源（如流式会话）。 */
+  protected onRunSkipped(_runId: number): void { }
+
   protected isRunCurrent(runId: number): boolean {
     return runId !== 0 && this.activeRunId === runId
   }
@@ -107,6 +110,7 @@ export abstract class BufferedProvider implements TranscriptionProvider {
       if (!this.isRunCurrent(runId)) return
       const totalBytes = this.pcmBuffers.reduce((sum, buf) => sum + buf.byteLength, 0)
       if (totalBytes === 0) {
+        this.onRunSkipped(runId)
         if (this.isRunCurrent(runId)) {
           this.callbacks.onDone?.()
           if (this.isRunCurrent(runId)) this.activeRunId = 0
@@ -124,7 +128,8 @@ export abstract class BufferedProvider implements TranscriptionProvider {
 
       const durationSec = (totalBytes / 2) / 16000
       if (durationSec < 0.3) {
-      addRuntimeEvent('info', this.mode, 'Audio too short; skipped processing', { durationSec })
+        addRuntimeEvent('info', this.mode, 'Audio too short; skipped processing', { durationSec })
+        this.onRunSkipped(runId)
         if (this.isRunCurrent(runId)) {
           this.callbacks.onDone?.()
           if (this.isRunCurrent(runId)) this.activeRunId = 0

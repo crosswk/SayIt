@@ -13,13 +13,14 @@
 // 只允许一个 run 在飞（库内部用 per-model 锁保证）。所以这里用一个全局
 // Mutex<Option<Loaded>> 常驻，推理时拿 &mut。
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Instant;
 
 use transcribe_cpp::{
-    Backend, DeviceType, Feature, Itn, Model, ModelOptions, Pnc, RunOptions, Session,
-    SessionOptions,
+    Backend, CancelToken, DeviceType, Feature, Itn, Model, ModelOptions, Pnc, RunOptions,
+    Session, SessionOptions,
 };
 #[cfg(test)]
 use transcribe_cpp::TimestampKind;
@@ -61,6 +62,8 @@ pub(crate) struct Loaded {
     /// `localAsr.language`（只有 auto/zh/en/ja/ko）不能直接透传，得按这份清单
     /// 解析成模型真正认识的那个串。详见 `resolve_language`。
     languages: Vec<String>,
+    /// 一个标点都没给时要不要重试。只有 Fun-ASR Nano 需要，原因见 `restore_punctuation`。
+    punct_retry: bool,
     session: Session,
 }
 
@@ -548,7 +551,7 @@ fn load_entry(
     let supports_itn = model.supports(Feature::Itn);
     let supports_pnc = model.supports(Feature::Pnc);
     let session = model
-        .session_with(&SessionOptions::default())
+        .session_with(&session_options())
         .map_err(|e| format!("Failed to create session ({}): {}", model_id, e))?;
 
     let max_audio_ms = session
@@ -566,9 +569,103 @@ fn load_entry(
         supports_itn,
         supports_pnc,
         languages,
+        punct_retry: arch == "funasr_nano",
         session,
     };
     Ok((entry, arch))
+}
+
+/// 建 session 的参数。只改 CPU 线程数，其余用库默认。
+fn session_options() -> SessionOptions {
+    SessionOptions {
+        n_threads: cpu_threads(),
+        ..Default::default()
+    }
+}
+
+/// 跑在 CPU 上的那部分算子用几个线程。
+///
+/// 库默认是「进程能用的逻辑核数，最多 8」。这在两类常见机器上不划算：
+/// - Apple Silicon（M2 是 4 性能核 + 4 能效核）：默认 8 线程会把一半活分给能效核，
+///   ggml 每个算子结束都要等所有线程到齐，慢的能效核拖住整步。
+/// - Windows 上的混合架构（Intel 12 代以后、Core Ultra）和带超线程的 CPU：逻辑核里
+///   混着能效核和同一物理核的第二个线程，同样是拖后腿的那一批。
+///
+/// 所以取「性能核的物理核数」，上限 8，这也是 llama.cpp 默认线程数的取法。
+/// 查不到拓扑时返回 0，交回库默认。
+/// `SAYIT_ASR_THREADS` 环境变量可以覆盖，只给实测对比用。
+fn cpu_threads() -> i32 {
+    static THREADS: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
+    *THREADS.get_or_init(|| {
+        if let Some(n) = std::env::var("SAYIT_ASR_THREADS")
+            .ok()
+            .and_then(|v| v.trim().parse::<i32>().ok())
+            .filter(|n| *n >= 0)
+        {
+            log::info!("Local ASR CPU threads overridden by SAYIT_ASR_THREADS={}", n);
+            return n;
+        }
+        let n = performance_core_count().map(|n| n.clamp(1, 8) as i32).unwrap_or(0);
+        log::info!("Local ASR CPU threads: {} (0 = library default)", n);
+        n
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn performance_core_count() -> Option<u32> {
+    crate::platform::macos::sysinfo::performance_core_count()
+}
+
+/// 只数效率等级最高的那一档物理核（性能核）。非混合架构的 CPU 所有核同一档，
+/// 结果就是物理核数（超线程不算）。
+#[cfg(windows)]
+fn performance_core_count() -> Option<u32> {
+    use windows::Win32::System::SystemInformation::{
+        GetLogicalProcessorInformationEx, RelationProcessorCore,
+        SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX,
+    };
+    let mut len: u32 = 0;
+    // 第一次只问要多大的缓冲区，按约定会返回 ERROR_INSUFFICIENT_BUFFER
+    let _ = unsafe { GetLogicalProcessorInformationEx(RelationProcessorCore, None, &mut len) };
+    if len == 0 {
+        return None;
+    }
+    // 记录是变长的，用 u64 数组保证对齐
+    let mut buf = vec![0u64; (len as usize).div_ceil(8)];
+    unsafe {
+        GetLogicalProcessorInformationEx(
+            RelationProcessorCore,
+            Some(buf.as_mut_ptr() as *mut SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX),
+            &mut len,
+        )
+    }
+    .ok()?;
+    let base = buf.as_ptr() as *const u8;
+    let mut classes: Vec<u8> = Vec::new();
+    let mut offset = 0usize;
+    while offset + std::mem::size_of::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>() <= len as usize {
+        let info = unsafe { &*(base.add(offset) as *const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX) };
+        if info.Relationship == RelationProcessorCore {
+            classes.push(unsafe { info.Anonymous.Processor.EfficiencyClass });
+        }
+        if info.Size == 0 {
+            break;
+        }
+        offset += info.Size as usize;
+    }
+    count_top_class(&classes)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn performance_core_count() -> Option<u32> {
+    None
+}
+
+/// 每个物理核一个效率等级（越大越快），返回最高那一档的核数。
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn count_top_class(classes: &[u8]) -> Option<u32> {
+    let top = *classes.iter().max()?;
+    Some(classes.iter().filter(|c| **c == top).count() as u32)
 }
 
 /// 机器上的 GPU 是不是**全是集显**；是就返回第一张（也就是「自动」会挑中的那张）。
@@ -844,12 +941,52 @@ fn transcribe_with_cache(
     samples: &[f32],
     sample_rate: usize,
     language: &str,
+    cancel: Option<&CancelToken>,
 ) -> Result<String, String> {
     let mut cache = CACHE.lock().map_err(|e| format!("Failed to acquire model cache lock: {}", e))?;
     let entry = cache.as_mut().ok_or("Model is not loaded")?;
     // 守卫会在所有成功/错误返回路径上、释放 CACHE 锁之前刷新最后活动时间。
     let _activity_guard = ActivityGuard;
     touch_activity();
+    if let Some(token) = cancel {
+        if token.is_cancelled() {
+            return Err(ABORTED.into());
+        }
+        entry.session.set_cancel_token(token);
+    }
+    let result = run_cached(entry, samples, sample_rate, language);
+    if cancel.is_some() {
+        entry.session.clear_cancel_token();
+        if cancel.is_some_and(|t| t.is_cancelled()) {
+            return Err(ABORTED.into());
+        }
+    }
+    result
+}
+
+/// 被 CancelToken 打断时的错误串。调用方按它判断「是被叫停的」，不当作识别失败。
+pub(crate) const ABORTED: &str = "Inference aborted";
+
+/// 这段音频里人声的范围，首尾只留 0.1 s。VAD 失败或没找到人声时原样返回整段。
+fn tight_speech_range(samples: &[f32], sample_rate: usize) -> Range<usize> {
+    match super::local_vad::detect_speech_for_cuts(samples, sample_rate) {
+        Ok(segments) => match (segments.first(), segments.last()) {
+            (Some(first), Some(last)) => first.start..last.end,
+            _ => 0..samples.len(),
+        },
+        Err(e) => {
+            log::warn!("Could not tighten the silence around speech: {}", e);
+            0..samples.len()
+        }
+    }
+}
+
+fn run_cached(
+    entry: &mut Loaded,
+    samples: &[f32],
+    sample_rate: usize,
+    language: &str,
+) -> Result<String, String> {
     let opts = run_options(
         language,
         &entry.languages,
@@ -888,15 +1025,23 @@ fn transcribe_with_cache(
     Ok(out)
 }
 
-/// 把分段识别出的一段文字接到结果后面。前一段没以标点收尾时补一个空格，
-/// 免得两段英文粘成一个词。超上限分段和 local_asr 按停顿切块共用这一份。
+/// 把分段识别出的一段文字接到结果后面。超上限分段、local_asr 按停顿切块、
+/// 流式字幕的定稿块共用这一份。
+///
+/// 切口两边都是用空格分词的文字（英文等）才补空格，免得两段英文粘成一个词；
+/// 有一边是汉字、假名或全角标点就直接接上。以前按「前一段有没有以标点收尾」判断，
+/// 中文块没以句号收尾时会在两个汉字之间插空格，英文句号后面反而不补空格。
+/// 判据和 DeepSeek 切段拼接（asr_deepseek::join_chunk_texts）是同一个。
 pub(crate) fn append_segment_text(out: &mut String, text: &str) {
     let t = text.trim();
     if t.is_empty() {
         return;
     }
-    if !out.is_empty() && !out.ends_with(|c: char| "，。！？、,.!?".contains(c)) {
-        out.push(' ');
+    if let (Some(prev), Some(next)) = (out.chars().last(), t.chars().next()) {
+        use crate::providers::asr_deepseek::is_unspaced_script;
+        if !is_unspaced_script(prev) && !is_unspaced_script(next) {
+            out.push(' ');
+        }
     }
     out.push_str(t);
 }
@@ -1002,9 +1147,113 @@ pub fn transcribe(
     samples: &[f32],
     sample_rate: usize,
 ) -> Result<String, String> {
+    let text = transcribe_cancellable(model_id, language, accelerator, gpu_device, samples, sample_rate, None)?;
+    restore_punctuation(model_id, language, accelerator, gpu_device, samples, sample_rate, text, None)
+}
+
+/// 少于这么多个字的话没标点很正常，不重试。
+const PUNCT_RETRY_MIN_CHARS: usize = 12;
+
+/// 只留文字本身：去掉标点和空格、统一小写，用来比较两次识别的内容。
+fn spoken_chars(text: &str) -> Vec<char> {
+    text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+fn has_punctuation(text: &str) -> bool {
+    text.chars().any(|c| "，。！？、；：,.!?;:".contains(c))
+}
+
+/// 重试的结果能不能用：有标点，而且说的还是同一段话。
+///
+/// 必须比内容：收紧静音之后标点回来了，但模型偶尔给出第一个句号就收工，后半段整个丢掉
+/// （实测一条 41 个字只剩 10 个）。丢字比没标点严重得多。
+fn accept_punctuated(original: &str, retry: &str) -> bool {
+    if !has_punctuation(retry) {
+        return false;
+    }
+    let (a, b) = (spoken_chars(original), spoken_chars(retry));
+    if b.len() * 10 < a.len() * 9 {
+        return false;
+    }
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.iter().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        for (j, y) in b.iter().enumerate() {
+            let replaced = diagonal + usize::from(x != y);
+            diagonal = row[j + 1];
+            row[j + 1] = replaced.min(row[j] + 1).min(diagonal + 1);
+        }
+    }
+    row[b.len()] * 5 <= a.len()
+}
+
+/// 一段定稿的文字一个标点都没有时，收紧首尾静音再识别一次；内容对得上才换成新结果。
+///
+/// Fun-ASR Nano 的标点要么全有、要么全没有，而且对首尾静音很敏感。2026-12-22 用 17 条真实
+/// 录音对比：首尾各留 0.45 s（`local_vad` 的留白）9 条没标点，各留 0.1 s 剩 1 条，前面再垫
+/// 0.3 s 静音是 13 条。没有一律收紧：那样会有个别录音丢掉后半段（见 `accept_punctuated`），
+/// 所以原来的结果是底，重试只用来补标点。别的模型直接原样返回。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn restore_punctuation(
+    model_id: &str,
+    language: &str,
+    accelerator: &str,
+    gpu_device: &str,
+    samples: &[f32],
+    sample_rate: usize,
+    text: String,
+    cancel: Option<&CancelToken>,
+) -> Result<String, String> {
+    if has_punctuation(&text) || spoken_chars(&text).len() < PUNCT_RETRY_MIN_CHARS {
+        return Ok(text);
+    }
+    let wanted = CACHE
+        .lock()
+        .map(|cache| cache.as_ref().is_some_and(|e| e.model_id == model_id && e.punct_retry))
+        .unwrap_or(false);
+    if !wanted {
+        return Ok(text);
+    }
+    let t0 = Instant::now();
+    let range = tight_speech_range(samples, sample_rate);
+    match transcribe_cancellable(model_id, language, accelerator, gpu_device, &samples[range], sample_rate, cancel) {
+        Ok(retry) => {
+            let adopted = accept_punctuated(&text, &retry);
+            // 只记字数，不记文字
+            log::info!(
+                "[punct-retry] adopted={} chars={} retry_chars={} elapsed={}ms",
+                adopted,
+                spoken_chars(&text).len(),
+                spoken_chars(&retry).len(),
+                t0.elapsed().as_millis()
+            );
+            Ok(if adopted { retry } else { text })
+        }
+        Err(e) if e == ABORTED => Err(e),
+        // 已经有一份能用的结果，重试失败不能把它也弄丢
+        Err(e) => {
+            log::warn!("[punct-retry] failed, keeping the first result: {}", e);
+            Ok(text)
+        }
+    }
+}
+
+/// 同 `transcribe`，但可以用 `cancel` 从别的线程打断正在跑的这一次。
+/// 打断后返回 `Err(ABORTED)`。只有支持 abort 回调的模型族会在中途停下，
+/// 其余的跑完这一次才返回，结果同样按 `ABORTED` 丢弃。
+pub fn transcribe_cancellable(
+    model_id: &str,
+    language: &str,
+    accelerator: &str,
+    gpu_device: &str,
+    samples: &[f32],
+    sample_rate: usize,
+    cancel: Option<&CancelToken>,
+) -> Result<String, String> {
     with_gpu_fallback(model_id, accelerator, gpu_device, |accel| {
         ensure_loaded(model_id, accel, gpu_device)?;
-        transcribe_with_cache(samples, sample_rate, language)
+        transcribe_with_cache(samples, sample_rate, language, cancel)
     })
 }
 
@@ -1127,6 +1376,57 @@ mod tests {
 
     fn read_test_wav() -> Vec<f32> {
         read_wav("test_zh.wav")
+    }
+
+    #[test]
+    fn segment_texts_join_without_spaces_between_chinese() {
+        let join = |parts: &[&str]| {
+            let mut out = String::new();
+            for p in parts {
+                append_segment_text(&mut out, p);
+            }
+            out
+        };
+        // 中文块没以标点收尾：直接接上，不在汉字之间插空格
+        assert_eq!(join(&["语音输入法测试成功", "语音输入法"]), "语音输入法测试成功语音输入法");
+        assert_eq!(join(&["测试成功。", "下一句"]), "测试成功。下一句");
+        // 英文：两边都是用空格分词的文字才补空格，句号后面也补
+        assert_eq!(join(&["hello", "world"]), "hello world");
+        assert_eq!(join(&["First one.", "Second one."]), "First one. Second one.");
+        // 中英混排的切口：有一边是汉字就不补
+        assert_eq!(join(&["打开 SayIt", "然后说话"]), "打开 SayIt然后说话");
+        assert_eq!(join(&["", "  ", "单独一段 "]), "单独一段");
+    }
+
+    #[test]
+    fn punctuation_retry_is_adopted_only_for_the_same_words() {
+        let plain = "目前的更新日志上面还是有英文我看之前的都是没有英文的";
+        assert!(accept_punctuated(plain, "目前的更新日志上面还是有英文，我看之前的都是没有英文的。"));
+        // 个别字认得不一样可以接受
+        assert!(accept_punctuated(plain, "目前的更新日志上还是有英文，我看之前都是没有英文的。"));
+        // 给出第一个句号就收工、后半段丢了：不能用
+        assert!(!accept_punctuated(plain, "目前的更新日志上面还是有英文。"));
+        // 还是没标点，或者内容完全变了
+        assert!(!accept_punctuated(plain, plain));
+        assert!(!accept_punctuated(plain, "今天下午三点在会议室开会，请大家带上电脑和上周的那份报表。"));
+        assert!(!accept_punctuated(plain, ""));
+    }
+
+    #[test]
+    fn tight_speech_range_drops_long_silence_but_keeps_speech() {
+        let speech = read_test_wav();
+        let own = tight_speech_range(&speech, SR_U);
+        // 前后各垫 1 s 静音：收紧后的长度和原音频收紧后差不多，垫的静音没留下
+        let mut padded = vec![0.0f32; SR_U];
+        padded.extend_from_slice(&speech);
+        padded.extend(std::iter::repeat(0.0).take(SR_U));
+        let range = tight_speech_range(&padded, SR_U);
+        assert!(range.start + SR_U / 5 >= SR_U + own.start, "开头还留着长静音: {range:?}");
+        assert!(range.start <= SR_U + own.start + SR_U / 10, "切进了人声: {range:?}");
+        assert!(range.end <= SR_U + speech.len() + SR_U / 5, "结尾还留着长静音: {range:?}");
+        // 没有人声：原样返回，不能变成空音频
+        assert_eq!(tight_speech_range(&vec![0.0; SR_U], SR_U), 0..SR_U);
+        assert_eq!(tight_speech_range(&[], SR_U), 0..0);
     }
 
     /// 英文测试音频。纯英文模型（parakeet-unified-en）在中文音频上输出**空字符串**，
@@ -1991,4 +2291,64 @@ mod tests {
         unload();
     }
 
+    /// CPU 线程数实测：同一进程里按不同 n_threads 建 session，各跑 7 次取中位数。
+    /// 用来核对 `cpu_threads()` 的取法在这台机器上是不是真的更快。
+    /// `SAYIT_TEST_MODELS_DIR=<目录> cargo test --release --bins bench_cpu_threads -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn bench_cpu_threads() {
+        if let Ok(dir) = std::env::var("SAYIT_TEST_MODELS_DIR") {
+            crate::models::downloader::set_custom_models_dir(Some(dir.into()));
+        }
+        let id = std::env::var("SAYIT_TEST_MODEL").unwrap_or_else(|_| "sensevoice-small-gguf".into());
+        if !model_present(&id) {
+            eprintln!("skip: {id} 未下载");
+            return;
+        }
+        init_backends();
+        let base = read_test_wav();
+        let pcm: Vec<f32> = std::iter::repeat(base).take(3).flatten().collect();
+        let audio_sec = pcm.len() as f64 / SR_U as f64;
+        let model = Model::load_with(
+            &find_gguf(&model_dir(&id)).unwrap(),
+            &ModelOptions { backend: Backend::Cpu, gpu_device: 0 },
+        )
+        .expect("加载失败");
+        let chosen = cpu_threads();
+        let mut counts = vec![0, chosen, 2, 4, 6, 8];
+        counts.dedup();
+        for n in counts {
+            let mut s = model
+                .session_with(&SessionOptions { n_threads: n, ..Default::default() })
+                .expect("session 失败");
+            let opts = RunOptions { itn: Itn::On, ..Default::default() };
+            let _ = s.run(&pcm, &opts);
+            let mut ms: Vec<u128> = (0..7)
+                .map(|_| {
+                    let t = Instant::now();
+                    s.run(&pcm, &opts).expect("推理失败");
+                    t.elapsed().as_millis()
+                })
+                .collect();
+            ms.sort();
+            eprintln!(
+                "[threads] {id} n_threads={n}{} median={}ms rtf={:.3} min={} max={}",
+                if n == chosen { " (chosen)" } else { "" },
+                ms[3],
+                ms[3] as f64 / 1000.0 / audio_sec,
+                ms[0],
+                ms[6]
+            );
+        }
+    }
+
+    #[test]
+    fn top_efficiency_class_counts_performance_cores() {
+        // 混合架构：6 个性能核（等级 1）+ 8 个能效核（等级 0）
+        let hybrid: Vec<u8> = [1u8; 6].into_iter().chain([0u8; 8]).collect();
+        assert_eq!(count_top_class(&hybrid), Some(6));
+        // 非混合：所有核同一档
+        assert_eq!(count_top_class(&[0u8; 8]), Some(8));
+        assert_eq!(count_top_class(&[]), None);
+    }
 }

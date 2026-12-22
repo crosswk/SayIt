@@ -760,8 +760,8 @@ export class RecorderOrchestrator {
   }
 
   /** 录音开始时实时判定是否激活流式字幕气泡（读最新的开关/供应商/WorkspaceId，避免缓存过期）。
-   *  判据统一交给 isStreamingDisplayReady：doubao_v2 与 qwen_audio_stream 直接可用，
-   *  qwen_realtime 还要配 WorkspaceId；qwen3-asr-flash 等非流式模型不激活。 */
+   *  云 API 的判据统一交给 isStreamingDisplayReady：doubao_v2 与 qwen_audio_stream 直接可用，
+   *  qwen_realtime 还要配 WorkspaceId；qwen3-asr-flash 等非流式模型不激活。本地模式开了就激活。 */
   private async applyStreamingActive(): Promise<void> {
     try {
       const [streamOn, provider, workspaceId] = await Promise.all([
@@ -770,9 +770,12 @@ export class RecorderOrchestrator {
         getSetting('cloudAsr.qwen.workspaceId', ''),
       ])
       if (this.state !== 'recording') return
-      const active = Boolean(streamOn)
-        && this.provider.mode === 'cloud_api'
-        && isStreamingDisplayReady(String(provider || ''), String(workspaceId || ''))
+      // 本地模式的每个模型都能边说边出字（local_stream.rs 反复识别未定稿的那段），不看供应商
+      const active = Boolean(streamOn) && (
+        this.provider.mode === 'local'
+        || (this.provider.mode === 'cloud_api'
+          && isStreamingDisplayReady(String(provider || ''), String(workspaceId || '')))
+      )
       this.overlayService.setStreamingActive(active)
     } catch {
       /* ignore — 气泡占位是锦上添花，读取失败不影响录音 */

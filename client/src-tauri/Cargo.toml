@@ -115,6 +115,13 @@ codegen-units = 1
 strip = true
 panic = "unwind"
 
+# 开发版也把 Silero VAD 编成优化版。它是 C 写的，cc 按 profile 的 opt-level 编：dev 下不优化，
+# 20 s 音频要 346 ms，release 只要 25 ms（2026-12 实测）。本地识别每次都先过一遍 VAD，
+# 流式字幕每轮都要过一遍，不开的话开发版测到的速度比正式包慢一截，据此调参数会调错。
+# ggml 那几个 DLL 不受影响，transcribe-cpp-sys 在 dev 下也按 Release 编。
+[profile.dev.package.silero-vad-crs]
+opt-level = 3
+
 # Windows 托盘右键菜单偶尔卡在屏幕上、点了没反应：tauri 2.10 带的 tray-icon 0.21.3 在右键按下时
 # 就弹菜单，TrackPopupMenu 之后也没补发 WM_NULL。vendor/tray-icon 是原版 0.21.3，只改了这两处
 # （搜 "SayIt patch"），和上游 tray-icon 0.23 的修法一样。升级到带 tray-icon 0.23 及以上的 tauri

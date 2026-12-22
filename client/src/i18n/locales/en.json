@@ -390,7 +390,7 @@
   "appearance.streaming": "Live captions",
   "appearance.streamingDesc": "Shows text on the overlay as you speak",
   "appearance.streamingShortNote": ". Doubao needs to be ",
-  "appearance.streamingSetupNote": "Doubao needs Streaming ASR 2.0 enabled; Qwen needs a workspace ID.",
+  "appearance.streamingSetupNote": "Doubao needs Streaming ASR 2.0 enabled; Qwen needs a workspace ID. Local models need no setup and all of them support it; short dictations get the same final text as with this off, with almost no wait after you release the key.",
   "appearance.streamingActivate": "enabled first",
   "appearance.streamingHelp": "On: shows text as you speak, but accuracy and hotword matching may be lower.\nOff: waits until you finish, with better accuracy and hotword matching.\nLeave this off if proper nouns matter.",
   "appearance.wave.blackWhite": "White on black",

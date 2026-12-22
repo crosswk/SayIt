@@ -144,8 +144,7 @@ fn plan_long_recording(pcm: &[u8], sample_rate: usize) -> (Vec<Range<usize>>, &'
 /// 两边都不是（英文、数字、韩文）才补一个空格，免得前一段的最后一个词和后一段的
 /// 第一个词粘在一起。
 ///
-/// 不用 gguf_asr::append_segment_text：那份按「前一段有没有以标点收尾」决定补不补空格，
-/// 切口落在一句中文的中间时会在两个汉字之间插一个空格。
+/// 本地识别的 gguf_asr::append_segment_text 用的是同一个判据（`is_unspaced_script`）。
 fn join_chunk_texts(parts: &[String]) -> String {
     let mut out = String::new();
     for part in parts {
@@ -164,7 +163,7 @@ fn join_chunk_texts(parts: &[String]) -> String {
 }
 
 /// 不用空格分词的文字：汉字、假名、CJK 标点和全角符号。
-fn is_unspaced_script(c: char) -> bool {
+pub(crate) fn is_unspaced_script(c: char) -> bool {
     matches!(
         c as u32,
         0x3000..=0x303F     // CJK 标点：。、「」
