@@ -10,7 +10,7 @@
 //
 // 窗口按 920x640、2 倍像素截。没用应用默认的 1120x768：README 里图片只显示 760 宽，
 // 按默认尺寸截字只剩 9px 左右，看不清；窗口小一点，同样的显示宽度下字大三成（最小尺寸是 800x600）。
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -182,8 +182,11 @@ async function shoot(url, out, evals) {
     console.log(`ERROR ${path.basename(out)} ${e.message}`)
     process.exitCode = 1
   } finally {
+    // 只调 proc.kill() 在 Windows 上只结束启动进程，渲染、GPU 等子进程会留下来一直占 CPU（攒多了整机卡死）。
+    // 先让浏览器自己退，再把进程树清掉。
+    try { await Promise.race([send('Browser.close'), sleep(1500)]) } catch { }
     try { ws && ws.close() } catch { }
-    proc.kill()
+    try { execFileSync('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { stdio: 'ignore' }) } catch { /* 已经退干净了 */ }
     await sleep(600)
     try { fs.rmSync(prof, { recursive: true, force: true }) } catch { }
   }

@@ -17,8 +17,7 @@ Self-hosted speech-to-text server with real-time ASR and AI cleanup.
 SayIt is a self-hosted speech-to-text service that combines real-time ASR (Qwen3-ASR) with AI cleanup. It provides:
 
 - **Browser Demo** — Record and transcribe directly in the browser, no install needed
-- **Desktop App (Windows and macOS)** — Push-to-talk with automatic paste into any application
-- **Admin Dashboard** — Monitor sessions, performance metrics, GPU/CPU usage
+- **Desktop App (Windows and macOS)** — Tap or hold a shortcut, speak, and the text is typed into any application
 - **REST & WebSocket API** — Integrate speech-to-text into your own applications
 
 Everything runs on a single server with one GPU.
@@ -28,9 +27,8 @@ Everything runs on a single server with one GPU.
 - 🎯 **Real-time ASR** — Qwen3-ASR-1.7B with vLLM acceleration, <2s latency
 - ✨ **AI Cleanup** — Converts spoken language to written text (Azure OpenAI / Groq / Ollama)
 - 🔥 **Hotword Boosting** — Custom vocabulary for domain-specific terms
-- 📊 **Admin Dashboard** — Session analytics, performance percentiles, system monitoring
 - 🐳 **Docker Ready** — `docker compose up` with GPU support, model baked into image
-- 🔒 **Security** — Rate limiting, WebSocket connection limits, admin path isolation
+- 🔒 **Security** — Rate limiting, WebSocket connection limits, request size limits
 - 📦 **SQLite / PostgreSQL** — SQLite for single-node, PostgreSQL for cluster deployment
 
 ## Architecture
@@ -47,8 +45,6 @@ Everything runs on a single server with one GPU.
                     │  /              Landing page + demo   │
                     │  /api/*         REST APIs             │
                     │  /ws/transcribe WebSocket streaming   │
-                    │  /admin/*       Dashboard (blocked    │
-                    │                 on public, SSH only)  │
                     │                                      │
                     │  ┌────────┐  ┌─────┐  ┌──────────┐  │
                     │  │Qwen3   │  │ LLM │  │Telemetry │  │
@@ -70,7 +66,7 @@ Everything runs on a single server with one GPU.
 
 ```bash
 git clone https://github.com/crosswk/SayIt.git
-cd SayIt
+cd SayIt/server
 cp .env.example .env
 cp config.example.yaml config.yaml
 ```
@@ -78,7 +74,6 @@ cp config.example.yaml config.yaml
 Edit `.env` — fill in your API keys:
 ```bash
 SAYIT_OPENAI_API_KEY=sk-...        # or SAYIT_AZURE_API_KEY
-SAYIT_ADMIN_PASSWORD=your-password
 ```
 
 Edit `config.yaml` — adjust LLM provider if needed (default: Azure OpenAI).
@@ -98,21 +93,19 @@ Subsequent starts take ~60 seconds (model loading).
 |-----|-------------|
 | `https://your-server/` | Landing page + browser demo |
 | `https://your-server/healthz` | Health check |
-| `http://localhost:8000/admin` | Admin dashboard (via SSH tunnel) |
 
-Admin access: `ssh -L 8000:localhost:8000 your-server` then open `http://localhost:8000/admin`
+In the desktop app, open Voice engine → Server mode and enter `https://your-server` as the server address.
 
 ## Project Layout
 
 ```
-SayIt/
+server/
 ├── backend/              # FastAPI backend
 │   ├── app/
 │   │   ├── main.py       # Routes, WebSocket handler
 │   │   ├── config.py     # Nested config dataclasses
 │   │   ├── asr.py        # Qwen3-ASR engine + VAD
 │   │   ├── llm.py        # AI cleanup (multi-provider)
-│   │   ├── admin.py      # Admin API endpoints
 │   │   ├── telemetry.py  # Usage tracking + analytics
 │   │   ├── db.py         # SQLite / PostgreSQL abstraction
 │   │   └── ratelimit.py  # Token-bucket rate limiter
@@ -120,7 +113,7 @@ SayIt/
 │   ├── Dockerfile
 │   └── requirements.txt
 ├── gateway/              # HTTPS reverse proxy (Node.js)
-├── web/                  # Landing page, browser demo, admin UI
+├── web/                  # Landing page and browser demo
 ├── prompts/              # System prompt + hotword files
 ├── config.example.yaml   # Configuration template
 ├── .env.example          # Secrets template
@@ -155,9 +148,6 @@ web_demo:
   enabled: true
   max_duration_sec: 300              # Max recording per session, same as the desktop app
   max_concurrency_per_ip: 3
-
-admin:
-  enabled: true
 ```
 
 ### Database
@@ -185,10 +175,6 @@ docker compose up -d --build
 1. Request ACM certificate for your domain
 2. Create ALB with HTTPS listener + ACM certificate
 3. Target group → EC2:8000, health check `/healthz`
-4. Block `/admin/*` at ALB level (fixed 404 response)
-5. Access admin via SSH tunnel
-
-See [docs/deployment.md](./docs/deployment.md) for details.
 
 ## Development
 
@@ -228,12 +214,8 @@ python -m pytest backend/tests/ -v
 |--------|------|-------------|
 | GET | `/healthz` | Health check |
 | GET | `/api/public/config` | Public site configuration |
-| GET | `/api/hotwords` | Current hotword list |
-| PUT | `/api/hotwords` | Update hotwords |
-| GET | `/admin/api/overview` | Dashboard metrics (auth required) |
-| GET | `/admin/api/sessions` | Session list (auth required) |
 
-See [docs/api.md](./docs/api.md) for full API reference.
+The full list of routes is at `/openapi.json` on a running server.
 
 ## License
 
