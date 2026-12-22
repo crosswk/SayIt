@@ -241,7 +241,7 @@ export default function TextReplacementSection() {
               >
                 <DragHandle {...sortable.handleProps(index, t('textReplace.dragHandle', { name: rule.from }))} />
                 {/* 关掉的规则整行已经变淡了，不再给原文画删除线（用户 2026-12-19） */}
-                <span className="flex-1 truncate pl-2 text-sm">
+                <span id={`replace-rule-${rule.id}`} className="flex-1 truncate pl-2 text-sm">
                   {rule.from}
                 </span>
                 <span className="mx-3 h-4 w-px shrink-0 bg-divider" />
@@ -252,6 +252,7 @@ export default function TextReplacementSection() {
                 <Switch
                   checked={rule.enabled}
                   onChange={() => void toggleRule(rule.id)}
+                  labelledBy={`replace-rule-${rule.id}`}
                   size="sm"
                   className="ml-3 shrink-0"
                 />

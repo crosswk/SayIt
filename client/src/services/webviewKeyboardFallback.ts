@@ -287,6 +287,11 @@ export function setShortcutCaptureActive(active: boolean) {
   labKeyDown = false
 }
 
+/** 正在录制快捷键（这时的 Esc 归录制框，不能拿去关弹窗） */
+export function isShortcutCaptureActive(): boolean {
+  return captureActive
+}
+
 /** PTT Lab 启用/禁用 */
 export function setLabEnabled(enabled: boolean) {
   labEnabled = enabled

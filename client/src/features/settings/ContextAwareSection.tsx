@@ -19,6 +19,7 @@ import { useT } from '@/i18n/useT'
 import ContextSelectionModelSetting from './ContextSelectionModelSetting'
 import { textareaClass } from '@/components/ui/input'
 import { buttonVariants } from '@/components/ui/button'
+import { useDiscardConfirm } from '@/hooks/useDiscardConfirm'
 
 export default function ContextAwareSection() {
   const t = useT()
@@ -59,6 +60,8 @@ export default function ContextAwareSection() {
     await setSetting('contextAwareWritingEnabled', next)
     await refreshRecorderSettings()
   }
+  const discard = useDiscardConfirm(promptOpen && promptDraft !== savedPrompt)
+
   const openPrompt = () => {
     setPromptDraft(savedPrompt)
     setPromptOpen(true)
@@ -148,11 +151,12 @@ export default function ContextAwareSection() {
         {ready && enabled && aiEnabled && <ContextSelectionModelSetting />}
       </div>
 
+      {discard.dialog}
       {promptOpen && (
         <Modal
           title={t('settings.contextAware.promptTitle')}
-          onClose={() => setPromptOpen(false)}
-          locked={promptSaving}
+          onClose={() => discard.guard(() => setPromptOpen(false))}
+          locked={promptSaving || discard.confirming}
           showCloseButton
           panelClassName="w-[720px]"
         >

@@ -694,7 +694,7 @@ export default function Dictionary() {
                         <div className="flex min-w-0 items-center gap-3">
                           {canSort && <DragHandle {...themeSortable.handleProps(themeIndex, t('dict.dragCategory', { name: theme.name }))} />}
                           <div className="min-w-0">
-                            <p className="text-sm font-medium">{theme.name}</p>
+                            <p id={`hotword-theme-${theme.id}`} className="text-sm font-medium">{theme.name}</p>
                             <p className="text-xs text-muted-foreground">
                               {t('dict.customCount', { active: activeWords.length, total: totalWords })}
                             </p>
@@ -714,6 +714,7 @@ export default function Dictionary() {
                           <Switch
                             checked={active}
                             onChange={() => void toggleCustomTheme(theme.id)}
+                            labelledBy={`hotword-theme-${theme.id}`}
                             size="sm"
                           />
                         </div>
@@ -774,7 +775,7 @@ export default function Dictionary() {
                           {/* 自建分类可拖动时左边有手柄，内置分类留同宽空位，名字才能对齐 */}
                           {!search && customThemes.length > 1 && <span className="w-[22px] shrink-0" aria-hidden />}
                           <div className="min-w-0">
-                            <p className="text-sm font-medium">{setDef.label}</p>
+                            <p id={`hotword-set-${key}`} className="text-sm font-medium">{setDef.label}</p>
                             <p className="text-xs text-muted-foreground">
                               {t('dict.builtinCount', { desc: setDef.description, active: activeWords.length, total: totalWords })}
                             </p>
@@ -811,6 +812,7 @@ export default function Dictionary() {
                           <Switch
                             checked={active}
                             onChange={() => void toggleBuiltinSet(key)}
+                            labelledBy={`hotword-set-${key}`}
                             size="sm"
                           />
                         </div>

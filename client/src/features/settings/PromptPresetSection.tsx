@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Loader2, Pencil, Sparkles, Trash2 } from 'lucide-react'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Feedback } from '@/components/ui/feedback'
@@ -21,6 +21,7 @@ import { inputClass, textareaClass } from '@/components/ui/input'
 import { choiceCardClass, SelectedCheck } from '@/components/ui/choice-card'
 import { cn } from '@/lib/utils'
 import { iconButtonClass } from '@/components/ui/icon-button'
+import { getPresetDraft, patchPresetDraft, subscribePresetDraft } from '@/stores/presetDraft'
 
 /** 内置润色模式的一句话说明（按 id）。用户改过内置提示词也还是这个模式，说明不变。 */
 const BUILTIN_PRESET_DESC: Record<string, TranslationKey> = {
@@ -29,9 +30,6 @@ const BUILTIN_PRESET_DESC: Record<string, TranslationKey> = {
   zh2en: 'promptPreset.builtinDesc.zh2en',
   casual: 'promptPreset.builtinDesc.casual',
 }
-
-/** 「让 AI 写」默认拿哪个模式当底稿：意图整理是最通用的那个，大多数需求都是在它上面加几条规则。 */
-const DEFAULT_BASE_PRESET_ID = 'intent'
 
 export default function PromptPresetSection({
   presets,
@@ -77,7 +75,9 @@ export default function PromptPresetSection({
   const t = useT()
   const presetSortable = useSortable({ onMove: onMovePreset })
   const nameInputRef = useRef<HTMLInputElement>(null)
-  const [templateId, setTemplateId] = useState('')
+  // 表单里的所有输入都在 stores/presetDraft.ts 里，切页不丢；这里只取出来用
+  const draft = useSyncExternalStore(subscribePresetDraft, getPresetDraft)
+  const templateId = draft?.templateId ?? ''
   const editingPresetName = editingPreset ? promptPresetDisplayName(editingPreset) : ''
 
   // 是否在"新建"（草稿的 id 还不在已有列表里）
@@ -90,28 +90,22 @@ export default function PromptPresetSection({
   const editingBuiltin = !!editingPreset?.builtin
   const descriptionRef = useRef<HTMLTextAreaElement>(null)
 
-  const latestEditing = useRef(editingPreset)
-  latestEditing.current = editingPreset
-
   // 「让 AI 写」：只在 AI 供应商页有一份填齐的服务时提供
   const [writerAvailable, setWriterAvailable] = useState(false)
-  const [aiDescription, setAiDescription] = useState('')
+  const aiDescription = draft?.aiDescription ?? ''
   const [writing, setWriting] = useState(false)
   const [writeError, setWriteError] = useState('')
   // 新建时默认整份交给 AI 写（用户 2026-12-21）：先说想要什么、选一个模式当底稿，名称和提示词都由 AI 写好，
   // 再到下面的表单里改。manual = 用户点了「自己写」；generated = AI 已经写过一次，表单里是它的结果。
-  const [manual, setManual] = useState(false)
-  const [generated, setGenerated] = useState(false)
-  const [baseId, setBaseId] = useState(DEFAULT_BASE_PRESET_ID)
+  const manual = draft?.manual ?? false
+  const generated = draft?.generated ?? false
+  const baseId = draft?.baseId ?? ''
   const describing = isCreating && writerAvailable && !manual && !generated
 
   // 新建且让 AI 写时焦点放到「想要什么效果」，否则放到名称框（describing 变了也重来一次：
   // 点「自己写」之后名称框才出现）
   useEffect(() => {
-    if (!editingId) {
-      setTemplateId('')
-      return
-    }
+    if (!editingId) return
     if (describing) descriptionRef.current?.focus()
     else if (!editingBuiltin) nameInputRef.current?.focus()
   }, [editingId, editingBuiltin, describing])
@@ -126,14 +120,8 @@ export default function PromptPresetSection({
       window.removeEventListener('ai-profiles-changed', load)
     }
   }, [])
-  // 关掉表单再新建，描述、报错、底稿从头来
-  useEffect(() => {
-    setAiDescription('')
-    setWriteError('')
-    setManual(false)
-    setGenerated(false)
-    setBaseId(DEFAULT_BASE_PRESET_ID)
-  }, [editingId])
+  // 换了一份在编辑，上一份的报错不再适用
+  useEffect(() => { setWriteError('') }, [editingId])
 
   const handleWritePrompt = async () => {
     const description = aiDescription.trim()
@@ -144,11 +132,14 @@ export default function PromptPresetSection({
       const base = presets.find((preset) => preset.id === baseId)
       const written = await writePreset(description, base?.systemPrompt)
       // 写的过程中用户可能关掉了表单或换了一个在编辑：只填回同一份草稿
-      const draft = latestEditing.current
-      if (draft?.id === editingId && draft) {
+      // （从 store 读：写的时候切到别的页，结果照样落进草稿，回来就能看到）
+      const current = getPresetDraft()
+      if (current && current.preset.id === editingId) {
         // 名称只在模型给了的时候覆盖：重新生成时用户可能已经改过名字
-        onEditingPresetChange({ ...draft, name: written.name || draft.name, systemPrompt: written.prompt })
-        setGenerated(true)
+        patchPresetDraft({
+          preset: { ...current.preset, name: written.name || current.preset.name, systemPrompt: written.prompt },
+          generated: true,
+        })
       }
     } catch (error) {
       setWriteError(describeProviderError(error).message)
@@ -168,7 +159,7 @@ export default function PromptPresetSection({
   ]
 
   const applyTemplate = (id: string) => {
-    setTemplateId(id)
+    patchPresetDraft({ templateId: id })
     if (!id || !editingPreset) return
     const source = presets.find((preset) => preset.id === id)
     if (source) onEditingPresetChange({ ...editingPreset, systemPrompt: source.systemPrompt })
@@ -198,7 +189,7 @@ export default function PromptPresetSection({
                   id="preset-ai-goal"
                   ref={descriptionRef}
                   value={aiDescription}
-                  onChange={(event) => setAiDescription(event.target.value)}
+                  onChange={(event) => patchPresetDraft({ aiDescription: event.target.value })}
                   onKeyDown={(event) => {
                     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); void handleWritePrompt() }
                   }}
@@ -210,7 +201,7 @@ export default function PromptPresetSection({
               </div>
               <div>
                 <label className="mb-1.5 block text-xs font-medium text-foreground">{t('promptPreset.base')}</label>
-                <Select value={baseId} onChange={setBaseId} options={baseOptions} className="w-72 max-w-full" />
+                <Select value={baseId} onChange={(id) => patchPresetDraft({ baseId: id })} options={baseOptions} className="w-72 max-w-full" />
                 <p className="mt-1.5 text-xs text-muted-foreground">
                   {writing ? t('promptPreset.aiWriting') : t('promptPreset.aiWriteHint')}
                 </p>
@@ -219,7 +210,7 @@ export default function PromptPresetSection({
               <div className="flex items-center justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setManual(true)}
+                  onClick={() => patchPresetDraft({ manual: true })}
                   disabled={writing}
                   className="mr-auto text-xs text-muted-foreground underline decoration-dotted underline-offset-2 transition-colors hover:text-foreground disabled:opacity-50"
                 >
@@ -282,7 +273,7 @@ export default function PromptPresetSection({
                 {isCreating && writerAvailable && (
                   <button
                     type="button"
-                    onClick={() => { setManual(false); setGenerated(false) }}
+                    onClick={() => patchPresetDraft({ manual: false, generated: false })}
                     className="inline-flex items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
                   >
                     <Sparkles className="h-3 w-3" aria-hidden />
@@ -356,7 +347,7 @@ export default function PromptPresetSection({
       )}
 
       {/* 两列小卡片（用户 2026-12：单列整行太宽，右边全是空的）。一句说明在两列宽度下基本一行放得下。 */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+      <div role="radiogroup" aria-label={t('promptPreset.title')} className="grid grid-cols-2 gap-3 lg:grid-cols-3">
         {presets.map((preset) => {
           const customPresets = presets.filter((item) => !item.builtin)
           const customIndex = customPresets.findIndex((item) => item.id === preset.id)
@@ -367,9 +358,18 @@ export default function PromptPresetSection({
             <div
               key={preset.id}
               {...(canMove ? presetSortable.rowProps(customIndex) : {})}
-              className={choiceCardClass(active, cn('group relative flex min-h-[4.25rem] cursor-pointer flex-col px-3.5 py-3', canMove && presetSortable.rowClassName(customIndex)))}
-              onClick={() => onSelectPreset(preset.id)}
+              className={choiceCardClass(active, cn('group relative flex min-h-[4.25rem] flex-col px-3.5 py-3', canMove && presetSortable.rowClassName(customIndex)))}
             >
+              {/* 铺满整卡的单选按钮，和识别服务的卡片同一种做法：卡上还有编辑、删除，不能把整张卡做成按钮。
+                  原来点击挂在外层 div 上，键盘 Tab 不到，没法用键盘换模式。 */}
+              <button
+                type="button"
+                role="radio"
+                aria-checked={active}
+                aria-label={presetName}
+                onClick={() => onSelectPreset(preset.id)}
+                className="absolute inset-0 rounded-xl"
+              />
               <div className="flex items-center gap-2 pr-14">
                 {/* 选中标记和别的卡片一样：标题前一个绿色对勾。这里先后用过单选圈、「使用中」胶囊，都换掉了 */}
                 {active && <SelectedCheck label={t('promptPreset.inUse')} />}
@@ -401,7 +401,7 @@ export default function PromptPresetSection({
 
               {/* 编辑 / 删除 / 拖拽叠在右上角，平时淡出，悬停或键盘聚焦时才出来：每张卡常驻两三个图标太吵，
                   但键盘用户 Tab 过来时必须看得见（focus-visible / focus-within） */}
-              <div className="absolute right-2 top-2 flex items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+              <div className="absolute right-2 top-2 z-10 flex items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
                 {canMove && (
                   <DragHandle
                     {...presetSortable.handleProps(customIndex, t('promptPreset.drag', { name: presetName }))}

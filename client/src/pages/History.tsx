@@ -33,6 +33,7 @@ import {
   getSetting,
   type HistoryRecord,
 } from '@/services/store'
+import { t as translate } from '@/i18n'
 import { useT } from '@/i18n/useT'
 import { applyTextTransforms, restoreHotwordSpacing } from '@/services/textPostProcess'
 import { buildHotwordInjectionPart } from '@/services/personalization/promptRouter'
@@ -120,7 +121,7 @@ async function reprocessViaServer(
   const serverResult = await new Promise<ReprocessResult>((resolve, reject) => {
     const timeout = window.setTimeout(() => {
       try { socket.close() } catch { /* ignore */ }
-      reject(new Error('Retranscription timed out'))
+      reject(new Error(translate('record.reprocessTimeout')))
     }, 30_000) // ASR 最多 30 秒
 
     const socket = new WebSocket(wsUrl)
@@ -202,7 +203,7 @@ async function reprocessViaServer(
       if (!resolved) {
         resolved = true
         clearTimeout(timeout)
-        reject(new Error('WebSocket connection error'))
+        reject(new Error(translate('record.reprocessNoConnection')))
       }
     }
 
@@ -210,7 +211,7 @@ async function reprocessViaServer(
       if (!resolved) {
         resolved = true
         clearTimeout(timeout)
-        reject(new Error(`WebSocket closed unexpectedly, code=${ev.code}`))
+        reject(new Error(translate('record.reprocessClosed', { code: ev.code })))
       }
     }
   })
@@ -510,7 +511,7 @@ export default function History() {
   }
 
   const handleExport = async () => {
-    const result = await exportHistory({ keyword: debouncedKeyword })
+    const result = await exportHistory({ keyword: debouncedKeyword, favoriteOnly })
     setExportResult(result)
     if (!result.canceled) setTimeout(() => setExportResult(null), 8000)
   }

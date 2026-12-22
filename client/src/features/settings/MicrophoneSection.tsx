@@ -73,14 +73,16 @@ export default function MicrophoneSection({
     // 放不下的截断，列表里和悬停提示能看到全名。2026-12-21 按钮从「测试麦克风」缩成图标 +「测试」，
     // 省出来的宽度给了下拉框（260 → 320px）；再宽左边的说明会被挤成两行。
     <div className="py-3.5">
-      <div className="flex items-center justify-between gap-6">
-        <div className="min-w-0 flex-1">
+      {/* 放不下就换行：窗口缩到 800 时右边两个控件占掉整行，左边不设最小宽度的话，
+          「麦克风」和说明会被挤成一字一行（2026-12-22）。lg 以下正好放不下，右边那组就占满一整行。 */}
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+        <div className="min-w-[12rem] flex-1">
           <p id="mic-section-heading" className="text-sm font-medium leading-5">{t('mic.title')}</p>
           <p className="mt-1 text-note text-muted-foreground">
             {virtualDefaultNote || t('mic.desc')}
           </p>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex w-full items-center gap-2 lg:w-auto lg:shrink-0">
           {/* 读屏的名字由 labelledBy 指向这一行的标题 */}
           <Select
             value={selectedMic}
@@ -88,7 +90,7 @@ export default function MicrophoneSection({
             options={micOptions}
             labelledBy="mic-section-heading"
             menuAlign="end"
-            className="w-[320px] max-w-[40vw]"
+            className="min-w-0 flex-1 lg:w-[320px] lg:flex-none"
           />
           <Button variant="outline" onClick={onTestMic} disabled={testing} className="shrink-0">
             <Mic className="h-3.5 w-3.5" aria-hidden />

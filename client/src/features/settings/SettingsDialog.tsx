@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { getPageBeforeSettings } from '@/lib/pageBeforeSettings'
 import { BarChart3, Database, Settings, Stethoscope, Palette, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useBackdropDismiss } from '@/hooks/useBackdropDismiss'
@@ -11,6 +12,7 @@ import DataBackupPage from './DataBackupPage'
 import type { TranslationKey } from '@/i18n'
 import { useT } from '@/i18n/useT'
 import { iconButtonClass } from '@/components/ui/icon-button'
+import { isShortcutCaptureActive } from '@/services/webviewKeyboardFallback'
 
 type SettingsView = 'general' | 'appearance' | 'data' | 'personalization' | 'diagnostics'
 
@@ -29,25 +31,80 @@ const menuItems: SettingsMenuItem[] = [
   { id: 'diagnostics', icon: Stethoscope, labelKey: 'settingsNav.diagnostics' },
 ]
 
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
+/** 设置弹窗上面还盖着别的东西（二级弹窗、取色面板、展开的下拉）：这时的 Esc 是给它的 */
+function hasLayerAbove(panel: HTMLElement | null): boolean {
+  if (document.querySelector('[aria-haspopup="listbox"][aria-expanded="true"]')) return true
+  return [...document.querySelectorAll('[role="dialog"], .fixed.inset-0')]
+    .some((el) => el !== panel && !el.contains(panel))
+}
+
 export default function SettingsDialog() {
   const t = useT()
   const navigate = useNavigate()
   const [activeView, setActiveView] = useState<SettingsView>('general')
 
+  // 从哪一页打开的就回哪一页
   const handleClose = () => {
-    navigate('/')
+    navigate(getPageBeforeSettings())
   }
 
-  // 这个弹窗的误关代价最大 —— 它不是"关掉草稿"，是直接 navigate('/') 跳回首页。
+  // Esc 关闭。挂在 window 的捕获阶段、先于别的监听判断：二级弹窗自己处理完 Esc 就卸载了，
+  // 等轮到这里再看，已经分不清刚才上面有没有东西。
+  const panelRef = useRef<HTMLDivElement>(null)
+  const closeRef = useRef(handleClose)
+  closeRef.current = handleClose
+  useEffect(() => {
+    const previouslyFocused = document.activeElement as HTMLElement | null
+    panelRef.current?.focus()
+    const onKeyDown = (event: KeyboardEvent) => {
+      const panel = panelRef.current
+      if (event.key === 'Escape') {
+        if (isShortcutCaptureActive() || hasLayerAbove(panel)) return
+        event.preventDefault()
+        event.stopPropagation()
+        closeRef.current()
+        return
+      }
+      if (event.key !== 'Tab' || !panel || hasLayerAbove(panel)) return
+      // 焦点留在弹窗里，不跑到背后的侧栏上
+      const items = [...panel.querySelectorAll<HTMLElement>(FOCUSABLE)]
+        .filter((el) => el.getClientRects().length > 0 && el.tabIndex >= 0)
+      if (items.length === 0) return
+      const first = items[0]
+      const last = items[items.length - 1]
+      const active = document.activeElement
+      if (event.shiftKey && (active === first || active === panel || !panel.contains(active))) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && (active === last || !panel.contains(active))) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true)
+      previouslyFocused?.focus?.()
+    }
+  }, [])
+
   const backdropDismiss = useBackdropDismiss(handleClose)
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
+      // 从标题栏（h-10）下面开始盖：盖住标题栏的话，最小化、关闭窗口都点不到，点窗口的 × 关掉的是设置
+      className="fixed inset-x-0 bottom-0 top-10 z-50 flex items-center justify-center bg-black/40"
       {...backdropDismiss}
     >
       <div
-        className="relative flex h-[85vh] w-[90vw] max-w-6xl overflow-hidden rounded-xl bg-background shadow-2xl"
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('nav.settings')}
+        tabIndex={-1}
+        className="relative flex h-[85vh] w-[90vw] max-w-6xl overflow-hidden rounded-xl bg-background shadow-2xl outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         {/* 关闭按钮 */}
@@ -66,6 +123,7 @@ export default function SettingsDialog() {
               <button
                 key={id}
                 onClick={() => setActiveView(id)}
+                aria-current={activeView === id ? 'page' : undefined}
                 className={cn(
                   'flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-all',
                   activeView === id

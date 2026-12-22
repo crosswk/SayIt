@@ -70,6 +70,7 @@ import { inputClass as fieldClass } from '@/components/ui/input'
 import { choiceCardClass } from '@/components/ui/choice-card'
 import { iconButtonClass } from '@/components/ui/icon-button'
 import { Select } from '@/components/ui/select'
+import { useDiscardConfirm } from '@/hooks/useDiscardConfirm'
 
 interface TestResult { ok: boolean; message: string; elapsed_ms: number; detail?: string }
 
@@ -363,6 +364,7 @@ export default function AIProviderSection() {
   }, [])
 
   useEffect(() => { setEngineDraftDirty(draftDirty) }, [draftDirty])
+  const discard = useDiscardConfirm(draftDirty)
 
   async function handleServerAiSource(next: ServerAiSource) {
     if (savingServerAiSource || next === serverAiSource) return
@@ -1019,8 +1021,8 @@ export default function AIProviderSection() {
       {draft && (
         <Modal
           title={draftIsNew ? t('ai.editorNew') : t('ai.editorEdit')}
-          onClose={closeEditor}
-          locked={saving}
+          onClose={() => discard.guard(closeEditor)}
+          locked={saving || discard.confirming}
           showCloseButton
           panelClassName="w-[520px]"
         >
@@ -1177,6 +1179,8 @@ export default function AIProviderSection() {
           </div>
         </Modal>
       )}
+
+      {discard.dialog}
 
       {pendingDelete && (
         <Modal title={t('ai.deleteTitle')} onClose={() => setPendingDeleteId('')} panelClassName="w-[420px]">

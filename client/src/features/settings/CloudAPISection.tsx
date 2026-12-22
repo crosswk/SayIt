@@ -58,6 +58,7 @@ import { inputClass as fieldClass, textareaClass as fieldTextareaClass } from '@
 import { choiceCardClass } from '@/components/ui/choice-card'
 import { iconButtonClass } from '@/components/ui/icon-button'
 import { Select } from '@/components/ui/select'
+import { useDiscardConfirm } from '@/hooks/useDiscardConfirm'
 
 const DOC_URL = 'https://my.feishu.cn/wiki/V4vLw2UfDiWcATkK2dyckhvynzc'
 
@@ -222,6 +223,7 @@ export default function CloudAPISection() {
   const draftPlatform = draftEntry?.platform ?? 'doubao'
   const draftIsDoubao = draftPlatform === 'doubao'
   const draftDirty = draft !== null && JSON.stringify(draft) !== draftBaseline
+  const discard = useDiscardConfirm(draftDirty)
   /**
    * 密钥是不是从同平台上一份带过来的。
    * 用「当前值是否还等于那份的密钥」判断：用户一改成别的，这句提示自己就消失。
@@ -701,8 +703,8 @@ export default function CloudAPISection() {
     return (
       <Modal
         title={draftIsNew ? t('asr.editorNew') : t('asr.editorEdit')}
-        onClose={closeEditor}
-        locked={saving}
+        onClose={() => discard.guard(closeEditor)}
+        locked={saving || discard.confirming}
         showCloseButton
         panelClassName="w-[520px]"
       >
@@ -1047,6 +1049,7 @@ export default function CloudAPISection() {
         )}
 
         {renderEditor()}
+        {discard.dialog}
 
         {pendingDelete && (
           <Modal title={t('asr.deleteTitle')} onClose={() => setPendingDeleteId('')} showCloseButton panelClassName="w-[420px]">

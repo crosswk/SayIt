@@ -136,7 +136,8 @@ export default function TextFormatSection() {
             description={inert ? undefined : t(def.hintKey)}
             control={(
               <Switch
-                checked={opts[def.key]}
+                // 不生效就画成关着 + 禁用，不画成「开着但灰」（和上下文感知、热词注入同一口径）；保存的值不动
+                checked={!inert && opts[def.key]}
                 onChange={() => toggle(def.key)}
                 disabled={inert}
                 labelledBy={labelId}

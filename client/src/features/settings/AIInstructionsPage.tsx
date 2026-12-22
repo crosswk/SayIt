@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { BUILTIN_APP_RULES } from '@/services/personalization/defaults'
 import {
   getAppPromptRules,
@@ -40,6 +40,8 @@ import { useAiEnabled } from '@/hooks/useAiEnabled'
 import { useT } from '@/i18n/useT'
 import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/ui/page-header'
+import { useDiscardConfirm } from '@/hooks/useDiscardConfirm'
+import { clearPresetDraft, getPresetDraft, isPresetDraftDirty, patchPresetDraft, startPresetDraft, subscribePresetDraft } from '@/stores/presetDraft'
 
 export default function AIInstructionsPage() {
   const t = useT()
@@ -48,10 +50,12 @@ export default function AIInstructionsPage() {
   const [promptLanguage, setPromptLanguage] = useState<BuiltinPromptLanguage>('zh-CN')
   const activePreset = useActivePreset()
   const activePresetId = activePreset.id
-  const [editingPreset, setEditingPreset] = useState<PromptPreset | null>(null)
+  // 编辑草稿放在 store 里：切到别的页再回来，写到一半的内容还在（stores/presetDraft.ts）
+  const presetDraft = useSyncExternalStore(subscribePresetDraft, getPresetDraft)
+  const editingPreset = presetDraft?.preset ?? null
+  const editingShortcut = presetDraft?.shortcut ?? ''
+  const discard = useDiscardConfirm(isPresetDraftDirty(presetDraft))
   const [appPromptRules, setAppPromptRules] = useState<AppPromptRule[]>([])
-  // 编辑中的快捷键草稿：保存时才落库（取消不留痕，见 PromptPresetSection 的说明）
-  const [editingShortcut, setEditingShortcut] = useState('')
   const [presetShortcuts, setPresetShortcutsState] = useState<Record<string, string>>({})
 
   useEffect(() => {
@@ -114,8 +118,7 @@ export default function AIInstructionsPage() {
     const nextPresets = await getPromptPresets()
     setPresets(nextPresets)
     setPromptPresetsCache(nextPresets)
-    setEditingPreset(null)
-    setEditingShortcut('')
+    clearPresetDraft()
     // 名称可能已修改，刷新当前预设状态（标题栏/高亮）
     await refreshActivePreset()
   }
@@ -141,24 +144,20 @@ export default function AIInstructionsPage() {
   }
 
   const handleNewPreset = () => {
-    setEditingPreset({
+    startPresetDraft({
       id: Date.now().toString(36),
       name: '',
       systemPrompt: '',
-    })
-    setEditingShortcut('')
+    }, '')
   }
 
-  /** 开始编辑：把该模式已有的快捷键读进草稿 */
+  /** 开始编辑：把该模式已有的快捷键读进草稿。正写着另一份时先问，别悄悄换掉 */
   const handleStartEditing = (preset: PromptPreset) => {
-    setEditingPreset(preset)
-    setEditingShortcut(presetShortcuts[preset.id] || '')
+    if (editingPreset?.id === preset.id) return
+    discard.guard(() => startPresetDraft(preset, presetShortcuts[preset.id] || ''))
   }
 
-  const handleCancelEditing = () => {
-    setEditingPreset(null)
-    setEditingShortcut('')
-  }
+  const handleCancelEditing = () => { clearPresetDraft() }
 
   const handleMovePreset = async (from: number, to: number) => {
     await moveCustomPromptPreset(from, to)
@@ -244,6 +243,7 @@ export default function AIInstructionsPage() {
   return (
     <div className="mx-auto max-w-4xl">
       <PageHeader title={t('nav.aiInstructions')} info={t('aiInstructions.subtitle')} />
+      {discard.dialog}
 
       <div className="space-y-10">
         {/* 第一组不要标题：页标题就叫「AI 整理」，下面再来一个同名的组标题是重复 */}
@@ -276,8 +276,8 @@ export default function AIInstructionsPage() {
                 validateShortcut={validatePresetShortcut}
                 onSelectPreset={handleSelectPreset}
                 onStartEditing={handleStartEditing}
-                onEditingPresetChange={setEditingPreset}
-                onEditingShortcutChange={setEditingShortcut}
+                onEditingPresetChange={(preset) => patchPresetDraft({ preset })}
+                onEditingShortcutChange={(shortcut) => patchPresetDraft({ shortcut })}
                 onCancelEditing={handleCancelEditing}
                 onSavePreset={handleSavePreset}
                 onDeletePreset={handleDeletePreset}

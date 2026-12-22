@@ -121,13 +121,14 @@ export default function WorkModeSection({ value, onChange }: Props) {
             const isActive = value === m.value
             const Icon = m.icon
             return (
+              // flex-col：按钮默认把内容上下居中，窗口窄、说明折行数不同时三张卡的标题就高低不齐
               <button
                 key={m.value}
                 type="button"
                 role="radio"
                 aria-checked={isActive}
                 onClick={() => onChange(m.value)}
-                className={choiceCardClass(isActive, 'relative p-4')}
+                className={choiceCardClass(isActive, 'relative flex flex-col justify-start p-4')}
               >
                 <Icon
                   className={`absolute right-3 top-3 h-5 w-5 transition-colors ${isActive ? 'text-primary' : 'text-muted-foreground'}`}

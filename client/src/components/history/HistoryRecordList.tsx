@@ -303,7 +303,7 @@ function HistoryItem({
             )}
           </div>
 
-          <div className={`flex h-fit shrink-0 self-start gap-0.5 transition-opacity group-hover:opacity-100 ${open ? 'opacity-100' : 'opacity-0'}`}>
+          <div className={`flex h-fit shrink-0 self-start gap-0.5 transition-opacity focus-within:opacity-100 group-hover:opacity-100 ${open ? 'opacity-100' : 'opacity-0'}`}>
             {!isEmpty && (
               <Tooltip content={copied ? t('record.copied') : t('record.copyText')} forceVisible={copied}>
                 <button
@@ -367,6 +367,8 @@ function HistoryItem({
             className="col-span-2 grid grid-cols-subgrid transition-[grid-template-rows] duration-200 ease-out motion-reduce:transition-none"
             style={{ gridTemplateRows: open ? '1fr' : '0fr' }}
             aria-hidden={!open}
+            // 收起时里面的编辑、播放等按钮看不见，也不该能 Tab 到。React 18 不认识 inert，按普通属性传
+            {...(open ? {} : { inert: '' } as Record<string, string>)}
           >
             <div className="col-span-2 grid grid-cols-subgrid overflow-hidden">
               <div className="col-span-2 mt-2 grid grid-cols-subgrid gap-y-2 text-xs">

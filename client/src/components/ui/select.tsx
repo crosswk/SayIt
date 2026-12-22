@@ -89,8 +89,20 @@ const Select = forwardRef<HTMLDivElement, SelectProps>(
       }
 
       if (isOpen) {
+        // Esc 只收起列表。挂在 window 的捕获阶段：要抢在弹窗（Modal 挂在 document 上）前面，
+        // 不然在弹窗里展开下拉再按 Esc，关掉的是整个弹窗。
+        const handleEscape = (event: KeyboardEvent) => {
+          if (event.key !== 'Escape') return
+          event.preventDefault()
+          event.stopPropagation()
+          setIsOpen(false)
+        }
         document.addEventListener('mousedown', handleClickOutside)
-        return () => document.removeEventListener('mousedown', handleClickOutside)
+        window.addEventListener('keydown', handleEscape, true)
+        return () => {
+          document.removeEventListener('mousedown', handleClickOutside)
+          window.removeEventListener('keydown', handleEscape, true)
+        }
       }
     }, [isOpen])
 

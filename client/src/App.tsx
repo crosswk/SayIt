@@ -1,5 +1,5 @@
 ﻿import { useEffect, useState } from 'react'
-import { Routes, Route, Navigate, useNavigate } from 'react-router-dom'
+import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { listen } from '@tauri-apps/api/event'
 import Sidebar from './components/Sidebar'
 import TitleBar from './components/TitleBar'
@@ -22,12 +22,17 @@ import { startWebDavBackupService } from './features/backup/autoWebdavBackup'
 import UpdateDialog from './features/update/UpdateDialog'
 import UpdateNotificationHost from './features/update/UpdateNotificationHost'
 import * as bridge from './services/bridge'
+import { rememberPageBeforeSettings } from './lib/pageBeforeSettings'
 
 export default function App() {
   const [showWelcome, setShowWelcome] = useState(false)
   // 首次挂载时先不渲染主界面，等 onboarding 检查完成再决定，避免"闪一下主页再进向导"
   const [onboardingChecked, setOnboardingChecked] = useState(false)
   const navigate = useNavigate()
+  const { pathname } = useLocation()
+
+  // 设置是盖在主界面上的弹窗，关掉时回到打开它之前的那一页
+  useEffect(() => { rememberPageBeforeSettings(pathname) }, [pathname])
 
   // 初始化 + 清理：必须只在挂载/卸载各执行一次。
   // ⚠️ 依赖数组务必保持为空 []！这里的 cleanup() 会断开 WebSocket，若把会变化的
