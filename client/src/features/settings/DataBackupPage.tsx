@@ -11,6 +11,7 @@ import { useT } from '@/i18n/useT'
 import BackupSection from './BackupSection'
 import WebDavSection from './WebDavSection'
 import { SettingsGroup, SettingsPage, SettingsRow } from './SettingsLayout'
+import { ClearDataRow } from './ClearDataRow'
 
 /** 音频保留的下拉值：'off' 对应 audioRetentionEnabled=false，数字是保留天数（-1 = 永久） */
 type AudioRetentionChoice = 'off' | '7' | '30' | '90' | '-1'
@@ -124,6 +125,7 @@ export default function DataBackupPage() {
             )}
           />
         )}
+        <ClearDataRow />
         <SettingsRow
           titleId="log-retention-label"
           title={t('settings.log.title')}

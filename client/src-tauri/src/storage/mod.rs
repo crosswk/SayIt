@@ -436,6 +436,31 @@ impl Storage {
         db.commit()
     }
 
+    /// 一次清空历史，收藏的留着。统计按删掉的记录扣，和逐条删除同一口径。返回删了几条。
+    pub fn history_clear(&self) -> SqlResult<usize> {
+        let mut db = self.conn();
+        let db = db.transaction()?;
+        let (chars, duration): (i64, f64) = db.query_row(
+            "SELECT COALESCE(SUM(char_count), 0), COALESCE(SUM(duration_sec), 0.0) FROM history_records WHERE favorite = 0",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let removed = db.execute("DELETE FROM history_records WHERE favorite = 0", [])?;
+        self.update_stats_delta(&db, chars, duration, -1);
+        db.commit()?;
+        Ok(removed)
+    }
+
+    /// 收藏的记录各自的录音路径：清空录音时跳过它们。
+    pub fn favorite_audio_paths(&self) -> SqlResult<Vec<String>> {
+        let db = self.conn();
+        let mut stmt = db.prepare(
+            "SELECT audio_file_path FROM history_records WHERE favorite <> 0 AND audio_file_path IS NOT NULL",
+        )?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        rows.collect()
+    }
+
     pub fn history_set_favorite(&self, id: &str, favorite: bool) -> SqlResult<()> {
         self.history_update(id, &serde_json::json!({ "favorite": favorite }))
     }
@@ -930,8 +955,16 @@ mod history_order_tests {
         let stats = storage.get("stats", None);
         assert_eq!(stats["totalChars"], json!(4 + 5));
 
+        // 清空：收藏的留下，统计只剩收藏那条
+        storage.history_update("b", &json!({ "audioFilePath": "C:/audio/b.wav" })).unwrap();
+        storage.history_set_favorite("b", true).unwrap();
+        assert_eq!(storage.favorite_audio_paths().unwrap(), ["C:/audio/b.wav"]);
         let page = storage.history_list(None, false, Some(2), Some(1));
         assert_eq!(page.iter().map(|r| r["id"].as_str().unwrap()).collect::<Vec<_>>(), ["b", "old1"]);
+
+        assert_eq!(storage.history_clear().unwrap(), 3);
+        assert_eq!(ids(&storage), ["b"]);
+        assert_eq!(storage.get("stats", None)["totalChars"], json!(2)); // old1、old2 是整体写入的，当初没计进统计
 
         drop(storage);
         let _ = std::fs::remove_dir_all(&dir);

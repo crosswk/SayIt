@@ -21,7 +21,7 @@ const baselineFile = path.join(here, 'ui-baseline.json')
 
 // Not product UI, or deliberately off-system: the recording overlay (the website copies it 1:1),
 // debug pages, the dev gallery, the welcome guide (brand type), tests.
-const SKIP = /(^|\/)(overlay|update-notification|debug|dev|studio|__tests__)\/|PTTLab|WelcomeGuide|kiro-/
+const SKIP = /(^|\/)(overlay|update-notification|debug|dev|studio|__tests__)\/|PTTLab|WelcomeGuide|components\/welcome\/|kiro-/
 
 const B = '(?<![\\w/\\[-])'
 const E = '(?![\\w\\[.-])'

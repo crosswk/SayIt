@@ -24,6 +24,7 @@ import { useT } from '@/i18n/useT'
 import { IS_MAC } from '@/lib/platform'
 import { getDefault } from '@/services/defaults'
 import { MacPermissionsPanel } from '@/components/MacPermissionsPanel'
+import { useWelcomeAi, WelcomeAiStep } from '@/components/welcome/WelcomeAiStep'
 
 /** 免提的默认键（Windows 右 Alt，mac 右 ⌘） */
 const DEFAULT_HANDS_FREE: string = getDefault<string>('shortcutHandsFree') || 'AltRight'
@@ -154,8 +155,11 @@ interface WelcomeGuideProps {
   onComplete: () => void
 }
 
-/** 向导步骤。mac 多一步「权限」：没有辅助功能授权，热键和插字都用不了。 */
-const STEP_IDS = ['welcome', 'features', ...(IS_MAC ? ['permissions'] : []), 'hotkey', 'try', 'done'] as const
+/**
+ * 向导步骤。mac 多一步「权限」：没有辅助功能授权，热键和插字都用不了。
+ * 「ai」是可选的：填自己的 API Key 才有 AI 整理。放在「试一试」前面，填完当场就能看到整理后的效果。
+ */
+const STEP_IDS = ['welcome', 'features', ...(IS_MAC ? ['permissions'] : []), 'hotkey', 'ai', 'try', 'done'] as const
 type StepId = (typeof STEP_IDS)[number]
 
 export default function WelcomeGuide({ onComplete }: WelcomeGuideProps) {
@@ -336,6 +340,19 @@ export default function WelcomeGuide({ onComplete }: WelcomeGuideProps) {
     }
   }, [stepId])
 
+  const ai = useWelcomeAi()
+  const [leavingAi, setLeavingAi] = useState(false)
+  const handleNext = async () => {
+    if (stepId === 'ai') {
+      if (leavingAi) return
+      setLeavingAi(true)
+      // 存不下来也别把人卡在这一步：之后还能在「AI 服务」里配
+      await ai.leave().catch(() => { })
+      setLeavingAi(false)
+    }
+    setStep(step + 1)
+  }
+
   const canTest = workMode === 'server' && serverOk === true
   const totalSteps = STEP_IDS.length
   const isLast = step === totalSteps - 1
@@ -443,6 +460,10 @@ export default function WelcomeGuide({ onComplete }: WelcomeGuideProps) {
           </div>
         )
 
+      // 配置 AI 整理（可选）
+      case 'ai':
+        return <WelcomeAiStep ai={ai} />
+
       // Step 3: 试一试
       case 'try':
         return (
@@ -539,7 +560,8 @@ export default function WelcomeGuide({ onComplete }: WelcomeGuideProps) {
   }
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-background/95 backdrop-blur-sm">
+    // 从标题栏下面开始盖，引导开着时也能移动、最小化、关闭窗口
+    <div className="fixed inset-x-0 bottom-0 top-10 z-[100] flex items-center justify-center bg-background/95 backdrop-blur-sm">
       <div className="custom-scrollbar w-full max-w-lg max-h-[90vh] overflow-y-auto px-6 py-8">
         {renderStep()}
 
@@ -573,10 +595,11 @@ export default function WelcomeGuide({ onComplete }: WelcomeGuideProps) {
               </button>
             )}
             <button
-              onClick={() => isLast ? onComplete() : setStep(step + 1)}
-              className="flex items-center gap-1.5 rounded-lg bg-primary px-5 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+              onClick={() => { if (isLast) onComplete(); else void handleNext() }}
+              disabled={leavingAi || (stepId === 'ai' && ai.status.state === 'testing')}
+              className="disabled:opacity-50 flex items-center gap-1.5 rounded-lg bg-primary px-5 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
             >
-              {isLast ? t('welcome.start') : t('common.next')}
+              {isLast ? t('welcome.start') : stepId === 'ai' && ai.empty ? t('common.skip') : t('common.next')}
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>

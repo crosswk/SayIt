@@ -495,6 +495,21 @@ export function deleteAudioFile(filePath: string) {
   return invoke('delete_audio_file', { filePath })
 }
 
+export interface RecordingUsage {
+  files: number
+  bytes: number
+}
+
+/** 录音文件一共多少个、占多大 */
+export function recordingUsage() {
+  return invoke<RecordingUsage>('recording_usage')
+}
+
+/** 删掉录音文件；includeText 时历史记录也一起删。收藏的都保留。返回删掉的录音数和大小。 */
+export function clearRecordings(includeText: boolean) {
+  return invoke<RecordingUsage>('clear_recordings', { includeText })
+}
+
 // ─── Diagnostics ───
 
 export function collectSettings() {

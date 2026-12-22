@@ -1,6 +1,7 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
+use std::collections::HashSet;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn audio_dir() -> PathBuf {
     let base = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."));
@@ -146,4 +147,86 @@ pub fn delete_audio_file(file_path: String) -> Result<(), String> {
         fs::remove_file(&path).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+#[derive(Debug, Default, PartialEq, serde::Serialize)]
+pub struct RecordingUsage {
+    files: u64,
+    bytes: u64,
+}
+
+fn recordings_in(dir: &Path) -> Vec<(PathBuf, u64)> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            let meta = entry.metadata().ok()?;
+            (meta.is_file() && crate::path_guard::has_extension(&path, &["wav"])).then_some((path, meta.len()))
+        })
+        .collect()
+}
+
+/// 删掉目录里的录音，文件名在 `keep` 里的跳过。按文件名比而不是整条路径：导入备份会改写路径。
+/// 删不掉的（正在播放、被占用）跳过不报错，不计入结果。
+fn clear_recordings_in(dir: &Path, keep: &[String]) -> RecordingUsage {
+    let name_of = |path: &Path| path.file_name().map(|name| name.to_string_lossy().to_lowercase());
+    let keep: HashSet<String> = keep.iter().filter_map(|path| name_of(Path::new(path))).collect();
+    let mut removed = RecordingUsage::default();
+    for (path, bytes) in recordings_in(dir) {
+        if name_of(&path).is_some_and(|name| keep.contains(&name)) {
+            continue;
+        }
+        if fs::remove_file(&path).is_ok() {
+            removed.files += 1;
+            removed.bytes += bytes;
+        }
+    }
+    removed
+}
+
+/// 录音一共多少个、占多大。async：录音可能有上万个，别占着主线程数。
+#[tauri::command]
+pub async fn recording_usage() -> RecordingUsage {
+    let files = recordings_in(&audio_dir());
+    RecordingUsage { files: files.len() as u64, bytes: files.iter().map(|(_, bytes)| bytes).sum() }
+}
+
+/// 一次清空录音；`include_text` 时历史记录也一起删。收藏的记录和它的录音都留着。
+#[tauri::command]
+pub async fn clear_recordings(
+    include_text: bool,
+    storage: tauri::State<'_, crate::storage::Storage>,
+) -> Result<RecordingUsage, String> {
+    // 先取要留的，取不到就整个不做：宁可没清，也不能把收藏的录音删了
+    let keep = storage.favorite_audio_paths().map_err(|e| e.to_string())?;
+    let records = if include_text { storage.history_clear().map_err(|e| e.to_string())? } else { 0 };
+    let removed = clear_recordings_in(&audio_dir(), &keep);
+    crate::commands::system::write_log_line(&format!(
+        "[INFO] [audio] Cleared recordings: files={} bytes={} records={}",
+        removed.files, removed.bytes, records
+    ));
+    Ok(removed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clearing_keeps_favorites_and_other_files() {
+        let dir = std::env::temp_dir().join(format!("sayit-clear-audio-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        for (name, size) in [("a.wav", 10), ("b.wav", 20), ("Keep.wav", 30), ("notes.txt", 5)] {
+            fs::write(dir.join(name), vec![0u8; size]).unwrap();
+        }
+        // 收藏记录里的路径来自另一台电脑、大小写也不同，仍按文件名认出来
+        let removed = clear_recordings_in(&dir, &[dir.join("keep.wav").to_string_lossy().to_string()]);
+        assert_eq!(removed, RecordingUsage { files: 2, bytes: 30 });
+        assert!(dir.join("Keep.wav").exists());
+        assert!(dir.join("notes.txt").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

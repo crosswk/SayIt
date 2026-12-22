@@ -921,6 +921,8 @@ fn main() {
             commands::audio::read_audio_file,
             commands::audio::audio_file_exists,
             commands::audio::delete_audio_file,
+            commands::audio::recording_usage,
+            commands::audio::clear_recordings,
             // Audio output mute (录音期间静音系统输出，防回采)
             commands::audio_mute::mute_system_output,
             commands::audio_mute::restore_system_output,

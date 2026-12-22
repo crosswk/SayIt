@@ -23,6 +23,8 @@ const store: Record<string, unknown> = {
   directInsertApps: params.has('empty') ? [] : ['Quark.exe', 'Doubao.exe'],
 }
 store.aiEnabled = !params.has('aioff')
+// empty：全新安装，一份 AI 服务都没配
+if (params.has('empty')) { store['cloudAi.profiles'] = []; store['cloudAi.activeProfileId'] = '' }
 store.theme = params.get('theme') || 'light'
 if (params.get('lang')) store['ui.language'] = params.get('lang')
 if (!params.has('welcome')) store.onboardingVersion = '1'
@@ -60,6 +62,8 @@ const MOCK: Record<string, unknown> = {
     devices: [{ kind: 'gpu', name: 'NVIDIA GeForce RTX 4060', memory_mb: 8192, id: 'pci:1', index: 1, is_gpu: true }],
     current_backend: 'vulkan', current_device: 'NVIDIA GeForce RTX 4060', loading_model: null, native_version: '1', process_memory_mb: 400,
   },
+  recording_usage: { files: 128, bytes: 412e6 },
+  clear_recordings: { files: 120, bytes: 380e6 },
   get_models_dir: { current: 'C:/Users/me/AppData/Local/com.sayit.app/models', default_dir: 'C:/Users/me/AppData/Local/com.sayit.app/models', is_custom: false },
 }
 if (params.has('showcase')) applyShowcase(store, MOCK, params.get('lang') || 'zh-CN', params.get('mode'))
