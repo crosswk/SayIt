@@ -106,7 +106,7 @@ export function applyShowcase(store: Record<string, unknown>, mock: Record<strin
   store['localAsr.modelId'] = 'funasr-nano-2512-gguf'
   // 反馈、诊断这些会先读一次运行环境，拿到 null 就直接报「网络错误」，官网演示里很难看
   mock.get_client_runtime_info = {
-    userId: 'demo', userName: 'demo', deviceId: 'demo', hostname: 'demo-pc', clientVersion: '0.2.8',
+    userId: 'demo', userName: 'demo', deviceId: 'demo', hostname: 'demo-pc', clientVersion: '0.2.9',
     platform: 'windows', arch: 'x86_64', osVersion: 'Windows 11', localIp: '127.0.0.1', systemLocale: lang, cpuCores: 8, memoryMb: 16384,
   }
   store.workMode = mode || 'cloud_api'
