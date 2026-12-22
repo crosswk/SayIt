@@ -719,6 +719,11 @@ fn main() {
         .manage(keyboard_hook)
         .manage(context_detector)
         .manage(commands::update_notification::UpdateNotificationState::default())
+        .on_page_load(|webview, payload| {
+            if webview.label() == "main" && matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                commands::native_capture::close_all_for_page_reload();
+            }
+        })
         .setup(move |app| {
             // macOS：登录时要不要启动只由「登录时自动启动」决定，不让系统的「重新登录时重新打开窗口」
             // 把 SayIt 当普通应用不带参数地拉起来（那样主窗口会在登录后弹出来，见 appkit.rs）。
@@ -921,6 +926,11 @@ fn main() {
             commands::audio_mute::restore_system_output,
             commands::audio_mute::get_mic_mute_state,
             commands::audio_mute::list_capture_endpoints,
+            // macOS 原生录音（WKWebView 隐藏时 getUserMedia 会被挂起，见 native_capture.rs）
+            commands::native_capture::native_capture_list_devices,
+            commands::native_capture::native_capture_start,
+            commands::native_capture::native_capture_stop,
+            commands::native_capture::native_capture_ack,
             // Permissions（macOS 的辅助功能 / 麦克风授权状态与引导）
             commands::permissions::get_platform_permissions,
             commands::permissions::request_accessibility_permission,

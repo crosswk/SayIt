@@ -1,5 +1,6 @@
 pub mod audio;
 pub mod audio_mute;
+pub mod native_capture;
 pub mod backup;
 pub mod diagnostics;
 pub mod export;

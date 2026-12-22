@@ -1,5 +1,6 @@
 import * as bridge from '../bridge'
 import { matchRealEndpoint, startCapture, stopCapture, type ActiveMicrophoneInfo } from '../audio'
+import { migrateSelectedMicToNative } from '../nativeCapture'
 import { isVirtualLabel, rememberWorkingMic, resolveMicPlan, type CaptureEndpoint, type MicPlan } from '../micRouting'
 import { getProvider, MID_SESSION_DISCONNECT_ERROR, type TranscriptionProvider, type TranscriptionCallbacks, type FinalResult } from '../transcription'
 import { resolveAiPolicy, serverShouldPolish, type AiConfigSnapshot } from '../transcription/aiPolicy'
@@ -800,7 +801,8 @@ export class RecorderOrchestrator {
       noiseSuppression,
       handsFreeHoldTipShown,
     ] = await Promise.all([
-      getSetting('selectedMic', ''),
+      // macOS：老版本存的 WebKit deviceId 顺手换成 CoreAudio UID（其他平台原样读出）
+      migrateSelectedMicToNative(),
       getSetting('muteSystemAudioWhileRecording', false),
       getSetting('protectClipboard', true),
       getPromptPresets(),
@@ -1501,7 +1503,10 @@ export class RecorderOrchestrator {
         // 也不能挡在用户和结果之间。每种提示每次运行最多一次（serverAiAvailability.ts）。
         const serverAiToast = takeServerAiToast(runId === this.serverAiUnavailableRunId)
         this.serverAiUnavailableRunId = 0
-        if (serverAiToast && this.state === 'idle') {
+        if (this.run.micLost && this.state === 'idle') {
+          this.run.micLost = false
+          this.overlayService.showMicLostNotice()
+        } else if (serverAiToast && this.state === 'idle') {
           this.overlayService.showServerAiNotice(serverAiToast)
         } else if (this.holdTipPending && !this.holdTipShown && this.state === 'idle') {
           // 排在服务器 AI 提示后面：两条同时有时先说那条，这条留到下一次
@@ -1639,6 +1644,7 @@ export class RecorderOrchestrator {
     this.activeFallbackToken = 0
     this.startRecordingLock = true
     this.run.pendingStopWhileStarting = false
+    this.run.micLost = false
     this.timedOutProcessingContext = null
     this.micLevel.resetMuteState()
 
@@ -1900,6 +1906,7 @@ export class RecorderOrchestrator {
           this.micLevel.onFrame(pcmFrame)
         },
         this.settings.noiseSuppression,
+        (reason) => this.handleMicLost(runId, reason),
       )
 
       // 先决定打开哪个麦克风（系统默认被换成虚拟声卡时改用真实麦克风，见 micRouting.ts），
@@ -2092,6 +2099,17 @@ export class RecorderOrchestrator {
 
 
 
+  /** 录音中途麦克风没了：立刻结束，已经录到的照常识别。继续录下去用户就是对着断掉的麦克风说话。 */
+  private handleMicLost(runId: number, reason: string) {
+    if (!this.isRunCurrent(runId)) return
+    addRuntimeEvent('warn', 'recorder', 'Microphone lost during recording; stopping', { runId, reason, state: this.state })
+    if (this.state !== 'recording' && !this.startRecordingLock) return
+    this.run.micLost = true
+    this.handsFreeMode = false
+    if (this.state === 'recording') void this.stopRecording()
+    else this.run.pendingStopWhileStarting = true
+  }
+
   private async stopRecording() {
     if (this.state !== 'recording') {
       addRuntimeEvent('info', 'recorder', 'Ignored stop-recording request', { state: this.state })
@@ -2154,7 +2172,8 @@ export class RecorderOrchestrator {
       addRuntimeEvent('info', 'recorder', 'Recording shorter than 0.5s; canceled provider and discarded audio')
       this.provider.cancel()
       this.finishRun(runId)
-      this.resetToIdle()
+      if (this.run.micLost) this.overlayService.showError(t('recorder.microphoneUnavailable'))
+      this.resetToIdle({ keepOverlay: this.run.micLost })
       if (this.provider.mode === 'server') this.ensureConnection()
       return
     }
@@ -2368,6 +2387,17 @@ export class RecorderOrchestrator {
       return
     }
     this.lastToggleTime = now
+
+    // 还在启动（连服务、开麦克风）时再按一下：和松开按住说话键一样，记下来，建好后立刻停。
+    // 以前这一下当成「再开始一次」被锁挡掉，录音照样开始，连接慢时就是「再按也停不下来」（issue #106）
+    if (this.state === 'idle' && this.startRecordingLock) {
+      if (isHandsFree || !this.handsFreeMode) {
+        this.handsFreeMode = false
+        this.run.pendingStopWhileStarting = true
+        addRuntimeEvent('info', 'ptt', 'toggle -> stop deferred — startRecording in progress', { isHandsFree, intent })
+      }
+      return
+    }
 
     if (this.state === 'idle') {
       if (isHandsFree) {

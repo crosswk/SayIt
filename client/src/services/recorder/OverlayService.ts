@@ -815,6 +815,21 @@ export class OverlayService {
     this.fallbackHideId = setTimeout(() => this.hide(), 4000)
   }
 
+  /** 录音中途麦克风断了、前面说的已经处理完：说明为什么自己停了。 */
+  showMicLostNotice() {
+    this.currentState = 'toast'
+    this.clearMicSourceHint()
+    this.enterTransientState('off', 0)
+    void bridge.presentOverlay({
+      state: 'toast',
+      toastText: t('overlay.toastMicLost'),
+      toastTone: 'warn',
+      ...this.getCommonPayload(),
+    })
+    this.clearFallbackHideTimer()
+    this.fallbackHideId = setTimeout(() => this.hide(), 4000)
+  }
+
   /** 用户主动取消处理后的短提示。 */
   showCanceled() {
     this.currentState = 'toast'

@@ -283,13 +283,13 @@ const MAC_TRANSPORT_VIRTUAL: u32 = u32::from_be_bytes(*b"virt");
 /// 聚合设备（`grup` / `fgrp`）刻意不算：它是用户在「音频 MIDI 设置」里自己把真实设备拼起来的，
 /// 选它多半是有意为之；拿不到类型（0）也不算，理由同 Windows 那条（误判比漏判代价大）。
 #[cfg(any(target_os = "macos", test))]
-fn is_virtual_transport(transport: u32) -> bool {
+pub(crate) fn is_virtual_transport(transport: u32) -> bool {
     transport == MAC_TRANSPORT_VIRTUAL
 }
 
 /// 把四字符码转成可读文字，写进 `enumerator` 方便看日志。拿不到类型时是空串。
 #[cfg(any(target_os = "macos", test))]
-fn fourcc_text(code: u32) -> String {
+pub(crate) fn fourcc_text(code: u32) -> String {
     if code == 0 {
         return String::new();
     }

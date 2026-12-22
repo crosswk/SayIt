@@ -97,6 +97,25 @@ pub fn device_name(id: AudioObjectID) -> Option<String> {
     }
 }
 
+/// 设备的 UID（kAudioDevicePropertyDeviceUID）。和 AudioObjectID 不同，UID 重启、重新插拔后不变，
+/// 适合存进设置；cpal 的 `DeviceId` 用的也是它。
+pub fn device_uid(id: AudioObjectID) -> Option<String> {
+    let addr = address(kAudioDevicePropertyDeviceUID, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain);
+    unsafe {
+        if AudioObjectHasProperty(id, &addr) == 0 {
+            return None;
+        }
+        let mut value: CFStringRef = std::ptr::null();
+        let mut size = std::mem::size_of::<CFStringRef>() as u32;
+        let status = AudioObjectGetPropertyData(id, &addr, 0, std::ptr::null(), &mut size, &mut value as *mut CFStringRef as *mut c_void);
+        if status != 0 {
+            return None;
+        }
+        let owned = CfOwned::from_create(value)?;
+        cfstring_to_string(owned.as_ptr())
+    }
+}
+
 /// 设备挂在哪种连接上（kAudioDevicePropertyTransportType）：内置 `bltn`、USB `usb `、
 /// 蓝牙 `blue`、纯软件驱动 `virt`……拿不到时返回 None。
 pub fn transport_type(id: AudioObjectID) -> Option<u32> {

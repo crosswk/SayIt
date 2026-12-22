@@ -217,6 +217,16 @@ function finalResult(text: string, extra: Record<string, unknown> = {}) {
   }
 }
 
+/** 麦克风中途没了：调用录音流程交给采集层的那个回调。 */
+function loseMicrophone() {
+  const [call] = vi.mocked(startCapture).mock.calls.slice(-1)
+  call[5]!('disconnected')
+}
+
+function lastOverlay() {
+  return vi.mocked(bridge.presentOverlay).mock.calls.slice(-1)[0][0]
+}
+
 let orch: RecorderOrchestrator
 
 async function startedOrchestrator() {
@@ -645,6 +655,59 @@ describe('RecorderOrchestrator 免提与中途断线', () => {
     await flush(60)
     expect(bridge.pasteText).toHaveBeenCalledTimes(1)
     expect(store.history).toHaveLength(1)
+  })
+
+  it('免提：还在建连时再按一次，建好后立刻停，不会停不下来（issue #106）', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+    await startedOrchestrator()
+    let connected: () => void = () => { }
+    provider.connect.mockImplementationOnce((cbs: Record<string, (...args: unknown[]) => void>) => {
+      provider.callbacks = cbs
+      return new Promise<void>((resolve) => { connected = resolve })
+    })
+    emit('hands-free')
+    await flush()
+    expect(orch.getState()).toBe('idle')
+    await vi.advanceTimersByTimeAsync(600)
+    emit('hands-free')
+    await flush()
+    connected()
+    await flush(60)
+    expect(orch.getState()).toBe('idle')
+    expect(provider.connect).toHaveBeenCalledTimes(1)
+
+    // 之后还能正常开始下一次
+    await vi.advanceTimersByTimeAsync(600)
+    emit('hands-free')
+    await flush()
+    expect(orch.getState()).toBe('recording')
+  })
+
+  it('录音中途麦克风断开：立刻结束，前面说的照常识别插入，再说明原因', async () => {
+    await startedOrchestrator()
+    emit('hands-free')
+    await flush()
+    feedAudio(2)
+    loseMicrophone()
+    await flush()
+    expect(orch.getState()).toBe('processing')
+    expect(provider.stop).toHaveBeenCalledTimes(1)
+
+    provider.callbacks!.onFinal(finalResult('断开前说的话'))
+    await flush(60)
+    expect(bridge.pasteText).toHaveBeenCalledTimes(1)
+    expect(lastOverlay()).toMatchObject({ state: 'toast', toastText: 'overlay.toastMicLost' })
+  })
+
+  it('刚开始录麦克风就断了：没有可识别的内容，提示麦克风不可用', async () => {
+    await startedOrchestrator()
+    emit('hands-free')
+    await flush()
+    loseMicrophone()
+    await flush()
+    expect(orch.getState()).toBe('idle')
+    expect(provider.stop).not.toHaveBeenCalled()
+    expect(lastOverlay()).toMatchObject({ state: 'error', errorMessage: 'recorder.microphoneUnavailable' })
   })
 
   it('设置里选的麦克风不在了：改用系统默认照常录音，不判启动失败', async () => {

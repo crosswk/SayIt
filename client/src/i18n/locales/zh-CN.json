@@ -1575,6 +1575,7 @@
   "voiceActions.details": "更多设置",
   "overlay.toastServerAiSwitched": "已改用你配置的 AI 整理",
   "overlay.toastHoldToTalkTip": "按住快捷键说话，松开就结束",
+  "overlay.toastMicLost": "麦克风断开了，前面说的已保留",
   "overlay.toastServerAiUnavailable": "服务器不提供 AI 整理，已插入原文",
   "serverAi.unavailableTitle": "当前服务器不提供 AI 整理",
   "serverAi.unavailableBody": "AI 整理开着，插入的却是识别原文：这台服务器不提供 AI 整理（SayIt 公共服务器 11 月 30 日起停止了这项服务），语音识别照常可用。想继续整理，在「AI 服务」里添加一个自己的模型。",

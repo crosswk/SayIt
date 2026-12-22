@@ -1575,6 +1575,7 @@
   "voiceActions.details": "More settings",
   "overlay.toastServerAiSwitched": "Now using your own AI for cleanup",
   "overlay.toastHoldToTalkTip": "Tip: hold the key to talk, let go to stop",
+  "overlay.toastMicLost": "Mic disconnected. Earlier speech was kept.",
   "overlay.toastServerAiUnavailable": "No AI cleanup on this server; raw text inserted",
   "serverAi.unavailableTitle": "This server doesn't provide AI cleanup",
   "serverAi.unavailableBody": "AI cleanup is on, but the raw transcript is being inserted: this server doesn't provide AI cleanup (SayIt's public server stopped it on November 30). Speech recognition still works. To keep cleaning up text, add your own model under AI providers.",

@@ -9,6 +9,7 @@ import LanguageVariantRow from './LanguageVariantRow'
 import { Tooltip } from '@/components/ui/tooltip'
 import { Select } from '@/components/ui/select'
 import { listMicrophones, normalizeSelectedMicId } from '@/services/audio'
+import { migrateSelectedMicToNative, openNativeLevelMeter, usesNativeCapture } from '@/services/nativeCapture'
 import { resolveMicPlan, type MicPlan } from '@/services/micRouting'
 import { refreshRecorderSettings } from '@/services/recorder'
 import { getPresetShortcuts, getSetting, setSetting } from '@/services/store'
@@ -104,7 +105,8 @@ export default function GeneralSettingsPage() {
     // 存量数据里有 `selectedMic = "default"`（老版本的下拉把 Chromium 的伪设备也列
     // 出来，用户点了它）。伪设备已经不在设备列表里，不折成空串的话下拉找不到选中项、
     // 显示成"没有选择麦克风"。折完写回一次，否则录音那侧读到的仍是旧值。
-    getSetting('selectedMic', '').then(async (raw) => {
+    // macOS：老版本存的是 WebKit 的 deviceId，先换成 CoreAudio UID（见 migrateSelectedMicToNative）
+    migrateSelectedMicToNative().then(async (raw) => {
       if (cancelled) return
       const normalized = normalizeSelectedMicId(raw)
       setSelectedMic(normalized)
@@ -172,10 +174,19 @@ export default function GeneralSettingsPage() {
     try {
       // 跟随系统默认、而默认是虚拟声卡时，测的应该是录音真正会用的那个麦克风
       const testDeviceId = selectedMic || (micPlan?.reason === 'virtual_avoided' ? micPlan.deviceId : '')
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: testDeviceId ? { deviceId: { exact: testDeviceId } } : true })
-      const context = new AudioContext(); const source = context.createMediaStreamSource(stream)
-      const analyser = context.createAnalyser(); analyser.fftSize = 256; analyser.smoothingTimeConstant = 0.7
-      source.connect(analyser); resetWaveform(); drawWaveform(analyser)
+      let analyser: AnalyserNode
+      let close: () => void
+      if (usesNativeCapture()) {
+        // macOS 录音走原生采集，测的也得是这一路
+        ({ analyser, close } = await openNativeLevelMeter(testDeviceId || undefined))
+      } else {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: testDeviceId ? { deviceId: { exact: testDeviceId } } : true })
+        const context = new AudioContext(); const source = context.createMediaStreamSource(stream)
+        analyser = context.createAnalyser(); analyser.fftSize = 256; analyser.smoothingTimeConstant = 0.7
+        source.connect(analyser)
+        close = () => { stream.getTracks().forEach((t) => t.stop()); void context.close() }
+      }
+      resetWaveform(); drawWaveform(analyser)
 
       // 音量检测：每 500ms 采样一次，取 5 秒内的峰值 RMS 判断级别
       const dataArray = new Float32Array(analyser.frequencyBinCount)
@@ -200,12 +211,14 @@ export default function GeneralSettingsPage() {
       setTimeout(() => {
         clearInterval(volumeCheckId)
         cancelAnimationFrame(animRef.current)
-        stream.getTracks().forEach((t) => t.stop()); context.close(); setTesting(false)
+        close(); setTesting(false)
       }, 5000)
     } catch (err) {
-      const msg = err instanceof DOMException && err.name === 'NotFoundError'
+      // 网页采集报的是 DOMException，原生采集报的是带同名 name 的 Error（见 toCaptureError）
+      const errName = err instanceof Error || err instanceof DOMException ? err.name : ''
+      const msg = errName === 'NotFoundError'
         ? t('mic.error.notFound')
-        : err instanceof DOMException && err.name === 'NotAllowedError'
+        : errName === 'NotAllowedError'
           ? t('mic.error.denied')
           : t('mic.error.failed')
       setMicError(msg)

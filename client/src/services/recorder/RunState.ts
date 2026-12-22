@@ -22,6 +22,8 @@ export class RunState {
   processingCancelable = false
   /** PTT up arrived while startRecording was still initializing — stop immediately after setup */
   pendingStopWhileStarting = false
+  /** 录音中途麦克风断了，这次是被动结束的。结束后要告诉用户，否则像是自己停了。 */
+  micLost = false
   finalReceivedAt = 0
   recordedChunks: ArrayBuffer[] = []
   captureReadyPromise: Promise<void> | null = null

@@ -18,6 +18,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { isPseudoInputDevice, realInputEndpoints, stripUsbIds, type MicEndpoint } from './audio'
 import { getSetting, setSetting } from './store'
+import { listNativeInputs, nativeEndpoints, usesNativeCapture } from './nativeCapture'
 
 /** 原生层 list_capture_endpoints 的一项。 */
 export interface CaptureEndpoint {
@@ -136,6 +137,14 @@ export async function listCaptureEndpoints(): Promise<CaptureEndpoint[]> {
 }
 
 async function snapshotWebInputs(): Promise<MicEndpoint[]> {
+  // macOS 录音走原生采集，候选设备也得是原生的（deviceId = CoreAudio UID），名字总是拿得到
+  if (usesNativeCapture()) {
+    try {
+      return nativeEndpoints(await listNativeInputs())
+    } catch {
+      return []
+    }
+  }
   try {
     const list = await navigator.mediaDevices.enumerateDevices()
     return list

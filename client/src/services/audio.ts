@@ -3,8 +3,18 @@
 // fires despite addModule() succeeding.  We detect this and fall back to the
 // deprecated-but-reliable ScriptProcessorNode.
 
-import { IS_MAC } from '@/lib/platform'
 import { addRuntimeEvent } from './debugLog'
+import {
+  listNativeInputs,
+  nativeEndpoints,
+  nativeInputsAsMediaDevices,
+  openNativeCapture,
+  usesNativeCapture,
+  type NativeCaptureHandle,
+  type NativeCaptureInfo,
+  type NativeCaptureStats,
+  type NativeLostReason,
+} from './nativeCapture'
 
 let audioCtx: AudioContext | null = null
 let workletNode: AudioWorkletNode | null = null
@@ -18,6 +28,27 @@ let actualSampleRate = 16000
 let firstPCMFrameLogged = false
 let firstRmsLogged = false
 let usingFallback = false
+/** 本次采集走的是 macOS 原生录音（见 nativeCapture.ts）：开流中或已打开的那一路 */
+let nativeOpening: Promise<NativeCaptureHandle> | null = null
+let nativeInfo: NativeCaptureInfo | null = null
+let nativeStats: NativeCaptureStats | null = null
+/** 录音中途麦克风没了（救不回来的那种）时通知录音流程。 */
+let onCaptureLost: ((reason: string) => void) | null = null
+
+/** 关掉录音这一路原生采集（开流还没返回时等它返回再关）。没有在录时什么都不做。 */
+async function closeNativeCapture(): Promise<NativeCaptureStats | null> {
+  const opening = nativeOpening
+  nativeOpening = null
+  if (!opening) return null
+  try {
+    const handle = await opening
+    return await handle.stop()
+  } catch (error) {
+    // 开流本身失败的那一路由 startNativePath 报错，这里不重复记
+    if (nativeInfo) addRuntimeEvent('warn', 'audio', 'Native capture stop failed', { error: String(error) })
+    return null
+  }
+}
 
 const TARGET_SAMPLE_RATE = 16000
 
@@ -29,8 +60,8 @@ const STARTUP_WINDOW_COUNT = 12 // 前 6 秒
 /** 约 -40 dBFS，和 MicLevelMonitor 的 SILENCE_RMS_THRESHOLD 一致（不能反向 import recorder）。 */
 const STARTUP_SIGNAL_RMS = 0.01
 let captureRequestedAt = 0
-let startupTiming: { gumMs: number | null; graphReadyMs: number | null; firstPcmMs: number | null; firstSignalMs: number | null } = {
-  gumMs: null, graphReadyMs: null, firstPcmMs: null, firstSignalMs: null,
+let startupTiming: { gumMs: number | null; graphReadyMs: number | null; firstPcmMs: number | null; firstNonZeroMs: number | null; firstSignalMs: number | null } = {
+  gumMs: null, graphReadyMs: null, firstPcmMs: null, firstNonZeroMs: null, firstSignalMs: null,
 }
 let startupLevelsDb: number[] = []
 let startupWindowSumSq = 0
@@ -42,7 +73,7 @@ function msSinceCaptureRequested() {
 
 function resetStartupStats() {
   captureRequestedAt = performance.now()
-  startupTiming = { gumMs: null, graphReadyMs: null, firstPcmMs: null, firstSignalMs: null }
+  startupTiming = { gumMs: null, graphReadyMs: null, firstPcmMs: null, firstNonZeroMs: null, firstSignalMs: null }
   startupLevelsDb = []
   startupWindowSumSq = 0
   startupWindowSamples = 0
@@ -51,6 +82,8 @@ function resetStartupStats() {
 function observeStartupPcm(pcm: Int16Array) {
   if (pcm.length === 0) return
   if (startupTiming.firstPcmMs === null) startupTiming.firstPcmMs = msSinceCaptureRequested()
+  // 比 firstPcmMs 晚很多 = 开头那几帧是全 0 的填充，提示音响早了（PR #117 在 WebKit 上见过，原生采集待确认）
+  if (startupTiming.firstNonZeroMs === null && pcm.some((v) => v !== 0)) startupTiming.firstNonZeroMs = msSinceCaptureRequested()
   if (startupLevelsDb.length >= STARTUP_WINDOW_COUNT && startupTiming.firstSignalMs !== null) return
   let frameSumSq = 0
   for (let i = 0; i < pcm.length; i++) {
@@ -73,19 +106,11 @@ function observeStartupPcm(pcm: Int16Array) {
 }
 
 /**
- * 两个平台的采集约束不同（issue #115）。
- *
- * Windows：关回声消除、关自动增益、单声道，降噪看开关。保持原样。
- * macOS：只传设备和「关降噪」，其余交给 WebKit 默认值，与设置页测麦（`audio: true`）一致。
- * 有用户在 MacBook 内置麦克风上遇到按原约束开流后头 4~5 秒音量低 30 dB 左右、之后才恢复，
- * 测麦却正常。这是试探性的改法，代价是 WebKit 默认会打开系统的语音处理（回声消除等），
- * 音色可能不同。有没有效看日志里 Capture stop summary 的 startupLevelsDb 是否还在爬坡。
+ * 网页采集（Windows）的约束：关回声消除、关自动增益、单声道，降噪看开关。
+ * macOS 不走这里，录音用原生采集（见 startNativePath）。
  */
 function buildCaptureConstraints(deviceId: string | undefined, noiseSuppression: boolean): MediaStreamConstraints {
   const device = deviceId ? { deviceId: { exact: deviceId } } : {}
-  if (IS_MAC) {
-    return { audio: { ...device, ...(noiseSuppression ? {} : { noiseSuppression: false }) } }
-  }
   return {
     audio: {
       channelCount: 1,
@@ -218,6 +243,7 @@ if ((import.meta as unknown as Record<string, unknown>).hot) {
   const hot = (import.meta as unknown as Record<string, unknown>).hot as { dispose: (cb: () => void) => void }
   hot.dispose(() => {
     console.log('[audio] HMR dispose: tearing down audio capture')
+    void closeNativeCapture()
     if (workletNode) {
       try { workletNode.port.onmessage = null } catch { /* ignore */ }
       try { workletNode.disconnect() } catch { /* ignore */ }
@@ -347,6 +373,9 @@ async function snapshotInputEndpoints(): Promise<MicEndpoint[]> {
 }
 
 export async function listMicrophones(): Promise<MediaDeviceInfo[]> {
+  // macOS 录音走原生采集，设备列表也得是原生的（id 是 CoreAudio UID），否则选中的设备录音时认不出来
+  if (usesNativeCapture()) return nativeInputsAsMediaDevices(await listNativeInputs())
+
   const audioInputs = (list: MediaDeviceInfo[]) => list.filter((d) => d.kind === 'audioinput')
 
   let devices = audioInputs(await navigator.mediaDevices.enumerateDevices())
@@ -399,6 +428,8 @@ function createAudioContext() {
 }
 
 async function teardownCapture() {
+  if (nativeOpening) nativeStats = await closeNativeCapture()
+
   if (workletNode) {
     try { workletNode.port.onmessage = null } catch { /* ignore */ }
     try { workletNode.disconnect() } catch { /* ignore */ }
@@ -703,12 +734,135 @@ function setupAudioWorkletNode(ctx: AudioContext, src: MediaStreamAudioSourceNod
   return node
 }
 
+/**
+ * macOS：原生采集（issue #106）。输出和下面网页那条路完全一样——16 kHz Int16 PCM 走
+ * onPCMFrame / onAudioData，开头几秒的耗时与电平照样统计——区别只在声音从哪来。
+ *
+ * 降噪开关在这条路上不起作用：原生采集拿的是麦克风原始信号，不经过系统的语音处理
+ * （回声消除、降噪、自动增益）。#115 里开头几秒音量被压低，嫌疑之一就是这套处理在启动时爬坡。
+ */
+async function startNativePath(deviceId: string | undefined, noiseSuppression: boolean): Promise<ActiveMicrophoneInfo> {
+  nativeInfo = null
+  nativeStats = null
+  actualSampleRate = TARGET_SAMPLE_RATE
+  let firstFrameAt = 0
+
+  // 关流期间送到的最后几块（说话的结尾）也要收，所以这里不判断「是否还在录」。
+  // 下一路开始前 startCapture 会先等这一路关完，旧数据不会混进新录音。
+  const handlePcm = (pcm: Int16Array) => {
+    if (pcm.length === 0) return
+    let sumSq = 0
+    let peak = 0
+    for (let i = 0; i < pcm.length; i++) {
+      const v = pcm[i]
+      sumSq += (v / 32768) * (v / 32768)
+      const a = v < 0 ? -v : v
+      if (a > peak) peak = a
+    }
+    const rms = Math.sqrt(sumSq / pcm.length)
+    if (!firstRmsLogged) {
+      firstRmsLogged = true
+      addRuntimeEvent('info', 'audio', 'First RMS received', { rms: Number(rms.toFixed(6)), sampleRate: TARGET_SAMPLE_RATE, source: 'native' })
+    }
+    onVolumeChange?.(rms)
+    if (!firstPCMFrameLogged) {
+      firstPCMFrameLogged = true
+      firstFrameAt = performance.now()
+      addRuntimeEvent('info', 'audio', 'First PCM frame received', {
+        samples: pcm.length,
+        peak,
+        byteLength: pcm.byteLength,
+        sampleRate: TARGET_SAMPLE_RATE,
+        source: 'native',
+      })
+    }
+    observeStartupPcm(pcm)
+    onPCMFrame?.(pcm)
+    onAudioData?.(pcm.buffer as ArrayBuffer)
+  }
+
+  console.log('[audio-diag] native capture starting...', { deviceId: deviceId || 'default' })
+  let reopened = false
+  let attempt = 0
+  const open = () => {
+    const mine = ++attempt
+    return openNativeCapture(
+      deviceId,
+      handlePcm,
+      (message) => addRuntimeEvent('warn', 'audio', 'Native capture stream error', { message }),
+      (reason) => { void handleLost(mine, reason) },
+    )
+  }
+  /**
+   * 这一路没了。设备只是换了采样率（蓝牙耳机切到通话模式就会这样，cpal 会自己把流停掉）时重开一次
+   * 接着录，中间缺的那一小段补不回来；设备真没了、或者重开也不行，就交给录音流程去结束。
+   */
+  const handleLost = async (which: number, reason: NativeLostReason) => {
+    const lost = nativeOpening
+    if (!lost || which !== attempt) return // 已经在关、或者已经换了一路
+    addRuntimeEvent('warn', 'audio', 'Native capture lost', { reason, willReopen: reason === 'invalidated' && !reopened })
+    if (reason === 'invalidated' && !reopened) {
+      reopened = true
+      const reopening = (async () => {
+        // 先关旧的：剩下的音频发完再开新的，顺序不会乱
+        await (await lost).stop().catch(() => null)
+        return open()
+      })()
+      nativeOpening = reopening
+      try {
+        const handle = await reopening
+        if (nativeOpening !== reopening) return
+        nativeInfo = handle.info
+        addRuntimeEvent('info', 'audio', 'Native capture reopened', {
+          deviceUid: handle.info.uid, deviceSampleRate: handle.info.deviceSampleRate, openMs: handle.info.openMs,
+        })
+        return
+      } catch (error) {
+        addRuntimeEvent('warn', 'audio', 'Native capture could not be reopened', { error: String(error) })
+        if (nativeOpening !== reopening) return
+        nativeOpening = null
+      }
+    }
+    onCaptureLost?.(reason)
+  }
+  const opening = open()
+  // 先登记再等：开流期间用户就松键 / 按 Esc 时，stopCapture 要能等到这一路打开再把它关掉
+  nativeOpening = opening
+  let info: NativeCaptureInfo
+  try {
+    info = (await opening).info
+  } catch (error) {
+    if (nativeOpening === opening) nativeOpening = null
+    throw error
+  }
+  nativeInfo = info
+  startupTiming.gumMs = msSinceCaptureRequested()
+  startupTiming.graphReadyMs = startupTiming.gumMs
+  addRuntimeEvent('info', 'audio', 'Microphone capture started', {
+    source: 'native',
+    requestedDeviceId: deviceId || 'default',
+    trackLabel: info.name,
+    deviceUid: info.uid,
+    isSystemDefault: info.isDefault,
+    deviceSampleRate: info.deviceSampleRate,
+    deviceChannels: info.deviceChannels,
+    openMs: info.openMs,
+    // 原生采集不做降噪；记下开关的值，排查音色差异时对照
+    noiseSuppressionSetting: noiseSuppression,
+    firstFrameBeforeOpenReturned: firstFrameAt > 0,
+  })
+  const devices = nativeEndpoints(await listNativeInputs().catch(() => []))
+  return { deviceId: info.uid, groupId: info.uid, label: info.name, devices }
+}
+
 export async function startCapture(
   deviceId: string | undefined,
   onData: (buffer: ArrayBuffer) => void,
   onVolume?: (volume: number) => void,
   onFrame?: (pcm: Int16Array) => void,
   noiseSuppression: boolean = true,
+  /** 录音中途麦克风没了，不会再有数据。目前只有 macOS 原生采集会报。 */
+  onLost?: (reason: string) => void,
 ) {
   // Always tear down previous capture to prevent stale state leaks
   const hadPriorCtx = audioCtx !== null
@@ -733,11 +887,26 @@ export async function startCapture(
   onAudioData = onData
   onVolumeChange = onVolume ?? null
   onPCMFrame = onFrame ?? null
+  onCaptureLost = onLost ?? null
   firstPCMFrameLogged = false
   firstRmsLogged = false
   actualSampleRate = TARGET_SAMPLE_RATE
   usingFallback = false
   resetStartupStats()
+
+  if (usesNativeCapture()) {
+    try {
+      return await startNativePath(deviceId, noiseSuppression)
+    } catch (error) {
+      await teardownCapture()
+      addRuntimeEvent('error', 'audio', 'Failed to start microphone capture', {
+        source: 'native',
+        requestedDeviceId: deviceId || 'default',
+        error: String(error),
+      })
+      throw error
+    }
+  }
 
   const constraints = buildCaptureConstraints(deviceId, noiseSuppression)
 
@@ -869,6 +1038,9 @@ export async function startCapture(
 }
 
 export async function stopCapture() {
+  // 原生采集先关：关的过程中最后几块音频还会送到 onAudioData，必须在下面清回调之前收完
+  const wasNative = nativeOpening !== null || nativeInfo !== null
+  if (nativeOpening) nativeStats = await closeNativeCapture()
   const finalCtxRate = audioCtx?.sampleRate
   console.log('[audio-diag] stopCapture final summary', {
     contextSampleRate: finalCtxRate,
@@ -888,11 +1060,16 @@ export async function stopCapture() {
     startupTiming: { ...startupTiming },
     // 前 6 秒每 500ms 的电平（dBFS，-120 = 全 0）。开头低、后面高 = 开头被压低了
     startupLevelsDb: [...startupLevelsDb],
+    source: wasNative ? 'native' : 'web',
+    ...(wasNative && { native: nativeStats }),
   })
+  nativeInfo = null
+  nativeStats = null
 
   await teardownCapture()
 
   onAudioData = null
   onVolumeChange = null
   onPCMFrame = null
+  onCaptureLost = null
 }
