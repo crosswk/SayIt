@@ -1,8 +1,8 @@
 // 外观设置页面 — 主题 + 悬浮窗样式 + 预览
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { open as shellOpen } from '@tauri-apps/plugin-shell'
-import { AudioLines, CheckCircle2, ExternalLink, Info, Palette } from 'lucide-react'
+import { AudioLines, ExternalLink, Info, Palette } from 'lucide-react'
 import { Tooltip } from '@/components/ui/tooltip'
 import { SettingsGroup, SettingsPage, SettingsRow } from './SettingsLayout'
 import { Switch } from '@/components/ui/switch'
@@ -24,7 +24,9 @@ import {
 import { CustomWaveEditor } from './CustomWaveEditor'
 import { type TranslationKey } from '@/i18n'
 import { useT } from '@/i18n/useT'
-import { choiceCardClass } from '@/components/ui/choice-card'
+import { choiceCardClass, SelectedCheck } from '@/components/ui/choice-card'
+import { CAPTION_FADE_OUT_MS, CAPTION_MAX_WIDTH_PX, CaptionBubble } from '@/overlay/CaptionBubble'
+import { useLingeringCaption } from '@/overlay/smoothCaption'
 import { cn } from '@/lib/utils'
 
 const OVERLAY_OPTIONS: Array<{
@@ -40,12 +42,41 @@ const OVERLAY_OPTIONS: Array<{
 /** 自定义配色连续拖动取色器时，写盘与刷新悬浮窗设置合并到停手之后。 */
 const CUSTOM_WAVE_SAVE_DELAY_MS = 250
 
-// 由长到短排列：从「最完整」往「最克制」读，比反过来更符合挑尺寸的直觉。
 const WIDTH_OPTIONS: Array<{ value: OverlayWidthPreset; labelKey: TranslationKey }> = [
-  { value: 'long', labelKey: 'appearance.width.long' },
-  { value: 'medium', labelKey: 'appearance.width.medium' },
   { value: 'short', labelKey: 'appearance.width.short' },
+  { value: 'medium', labelKey: 'appearance.width.medium' },
+  { value: 'long', labelKey: 'appearance.width.long' },
 ]
+
+/**
+ * 预览里的字幕：先「正在聆听」，再像真实识别那样一阵一阵地来字，说完淡出，循环。
+ * 只负责喂文字，怎么显示全在 CaptionBubble 里，和悬浮窗是同一份。
+ */
+function useCaptionDemo(enabled: boolean, fullText: string): { live: boolean; text: string } {
+  const [state, setState] = useState({ live: false, text: '' })
+  useEffect(() => {
+    if (!enabled) {
+      setState({ live: false, text: '' })
+      return
+    }
+    // 中文按字、英文按词切，每次来一小批；和真实识别的节奏接近
+    const units = fullText.includes(' ') ? fullText.match(/\S+\s*/g) ?? [] : [...fullText]
+    const batch = fullText.includes(' ') ? 3 : 6
+    let timer: ReturnType<typeof setTimeout>
+    const show = (count: number) => {
+      setState({ live: true, text: units.slice(0, count).join('') })
+      timer = count < units.length
+        ? setTimeout(() => show(Math.min(units.length, count + batch)), count === 0 ? 900 : 480)
+        : setTimeout(() => {
+          setState({ live: false, text: '' })
+          timer = setTimeout(() => show(0), 900)
+        }, 2200)
+    }
+    show(0)
+    return () => clearTimeout(timer)
+  }, [enabled, fullText])
+  return state
+}
 
 function OverlayPreview({ theme, customWave, showDuration, barCount, streaming }: {
   theme: OverlayWaveTheme
@@ -58,29 +89,20 @@ function OverlayPreview({ theme, customWave, showDuration, barCount, streaming }
   const palette = useMemo(() => buildWavePalette(barCount, theme, customWave), [barCount, theme, customWave])
   const previewText = t('appearance.streamingPreviewText')
   const barRefs = useRef<Array<HTMLDivElement | null>>([])
-  const [typed, setTyped] = useState('')
-
-  // 流式预览：循环把示例文字一个字一个字打出来，模拟"边说边出字"的动态效果
-  useEffect(() => {
-    if (!streaming) {
-      setTyped('')
-      return
-    }
-    let i = 0
-    let timer: ReturnType<typeof setTimeout>
-    const step = () => {
-      if (i <= previewText.length) {
-        setTyped(previewText.slice(0, i))
-        i += 1
-        timer = setTimeout(step, 130)
-      } else {
-        // 打完停顿一下再从头循环
-        timer = setTimeout(() => { i = 0; step() }, 1600)
-      }
-    }
-    step()
-    return () => clearTimeout(timer)
-  }, [streaming, previewText])
+  const demo = useCaptionDemo(streaming, previewText)
+  const caption = useLingeringCaption(demo.live, demo.text, streaming, CAPTION_FADE_OUT_MS)
+  // 窗口窄时预览区放不下 440 宽的字幕框，按实际宽度收
+  const rootRef = useRef<HTMLDivElement>(null)
+  const [captionMaxWidth, setCaptionMaxWidth] = useState(CAPTION_MAX_WIDTH_PX)
+  useLayoutEffect(() => {
+    const el = rootRef.current
+    if (!el) return
+    const measure = () => setCaptionMaxWidth(Math.min(CAPTION_MAX_WIDTH_PX, Math.max(200, el.clientWidth - 24)))
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
 
   useEffect(() => {
     const heights = new Array(barCount).fill(3)
@@ -114,30 +136,14 @@ function OverlayPreview({ theme, customWave, showDuration, barCount, streaming }
   }, [barCount])
 
   return (
-    <div className="flex flex-col items-center gap-3">
-      {/* 流式实时字幕气泡（开启时显示，带打字动画） */}
-      {streaming && (
-        <div className="relative w-[260px] rounded-xl border border-slate-600 bg-black px-3.5 py-2.5 shadow-[0_6px_16px_rgba(0,0,0,0.35)]">
-          <span className="mb-1 block text-2xs font-medium tracking-[0.18em] text-slate-400">{t('appearance.streamingPreviewLabel')}</span>
-          {/* 内容驱动、底部对齐，和真实悬浮窗一致 */}
-          <div className="flex max-h-[40px] flex-col justify-end overflow-hidden text-left text-sm leading-5 text-slate-100">
-            <div>
-              {typed}
-              <span
-                className="ml-0.5 inline-block h-[1.05em] w-[2px] rounded-full align-middle"
-                style={{ backgroundColor: '#f1f5f9', animation: 'caret-blink 1.1s ease-in-out infinite' }}
-              />
-            </div>
-          </div>
-          {/* 朝下尖角，指向下方录音胶囊 */}
-          <span
-            className="absolute left-1/2 -translate-x-1/2"
-            style={{ bottom: '-7px', width: 0, height: 0, borderLeft: '7px solid transparent', borderRight: '7px solid transparent', borderTop: '7px solid #000' }}
-          />
-        </div>
-      )}
-      {/* 1:1 还原真实悬浮窗样式 */}
-      <div className="flex items-center rounded-full border border-slate-600 bg-black px-4 py-2 shadow-[0_6px_16px_rgba(0,0,0,0.35)]">
+    // 开着字幕时高度固定（两行字幕 + 胶囊）、内容贴底：和悬浮窗一样只往上长，胶囊和下面的设置不会跟着跳
+    <div ref={rootRef} className={cn('flex w-full flex-col items-center justify-end gap-2', streaming && 'h-[124px]')}>
+      {caption.mounted && <CaptionBubble live={demo.live} text={caption.text} maxWidth={captionMaxWidth} />}
+      {/* 颜色、边框、间距和 overlay/Overlay.tsx 的胶囊一致 */}
+      <div
+        className="flex min-h-[38px] items-center rounded-full border px-4 py-2"
+        style={{ background: 'var(--overlay-bg)', borderColor: 'var(--overlay-border)' }}
+      >
         <div className="flex items-center gap-[2px]" style={{ height: '20px' }}>
           {Array.from({ length: barCount }, (_, index) => {
             const color = palette[index]
@@ -318,8 +324,10 @@ export default function AppearancePage() {
                     />
                   ))}
                 </div>
-                <span className="text-sm font-medium">{theme.name}</span>
-                {active && <CheckCircle2 className="ml-auto h-4 w-4 shrink-0 text-success-strong" aria-hidden />}
+                <span className="inline-flex items-center gap-1.5 text-sm font-medium">
+                  {active && <SelectedCheck />}
+                  {theme.name}
+                </span>
               </button>
             )
           })}
@@ -351,8 +359,10 @@ export default function AppearancePage() {
                     // 设置值读回来之前不许有过渡（pitfalls 11），所以 transition 按 animate 开关
                     className={choiceCardClass(active, cn('flex h-8 items-center justify-between gap-2 rounded-lg px-3 text-xs', !animate && 'transition-none'))}
                   >
-                    {/* 选中只靠边框和底色表示；原来的圆点和边框是同一个意思说了两遍 */}
-                    <span>{t(option.labelKey)}</span>
+                    <span className="inline-flex min-w-0 items-center gap-1.5">
+                      {active && <SelectedCheck className="h-3.5 w-3.5" />}
+                      <span className="truncate">{t(option.labelKey)}</span>
+                    </span>
                     <span className="flex shrink-0 gap-0.5">
                       {option.barColors.map((c, i) => (
                         <span key={i} className="h-3 w-1 rounded-sm" style={{ backgroundColor: c }} />

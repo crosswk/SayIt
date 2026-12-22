@@ -542,6 +542,18 @@
   }
 }
 
+/* 实时字幕框出现：从胶囊上方轻轻浮起来。消失走 Overlay.tsx 里的 opacity 过渡 */
+@keyframes overlay-caption-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+.overlay-caption-enter {
+  animation: overlay-caption-enter 180ms ease-out;
+}
+
 /* 流式字幕的文字光标：只改透明度、不缩放不移动，柔和的打字机竖线 */
 @keyframes caret-blink {
 

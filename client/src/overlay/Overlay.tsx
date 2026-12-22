@@ -19,6 +19,8 @@ import {
   type OverlayWaveTheme,
 } from '@/lib/overlayWaveColors'
 import { prefersReducedMotion, usePillMorph } from './pillMorph'
+import { CAPTION_FADE_OUT_MS, CaptionBubble } from './CaptionBubble'
+import { useLingeringCaption } from './smoothCaption'
 
 /**
  * `blank` 什么都不渲染，只在**隐藏窗口之前**用一下。
@@ -447,8 +449,13 @@ export default function Overlay() {
     pillContentKey ?? pillMorphKey,
   )
   const visuallyListening = state === 'listening' && recordingVisualPhase === 'listening'
-  const showStreamingBubble = visuallyListening && (streamingOn || streamingText.trim().length > 0)
-  const hasStreamingText = streamingText.trim().length > 0
+  const captionLive = visuallyListening && (streamingOn || streamingText.trim().length > 0)
+  const { mounted: showStreamingBubble, text: captionSource } = useLingeringCaption(
+    captionLive,
+    streamingText,
+    state === 'thinking' || state === 'toast' || state === 'error',
+    CAPTION_FADE_OUT_MS,
+  )
   const showMicSourceHint = Boolean(
     micSourceMode
     && micSourceLabel.trim()
@@ -904,51 +911,7 @@ export default function Overlay() {
               )}
             </div>
           )}
-          {showStreamingBubble && (
-            <div
-              className="pointer-events-none relative flex max-w-[440px] flex-col rounded-2xl border px-4 py-2.5"
-              style={{
-                background: 'var(--overlay-bg)',
-                color: 'var(--overlay-text)',
-                borderColor: 'var(--overlay-border)',
-              }}
-            >
-              <span
-                className="mb-1 text-[10px] font-medium tracking-[0.18em]"
-                style={{ color: 'var(--overlay-text-muted)' }}
-              >
-                {t('overlay.liveCaption')}
-              </span>
-              {/* 内容驱动尺寸：小默认，随文字增行慢慢变大，超过 3 行才滚动，只显示最新内容 */}
-              <div
-                className="flex max-h-[72px] flex-col justify-end overflow-hidden text-left text-sm leading-6"
-                style={{ color: hasStreamingText ? 'var(--overlay-text)' : 'var(--overlay-text-dim)' }}
-              >
-                <div>
-                  {hasStreamingText ? streamingText : t('overlay.listening')}
-                  {hasStreamingText && (
-                    <span
-                      className="ml-0.5 inline-block h-[1.05em] w-[2px] rounded-full align-middle"
-                      style={{
-                        backgroundColor: 'var(--overlay-text)',
-                        animation: 'caret-blink 1.1s ease-in-out infinite',
-                      }}
-                    />
-                  )}
-                </div>
-              </div>
-              {/* 底部朝下尖角：提示文字来自下方的录音胶囊 */}
-              <span
-                className="absolute left-1/2 h-0 w-0 -translate-x-1/2"
-                style={{
-                  bottom: '-7px',
-                  borderLeft: '7px solid transparent',
-                  borderRight: '7px solid transparent',
-                  borderTop: '7px solid var(--overlay-bg)',
-                }}
-              />
-            </div>
-          )}
+          {showStreamingBubble && <CaptionBubble live={captionLive} text={captionSource} />}
           {/* 胶囊：窗口宽度按波形条数固定，所以这里必须禁止换行 —— 否则文字一多
               （如「剩余 28s」+「请靠近麦克风」同时出现）就会折成两行，把圆角撑破。
               超出时让**波形**让位（见下方 bars 容器的 min-w-0 + overflow-hidden），
