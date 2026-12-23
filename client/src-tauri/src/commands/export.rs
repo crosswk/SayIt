@@ -56,6 +56,20 @@ pub fn save_text_export(payload: TextExportPayload) -> Result<Option<String>, St
     Ok(Some(clean))
 }
 
+/// 把应用自带的分享图存到用户在保存对话框里选的位置。
+#[tauri::command]
+pub fn save_image_export(path: String, image_base64: String) -> Result<(), String> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let path = std::path::PathBuf::from(path);
+    check_export_extension(&path, &["jpg", "jpeg"])?;
+    let bytes = STANDARD.decode(&image_base64).map_err(|e| e.to_string())?;
+    // 扩展名是图片还不够：内容也得真是 JPEG，免得这个命令能写任意文件
+    if !bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return Err("Not a JPEG image".into());
+    }
+    fs::write(&path, bytes).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub fn save_export_bundle(payload: ExportBundlePayload) -> Result<Option<String>, String> {
     let path = std::path::PathBuf::from(&payload.default_path);
@@ -173,4 +187,25 @@ pub async fn save_full_export(
     })
     .await
     .map_err(|e| format!("Export task failed: {}", e))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::{engine::general_purpose::STANDARD, Engine};
+
+    #[test]
+    fn save_image_export_only_writes_jpeg() {
+        let dir = std::env::temp_dir().join(format!("sayit-share-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = |name: &str| dir.join(name).to_string_lossy().to_string();
+        let jpeg = STANDARD.encode([0xFF, 0xD8, 0xFF, 0xE0, 1, 2]);
+
+        assert!(save_image_export(path("a.jpg"), jpeg.clone()).is_ok());
+        assert_eq!(fs::read(dir.join("a.jpg")).unwrap().len(), 6);
+        assert!(save_image_export(path("a.bat"), jpeg).is_err());
+        assert!(save_image_export(path("b.jpg"), STANDARD.encode(b"@echo off")).is_err());
+        assert!(!dir.join("b.jpg").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

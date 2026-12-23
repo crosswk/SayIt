@@ -316,6 +316,10 @@ export function saveTextExport(payload: {
   return invoke<string | null>('save_text_export', { payload })
 }
 
+export function saveImageExport(path: string, imageBase64: string) {
+  return invoke<void>('save_image_export', { path, imageBase64 })
+}
+
 export function saveExportBundle(payload: {
   defaultPath: string
   files: Array<{ name: string; content: string }>
@@ -595,6 +599,12 @@ export function onPTTTimeoutWarning(cb: (data?: unknown) => void) {
 /** 免提键松开（只有单键 / 鼠标键绑定会发，组合键没有）。heldMs = 这次按了多久。 */
 export function onHandsFreeUp(cb: (data: { heldMs?: number; vk?: number; source?: string }) => void) {
   const unlisten = listen<{ heldMs?: number; vk?: number; source?: string }>('hands-free-up', (event) => cb(event.payload ?? {}))
+  return () => { unlisten.then((fn) => fn()) }
+}
+
+/** 语音输入键是 Ctrl + Win 时，按着的过程中又按了别的键（多半是 Ctrl+Win+方向键 切桌面这类系统快捷键）。 */
+export function onHandsFreeInterrupted(cb: (data: { heldMs?: number }) => void) {
+  const unlisten = listen<{ heldMs?: number }>('hands-free-interrupted', (event) => cb(event.payload ?? {}))
   return () => { unlisten.then((fn) => fn()) }
 }
 

@@ -78,7 +78,8 @@ function useCaptionDemo(enabled: boolean, fullText: string): { live: boolean; te
   return state
 }
 
-function OverlayPreview({ theme, customWave, showDuration, barCount, streaming }: {
+/** 「新功能」卡片的字幕演示也用它 */
+export function OverlayPreview({ theme, customWave, showDuration, barCount, streaming }: {
   theme: OverlayWaveTheme
   customWave: CustomWaveColors
   showDuration: boolean

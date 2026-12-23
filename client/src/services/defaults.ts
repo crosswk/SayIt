@@ -176,6 +176,8 @@ export const DEFAULTS: Record<string, unknown> = {
   autoCheckUpdate: true, // 是否检查更新。可选: true | false
   // 已下载待安装的更新包 { version, filePath, sha512 }。Rust 侧退出时会读它做兜底安装。
   pendingUpdate: null,
+  // 看过的最后一张「新功能」卡片的版本号，见 features/whatsNew/whatsNew.ts
+  whatsNewSeenVersion: '',
   historyEnabled: true, // 保存历史记录（文本+录音）。关闭后不再保存新记录，适合共享电脑。可选: true | false
   audioRetentionEnabled: true, // 保留录音文件。可选: true | false
   audioRetentionDays: -1, // 录音保留天数。可选: 7 | 30 | 90 | -1（永久）

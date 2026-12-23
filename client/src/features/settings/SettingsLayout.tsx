@@ -63,6 +63,7 @@ function GroupHeading({ id, icon: Icon, title }: { id: string; icon: LucideIcon;
 /**
  * 一组设置。
  * - `description`：整组共用的一句说明（比如快捷键组的「按 Esc 取消」），放在标题下面。
+ * - `beside`：紧跟标题的一句状态（关于页的「已是最新版本」）。
  * - `action`：标题右侧的小控件（如润色模式的提示词语言）。
  * - `bare`：内容本身已经是卡片列表时不套面板，避免卡片套卡片。
  */
@@ -70,6 +71,7 @@ export function SettingsGroup({
   icon,
   title,
   description,
+  beside,
   action,
   bare = false,
   children,
@@ -78,6 +80,7 @@ export function SettingsGroup({
   /** 不传标题：页面的第一组和页标题说的是同一件事时（「AI 整理」页的第一组），只留那条线 */
   title?: string
   description?: ReactNode
+  beside?: ReactNode
   action?: ReactNode
   bare?: boolean
   children: ReactNode
@@ -87,7 +90,14 @@ export function SettingsGroup({
     <section aria-labelledby={title ? headingId : undefined}>
       {title && icon && (
         <div className="mb-4 flex min-h-7 flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <GroupHeading id={headingId} icon={icon} title={title} />
+          {beside ? (
+            <div className="flex min-w-0 flex-wrap items-center gap-x-3">
+              <GroupHeading id={headingId} icon={icon} title={title} />
+              {beside}
+            </div>
+          ) : (
+            <GroupHeading id={headingId} icon={icon} title={title} />
+          )}
           {action && <div className="min-w-0">{action}</div>}
         </div>
       )}

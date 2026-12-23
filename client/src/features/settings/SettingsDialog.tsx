@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { getPageBeforeSettings } from '@/lib/pageBeforeSettings'
 import { BarChart3, Database, Settings, Stethoscope, Palette, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -43,7 +43,9 @@ function hasLayerAbove(panel: HTMLElement | null): boolean {
 export default function SettingsDialog() {
   const t = useT()
   const navigate = useNavigate()
-  const [activeView, setActiveView] = useState<SettingsView>('general')
+  // 可以指定打开哪一页（「新功能」卡片跳到外观页用）
+  const requestedView = (useLocation().state as { view?: SettingsView } | null)?.view
+  const [activeView, setActiveView] = useState<SettingsView>(requestedView ?? 'general')
 
   // 从哪一页打开的就回哪一页
   const handleClose = () => {

@@ -1,28 +1,41 @@
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { Github, Loader2, CheckCircle } from 'lucide-react'
+import { ChevronRight, CirclePlay, Github, Loader2, RefreshCw } from 'lucide-react'
 import { open as shellOpen } from '@tauri-apps/plugin-shell'
 import { getAutoUpdateState, onAutoUpdateChange, checkForUpdateNow, installPendingUpdate, type AutoUpdateState } from '@/features/update/autoUpdate'
 import { RELEASE_HIGHLIGHTS } from '@/features/update/releaseHighlights'
 import appIcon from '@/assets/icon-128.png'
+import { BrandWordmark } from '@/components/ui/brand-wordmark'
 import { getLocale, t } from '@/i18n'
 import { useT } from '@/i18n/useT'
 import { PageHeader } from '@/components/ui/page-header'
+import { Tooltip } from '@/components/ui/tooltip'
+import { WhatsNewDialog } from '@/features/whatsNew/WhatsNewDialog'
+import { WHATS_NEW, canReplayWhatsNew } from '@/features/whatsNew/whatsNew'
+import { SettingsGroup } from '@/features/settings/SettingsLayout'
 
 const currentVersion = __APP_VERSION__
 
 const REPO_URL = 'https://github.com/crosswk/SayIt'
 const RELEASES_URL = `${REPO_URL}/releases`
 
-function formatTimestamp(value: number | null | undefined) {
-  if (!value) return t('about.neverChecked')
-  // 时间格式跟界面语言：中文界面用 zh-CN 的写法，英文界面用 en-US 的。
-  return new Date(value).toLocaleString(getLocale(), { hour12: false })
+// 三个按钮同宽，上下对成一列；定宽还为了检查、下载、安装几种状态切换时不跳。英文「Check for updates」长，单独一档。
+const actionWidth = (locale: string) => (locale === 'en' ? 'w-32 shrink-0' : 'w-[5.5rem] shrink-0')
+
+function formatLastChecked(value: number) {
+  // 当天只写「今天 几点几分」，不是今天才带日期。时间格式跟界面语言走。
+  const date = new Date(value)
+  const time = date.toLocaleTimeString(getLocale(), { hour: '2-digit', minute: '2-digit', hour12: false })
+  if (date.toDateString() === new Date().toDateString()) return t('about.lastCheckedToday', { time })
+  return t('about.lastChecked', { time: `${date.toLocaleDateString(getLocale())} ${time}` })
 }
 
 export default function About() {
   const t = useT()
+  const actionClass = actionWidth(getLocale())
   const [state, setState] = useState<AutoUpdateState>(getAutoUpdateState)
+  const [replaying, setReplaying] = useState(false)
+  const canReplay = canReplayWhatsNew(WHATS_NEW, currentVersion)
 
   useEffect(() => {
     return onAutoUpdateChange(setState)
@@ -52,119 +65,125 @@ export default function About() {
     return t('about.upToDate')
   })()
 
+  const updateAction = (() => {
+    if (installing) {
+      return (
+        <Button size="xs" className={actionClass} disabled>
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          {t('about.installingShort')}
+        </Button>
+      )
+    }
+    // 点了就直接装，不再叠一层确认框：用户是被侧栏那枚变绿的图标引到这一页、
+    // 看完状态说明之后才按下这个按钮的，「立即安装」四个字本身就是确认。
+    // about.readyHint 已经说过"不装的话关闭应用时也会自动完成"。
+    if (ready) {
+      return (
+        <Button size="xs" className={actionClass} onClick={() => void installPendingUpdate()}>
+          {t('about.installNow')}
+        </Button>
+      )
+    }
+    // 没有单独的「下载更新」按钮：发现新版就自动下载，下载失败时按「检查更新」会重来一遍。
+    if (downloading) {
+      return (
+        <Button size="xs" className={actionClass} disabled>
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          {t('about.downloadingShort')}
+        </Button>
+      )
+    }
+    return (
+      <Button variant="outline" size="xs" className={actionClass} onClick={() => void checkForUpdateNow()} disabled={checking}>
+        {checking ? t('about.checkingShort') : t('about.checkUpdate')}
+      </Button>
+    )
+  })()
+
+  const hasNotes = RELEASE_HIGHLIGHTS.version === currentVersion && RELEASE_HIGHLIGHTS.items.length > 0
+  // 状态和上次检查时间合成一行。有事发生（检查中、下载中、等着装）时只说那件事，不带检查时间。
+  const busy = checking || downloading || installing || ready
+  const statusLine = [updateStatusText, !busy && checkedAt ? formatLastChecked(checkedAt) : null]
+    .filter(Boolean)
+    .join(' · ') || t('about.neverChecked')
+
   return (
     <div className="mx-auto max-w-4xl">
       <PageHeader title={t('about.title')} />
 
-      {/* 不套卡片：品牌、更新、本次更新三段，用分割线隔开（和设置页同一种画法） */}
-      <div>
-        <div>
-          {/* 品牌 */}
-          <div className="flex items-center gap-4">
-            <img src={appIcon} alt="SayIt" className="h-16 w-16 rounded-xl" />
-            <div>
-              <h2 className="text-2xl font-semibold tracking-tight" style={{ fontFamily: "'Nunito', sans-serif", fontWeight: 800 }}>
-                SayIt
-              </h2>
-              <p className="text-sm text-muted-foreground">{t('about.tagline')}</p>
-              <p className="mt-0.5 text-xs text-faint">by Liu Qianglong & Claude</p>
-              <div className="mt-1.5 flex items-center gap-2">
-                {/* 版本号做成和右边 GitHub 图标同一种药丸按钮：点开 releases 页，
-                    想看历史版本或某一版改了什么的人第一反应就是点这里的版本号。 */}
-                <button
-                  type="button"
-                  onClick={() => void shellOpen(RELEASES_URL)}
-                  className="flex h-6 items-center rounded-full bg-panel px-2.5 text-xs text-muted-foreground transition-colors hover:bg-foreground/15 hover:text-foreground"
-                  title={t('about.viewReleases')}
-                  aria-label={t('about.viewReleases')}
-                >
-                  v{currentVersion}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void shellOpen(REPO_URL)}
-                  className="flex h-6 w-6 items-center justify-center rounded-full bg-panel text-muted-foreground transition-colors hover:bg-foreground/15 hover:text-foreground"
-                  title="GitHub"
-                  aria-label="GitHub"
-                >
-                  <Github className="h-3.5 w-3.5" aria-hidden />
-                </button>
-              </div>
-            </div>
+      {/* 顶部只介绍 SayIt，更新的事（状态、按钮、内容）都归到下面那一块（用户 2026-12-23 在三种排法里选的）。
+          右侧三个按钮同宽，GitHub 正好在更新按钮正上方，右边缘和框对齐。 */}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+        <img src={appIcon} alt="SayIt" className="h-[60px] w-[60px] shrink-0" draggable={false} />
+        <div className="min-w-52 flex-1">
+          <div className="flex items-center gap-2.5">
+            <h2 className="flex h-6 items-center text-2xl">
+              <BrandWordmark />
+            </h2>
+            <span className="text-note tabular-nums text-muted-foreground">v{currentVersion}</span>
           </div>
+          <p className="mt-1 text-sm">{t('about.tagline')}</p>
+          <p className="mt-0.5 text-xs text-muted-foreground">by Liu Qianglong & Claude</p>
+        </div>
+        <Tooltip content={t('about.starHint')}>
+          <Button variant="outline" size="xs" className={actionClass} onClick={() => void shellOpen(REPO_URL)}>
+            <Github className="h-3.5 w-3.5" aria-hidden />
+            GitHub
+          </Button>
+        </Tooltip>
+      </div>
 
-          {/* 更新。「软件更新」「本次更新」各装进一个细框，和设置页的分组同一种（2026-12-21） */}
-          <div className="mt-6 rounded-xl border border-divider px-5 py-4">
-            {/* 标题和状态放在左列、按钮在右，和设置页的行一个结构。原来标题单独占一行、按钮在下一行靠右，
-                状态还没回来时中间空一大块（2026-12 排查时发现） */}
-            <div className="flex items-center justify-between gap-4">
-              <div className="min-w-0 space-y-0.5">
-                <h3 className="text-sm font-semibold">{t('about.updateSection')}</h3>
-                {updateStatusText && (
-                  <p className={`text-xs ${hasUpdate || ready ? 'text-primary font-medium' : 'text-muted-foreground'}`}>
-                    {updateStatusText}
-                  </p>
-                )}
-                {error && (
-                  <p className="text-xs text-destructive-strong">{error}</p>
-                )}
-                {/* 待安装时补一句"不装也会装上"：用户在这一页才有机会知道退出兜底那条路 */}
-                {ready && (
-                  <p className="text-xs text-faint">{t('about.readyHint')}</p>
-                )}
-                {checkedAt && (
-                  <p className="text-xs text-faint">{t('about.lastChecked', { time: formatTimestamp(checkedAt) })}</p>
-                )}
-              </div>
-              <div className="flex items-center gap-2">
-                {/* 点了就直接装，不再叠一层确认框：用户是被侧栏那枚变绿的图标引到这一页、
-                    看完状态说明之后才按下这个按钮的，「立即安装」四个字本身就是确认。
-                    上方 about.readyHint 已经说过"不装的话关闭应用时也会自动完成"。 */}
-                {ready && (
-                  <Button onClick={() => void installPendingUpdate()}>
-                    <CheckCircle className="mr-1.5 h-3.5 w-3.5" aria-hidden />
-                    {t('about.installNow')}
-                  </Button>
-                )}
-                {/* 下载中。没有单独的「下载更新」按钮了：发现新版就自动下载，
-                    下载失败时按「检查更新」会重来一遍。 */}
-                {downloading && (
-                  <Button disabled>
-                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                    {t('about.downloadingShort')}
-                  </Button>
-                )}
-                {installing && (
-                  <Button disabled>
-                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                    {t('about.installingShort')}
-                  </Button>
-                )}
-                {!downloading && !installing && !ready && (
-                  <Button variant="outline" onClick={() => void checkForUpdateNow()} disabled={checking}>
-                    {checking ? t('about.checkingShort') : t('about.checkUpdate')}
-                  </Button>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* 本次更新 */}
-          {RELEASE_HIGHLIGHTS.version === currentVersion && RELEASE_HIGHLIGHTS.items.length > 0 && (
-            <div className="mt-4 rounded-xl border border-divider px-5 py-4">
-              <h3 className="mb-3 text-sm font-semibold">{t('about.releaseNotes', { version: RELEASE_HIGHLIGHTS.version })}</h3>
-              <ul className="space-y-1.5">
-                {RELEASE_HIGHLIGHTS.items.map((item, index) => (
-                  <li key={index} className="flex gap-2 text-xs leading-relaxed text-muted-foreground">
-                    <span className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-faint" />
-                    <span>{item}</span>
-                  </li>
-                ))}
-              </ul>
+      <div className="mt-10">
+        <SettingsGroup
+          icon={RefreshCw}
+          title={t('about.updateSection')}
+          beside={(
+            <span className={`text-note tabular-nums ${hasUpdate || ready ? 'text-primary' : 'text-muted-foreground'}`}>
+              {statusLine}
+            </span>
+          )}
+          action={(
+            <div className="flex items-center gap-2">
+              <Button variant="outline" size="xs" className={actionClass} onClick={() => void shellOpen(RELEASES_URL)}>
+                {t('about.allReleases')}
+              </Button>
+              {updateAction}
             </div>
           )}
-        </div>
+          // 待安装时补一句"不装也会装上"：用户在这一页才有机会知道退出兜底那条路
+          description={(error || ready) ? (
+            <>
+              {error && <span className="block text-destructive-strong">{error}</span>}
+              {ready && <span className="block">{t('about.readyHint')}</span>}
+            </>
+          ) : undefined}
+          bare={!hasNotes && !canReplay}
+        >
+          {/* 更新时弹过的「新功能」卡片，从这里再点开。整行可点，不再往标题右侧加第三个按钮 */}
+          {canReplay && WHATS_NEW && (
+            <button
+              type="button"
+              onClick={() => setReplaying(true)}
+              className="group -mx-2 my-1.5 flex w-[calc(100%+1rem)] items-center gap-2.5 rounded-lg px-2 py-2 text-left text-sm outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <CirclePlay className="h-4 w-4 shrink-0" aria-hidden />
+              <span className="min-w-0 flex-1">{t('whatsNew.replay', { version: WHATS_NEW.version })}</span>
+              <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground group-hover:text-foreground" aria-hidden />
+            </button>
+          )}
+          {hasNotes && (
+            <ul className={`space-y-2 py-3.5 ${canReplay ? 'border-t border-divider' : ''}`}>
+              {RELEASE_HIGHLIGHTS.items.map((item, index) => (
+                <li key={index} className="flex gap-2.5 text-sm text-foreground/75">
+                  <span className="mt-2 h-1 w-1 shrink-0 rounded-full bg-faint" />
+                  <span>{item}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </SettingsGroup>
       </div>
+      {replaying && WHATS_NEW && <WhatsNewDialog card={WHATS_NEW} onClose={() => setReplaying(false)} />}
     </div>
   )
 }

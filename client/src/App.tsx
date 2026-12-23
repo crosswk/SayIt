@@ -13,7 +13,7 @@ import AIServicePage from './features/settings/AIServicePage'
 import AIInstructionsPage from './features/settings/AIInstructionsPage'
 import About from './pages/About'
 import { initRecorder, cleanup, refreshRecorderSettings } from './services/recorder'
-import { enableRecommendedRulesForNewUser } from './services/personalization/store'
+import { applyDefaultAppRules } from './services/personalization/store'
 import { initTheme } from './stores/theme'
 import { initAiEnabled } from './stores/aiEnabled'
 import { initActivePreset } from './stores/activePreset'
@@ -22,6 +22,7 @@ import { startUpdateService } from './features/update/autoUpdate'
 import { startWebDavBackupService } from './features/backup/autoWebdavBackup'
 import UpdateDialog from './features/update/UpdateDialog'
 import UpdateNotificationHost from './features/update/UpdateNotificationHost'
+import WhatsNewHost from './features/whatsNew/WhatsNewDialog'
 import * as bridge from './services/bridge'
 import { rememberPageBeforeSettings } from './lib/pageBeforeSettings'
 
@@ -44,6 +45,8 @@ export default function App() {
     void initAiEnabled()
     void initActivePreset()
     initRecorder()
+    // 只有第一次会写入；录音器可能已经按旧规则启动了，写完让它重读一遍
+    void applyDefaultAppRules().then((changed) => { if (changed) void refreshRecorderSettings() }).catch(() => { })
     void startUpdateService()
     void startWebDavBackupService()
 
@@ -80,12 +83,7 @@ export default function App() {
 
   const handleWelcomeComplete = () => {
     setShowWelcome(false)
-    void getSetting('onboardingVersion', '').then(async (previous) => {
-      await setSetting('onboardingVersion', __APP_VERSION__)
-      if (previous) return
-      await enableRecommendedRulesForNewUser()
-      await refreshRecorderSettings()
-    })
+    void setSetting('onboardingVersion', __APP_VERSION__)
     // 向导完成后通知 Rust 端重新加载快捷键配置
     bridge.notifyShortcutsChanged()
   }
@@ -117,6 +115,7 @@ export default function App() {
       </div>
       {showWelcome && <WelcomeGuide onComplete={handleWelcomeComplete} />}
       <UpdateDialog />
+      {!showWelcome && <WhatsNewHost />}
       <UpdateNotificationHost enabled={!showWelcome} />
     </div>
   )

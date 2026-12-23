@@ -759,81 +759,143 @@
 }
 
 .preset-icon[data-tone="blue"] {
-  --preset-icon-bg: hsl(214 80% 95.5%);
-  --preset-icon-fg: hsl(214 85% 46%);
+  --preset-icon-bg: hsl(212 60% 96.5%);
+  --preset-icon-fg: hsl(212 62% 53%);
 }
 
 .dark .preset-icon[data-tone="blue"] {
-  --preset-icon-bg: hsl(214 36% 19%);
-  --preset-icon-fg: hsl(214 68% 70%);
+  --preset-icon-bg: hsl(212 24% 19%);
+  --preset-icon-fg: hsl(212 46% 69%);
 }
 
 .preset-icon[data-tone="violet"] {
-  --preset-icon-bg: hsl(258 62% 95.5%);
-  --preset-icon-fg: hsl(258 62% 56%);
+  --preset-icon-bg: hsl(256 46% 96.5%);
+  --preset-icon-fg: hsl(256 46% 62%);
 }
 
 .dark .preset-icon[data-tone="violet"] {
-  --preset-icon-bg: hsl(258 26% 19%);
-  --preset-icon-fg: hsl(258 50% 70%);
+  --preset-icon-bg: hsl(256 17% 19%);
+  --preset-icon-fg: hsl(256 34% 69%);
 }
 
 .preset-icon[data-tone="teal"] {
-  --preset-icon-bg: hsl(178 70% 95.5%);
-  --preset-icon-fg: hsl(178 70% 33%);
+  --preset-icon-bg: hsl(176 44% 96.5%);
+  --preset-icon-fg: hsl(176 44% 40%);
 }
 
 .dark .preset-icon[data-tone="teal"] {
-  --preset-icon-bg: hsl(178 29% 19%);
-  --preset-icon-fg: hsl(178 56% 70%);
+  --preset-icon-bg: hsl(176 17% 19%);
+  --preset-icon-fg: hsl(176 33% 69%);
 }
 
 .preset-icon[data-tone="green"] {
-  --preset-icon-bg: hsl(148 55% 95.5%);
-  --preset-icon-fg: hsl(148 55% 36%);
+  --preset-icon-bg: hsl(148 36% 96.5%);
+  --preset-icon-fg: hsl(148 36% 44%);
 }
 
 .dark .preset-icon[data-tone="green"] {
-  --preset-icon-bg: hsl(148 23% 19%);
-  --preset-icon-fg: hsl(148 44% 70%);
+  --preset-icon-bg: hsl(148 14% 19%);
+  --preset-icon-fg: hsl(148 27% 69%);
 }
 
 .preset-icon[data-tone="amber"] {
-  --preset-icon-bg: hsl(36 80% 95.5%);
-  --preset-icon-fg: hsl(36 88% 41%);
+  --preset-icon-bg: hsl(37 60% 96.5%);
+  --preset-icon-fg: hsl(37 62% 48%);
 }
 
 .dark .preset-icon[data-tone="amber"] {
-  --preset-icon-bg: hsl(36 37% 19%);
-  --preset-icon-fg: hsl(36 70% 70%);
+  --preset-icon-bg: hsl(37 24% 19%);
+  --preset-icon-fg: hsl(37 46% 69%);
 }
 
 .preset-icon[data-tone="orange"] {
-  --preset-icon-bg: hsl(18 80% 95.5%);
-  --preset-icon-fg: hsl(18 80% 50%);
+  --preset-icon-bg: hsl(19 60% 96.5%);
+  --preset-icon-fg: hsl(19 60% 57%);
 }
 
 .dark .preset-icon[data-tone="orange"] {
-  --preset-icon-bg: hsl(18 34% 19%);
-  --preset-icon-fg: hsl(18 64% 70%);
+  --preset-icon-bg: hsl(19 23% 19%);
+  --preset-icon-fg: hsl(19 45% 69%);
 }
 
 .preset-icon[data-tone="pink"] {
-  --preset-icon-bg: hsl(338 66% 95.5%);
-  --preset-icon-fg: hsl(338 66% 51%);
+  --preset-icon-bg: hsl(338 48% 96.5%);
+  --preset-icon-fg: hsl(338 48% 60%);
 }
 
 .dark .preset-icon[data-tone="pink"] {
-  --preset-icon-bg: hsl(338 28% 19%);
-  --preset-icon-fg: hsl(338 53% 70%);
+  --preset-icon-bg: hsl(338 18% 19%);
+  --preset-icon-fg: hsl(338 36% 69%);
 }
 
 .preset-icon[data-tone="slate"] {
-  --preset-icon-bg: hsl(215 20% 94.5%);
-  --preset-icon-fg: hsl(215 20% 40%);
+  --preset-icon-bg: hsl(215 15% 96.5%);
+  --preset-icon-fg: hsl(215 15% 47%);
 }
 
 .dark .preset-icon[data-tone="slate"] {
-  --preset-icon-bg: hsl(215 8% 19%);
-  --preset-icon-fg: hsl(215 16% 70%);
+  --preset-icon-bg: hsl(215 6% 19%);
+  --preset-icon-fg: hsl(215 11% 69%);
+}
+
+/* 「新功能」卡片里的演示（features/whatsNew） */
+@keyframes whats-new-pan {
+  0%,
+  18% {
+    transform: translateY(0);
+  }
+
+  82%,
+  100% {
+    transform: translateY(-58%);
+  }
+}
+
+.whats-new-swap {
+  animation: fade-in 260ms ease-out both;
+}
+
+.whats-new-pan {
+  animation: whats-new-pan 9s ease-in-out infinite alternate;
+}
+
+@keyframes whats-new-pan-long {
+  0%,
+  6% {
+    transform: translateY(0);
+  }
+
+  94%,
+  100% {
+    transform: translateY(calc(-100% + 256px));
+  }
+}
+
+.whats-new-pan-long {
+  animation: whats-new-pan-long 18s ease-in-out infinite alternate;
+}
+
+@keyframes whats-new-tap {
+  from {
+    opacity: 1;
+    transform: scale(0.3);
+  }
+
+  to {
+    opacity: 0;
+    transform: scale(1.4);
+  }
+}
+
+.whats-new-tap {
+  animation: whats-new-tap 450ms ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .whats-new-swap,
+  .whats-new-tap,
+  .whats-new-pan-long,
+  .whats-new-pan {
+    animation: none;
+  }
 }
