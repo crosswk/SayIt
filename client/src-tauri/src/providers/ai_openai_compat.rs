@@ -43,8 +43,9 @@ fn disable_thinking_overrides() -> serde_json::Value {
 ///   2. OpenAI 官方与 Azure OpenAI **显式排除**。它们对未知顶层参数直接回 400
 ///      （`Unrecognized request argument supplied`），而且连自家 `reasoning_effort` 的合法
 ///      取值都依模型而异（老 GPT-5 认 `minimal`，新的只认 `none`，非推理模型两个都不认），
-///      猜不准。这两家真需要控制思考强度时走用户自定义参数，不由我们替它猜。
-///   3. 其余一切端点（自定义 OpenAI 兼容、聚合网关、豆包、Groq…）发通吃集合。
+///      猜不准。唯一的例外是模型名以 `gpt-6` 开头的：官方文档写明 GPT-6 系认 `none`，
+///      而不发参数就是 `medium`，口述一句话也要先推理一轮。其余模型一个字段都不发。
+///   3. 其余一切端点（自定义 OpenAI 兼容、聚合网关、豆包…）发通吃集合。
 ///      这一档才是这个函数存在的理由：在此之前它们一个字段都不发，用户接一个默认思考的
 ///      模型，我们没有任何手段让它别想 —— 语音输入场景下那几秒延迟是纯亏损。
 fn thinking_overrides(config: &AiProviderConfig) -> Option<serde_json::Value> {
@@ -76,8 +77,25 @@ fn thinking_overrides(config: &AiProviderConfig) -> Option<serde_json::Value> {
         return Some(serde_json::json!({ "thinking": { "type": "disabled" } }));
     }
 
+    // Groq 对不认识的字段一律 400（`property 'enable_thinking' is unsupported`），通吃集合
+    // 必然先被拒一次，降级成什么都不发。2026-12 实测：gpt-oss 不带参数是 medium，一句短口述
+    // 花 134 个推理 token；它只认 low/medium/high（发 none 也是 400），low 只花 19 个。
+    // 其余模型（qwen/qwen3.8-27b 等）不带参数本来就不思考。
+    if config.provider == "groq" || is_groq_api_url(&config.api_url) {
+        return config
+            .model
+            .to_ascii_lowercase()
+            .contains("gpt-oss")
+            .then(|| serde_json::json!({ "reasoning_effort": "low" }));
+    }
+
     if is_strict_openai_host(&config.api_url) {
-        return None;
+        return config
+            .model
+            .trim()
+            .to_ascii_lowercase()
+            .starts_with("gpt-6")
+            .then(|| serde_json::json!({ "reasoning_effort": "none" }));
     }
 
     Some(disable_thinking_overrides())
@@ -91,6 +109,10 @@ pub(super) fn host_of(api_url: &str) -> Option<String> {
 
 fn is_zhipu_api_url(api_url: &str) -> bool {
     host_of(api_url).is_some_and(|host| host == "open.bigmodel.cn")
+}
+
+fn is_groq_api_url(api_url: &str) -> bool {
+    host_of(api_url).is_some_and(|host| host == "api.groq.com")
 }
 
 fn is_deepseek_api_url(api_url: &str) -> bool {
@@ -1194,10 +1216,49 @@ mod tests {
             "https://my-resource.cognitiveservices.azure.com/openai/v1",
         ] {
             assert!(is_strict_openai_host(url), "{} should be strict", url);
+            for model in ["gpt-5", "gpt-4o-mini"] {
+                assert!(
+                    thinking_overrides(&config("openai_compat", url, model)).is_none(),
+                    "{} {} should not receive thinking params",
+                    url,
+                    model
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn openai_gpt6_models_get_reasoning_effort_none_only() {
+        // GPT-6 系不带参数是 medium；文档写明认 none。只发这一个字段，别的仍然不发。
+        for model in ["gpt-6-luna", "GPT-6.2-Sol", " gpt-6.1-terra "] {
+            let overrides = thinking_overrides(&config("openai_compat", "https://api.openai.com/v1", model))
+                .unwrap_or_else(|| panic!("{} should get reasoning_effort", model));
+            assert_eq!(keys(&overrides), vec!["reasoning_effort"]);
+            assert_eq!(overrides["reasoning_effort"], serde_json::json!("none"));
+        }
+        // 同名模型挂在别的网关上不受影响，照旧发通吃集合
+        let gateway = thinking_overrides(&config("openai_compat", "https://my-gateway.example.com/v1", "gpt-6-luna"))
+            .expect("gateway gets catch-all set");
+        assert_eq!(keys(&gateway).len(), 4);
+    }
+
+    #[test]
+    fn groq_gets_low_effort_for_gpt_oss_and_nothing_otherwise() {
+        // Groq 不认 enable_thinking，通吃集合必然 400；gpt-oss 又不认 none。
+        for (provider, url) in [
+            ("groq", "https://api.groq.com/openai/v1"),
+            ("openai_compat", "https://api.groq.com/openai/v1"),
+        ] {
+            for model in ["openai/gpt-oss-20b", "openai/gpt-oss-120b"] {
+                let overrides = thinking_overrides(&config(provider, url, model))
+                    .unwrap_or_else(|| panic!("{} {} should get low effort", provider, model));
+                assert_eq!(keys(&overrides), vec!["reasoning_effort"]);
+                assert_eq!(overrides["reasoning_effort"], serde_json::json!("low"));
+            }
             assert!(
-                thinking_overrides(&config("openai_compat", url, "gpt-5")).is_none(),
-                "{} should not receive thinking params",
-                url
+                thinking_overrides(&config(provider, url, "qwen/qwen3.8-27b")).is_none(),
+                "{} qwen on groq should get no params",
+                provider
             );
         }
     }
@@ -1209,7 +1270,6 @@ mod tests {
             ("openai_compat", "https://openrouter.ai/api/v1"),
             ("openai_compat", "http://192.168.1.10:3000/v1"),
             ("doubao", "https://ark.cn-beijing.volces.com/api/v3"),
-            ("groq", "https://api.groq.com/openai/v1"),
         ] {
             let overrides = thinking_overrides(&config(provider, url, "m"))
                 .unwrap_or_else(|| panic!("{} should receive thinking params", url));

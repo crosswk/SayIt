@@ -49,21 +49,26 @@ export const AI_PROVIDERS: AiProvider[] = [
     value: 'qwen',
     get label() { return t('aiProvider.qwen') },
     defaultUrl: 'https://dashscope.aliyuncs.com/compatible-mode',
-    defaultModels: ['qwen3.6-flash', 'qwen-plus'],
+    // 2026-12 实测（关思考、一句短口述）：qwen3.8-flash 中位数约 730ms，qwen3.6-flash 约 560ms；
+    // 3.8 更新、价格更低（0.8/2.7 元每百万 token），所以放第一位，3.6 留给更在意快的人。
+    defaultModels: ['qwen3.8-flash', 'qwen3.6-flash'],
     consoleUrl: 'https://bailian.console.aliyun.com',
   },
   {
     value: 'doubao',
     get label() { return t('aiProvider.doubao') },
     defaultUrl: 'https://ark.cn-beijing.volces.com/api/v3',
-    defaultModels: ['doubao-seed-2-0-lite-260215'],
+    // 2026-12 实测 doubao-seed-2-0-lite-260215 已返回 InvalidEndpoint.ClosedEndpoint；
+    // 260428 两个都能用，mini 约 770ms、lite 约 1.9s。
+    defaultModels: ['doubao-seed-2-0-mini-260428', 'doubao-seed-2-0-lite-260428'],
     consoleUrl: 'https://console.volcengine.com/ark',
   },
   {
     value: 'mimo',
     get label() { return t('aiProvider.mimo') },
     defaultUrl: 'https://api.xiaomimimo.com/v1',
-    defaultModels: ['mimo-v2.5', 'mimo-v2.5-pro'],
+    // V2.5 / V2.5-Pro 已于 2026-10-21 下线（调用返回 Unsupported model），换成 V2.6
+    defaultModels: ['mimo-v2.6-flash', 'mimo-v2.6-pro'],
   },
   {
     value: 'zhipu',
@@ -77,9 +82,10 @@ export const AI_PROVIDERS: AiProvider[] = [
      * 「智谱接不上」。做成内置卡之后没有可填错的余地。
      */
     defaultUrl: 'https://open.bigmodel.cn/api/paas/v4',
-    // glm-4.7-flash 在官方「免费模型」目录下（docs.bigmodel.cn/cn/guide/models/free/glm-4.7-flash），
-    // 所以放第一位当默认值 —— 想白用的人开箱即可。
-    defaultModels: ['glm-4.7-flash', 'glm-4.7'],
+    // glm-4.7-flash 是官方免费模型，以前放第一位。2026-12 实测它一次读超时（60s）、一次 429
+    // （code 1305，请求过多），当默认值等于让新用户第一次测试就失败。glm-5.3-flash 始终思考
+    // （按最低强度发，见 ai_openai_compat.rs），实测约 1.2s，稳定。免费的留作第二个选项。
+    defaultModels: ['glm-5.3-flash', 'glm-4.7-flash'],
     consoleUrl: 'https://open.bigmodel.cn/usercenter/proj-mgmt/apikeys',
   },
   {
@@ -88,7 +94,9 @@ export const AI_PROVIDERS: AiProvider[] = [
     label: 'Groq',
     // 末段已经是 /v1，normalize_base_url 会原样保留、不再追加版本段
     defaultUrl: 'https://api.groq.com/openai/v1',
-    defaultModels: ['openai/gpt-oss-20b', 'openai/gpt-oss-120b', 'llama-3.3-70b-versatile'],
+    // llama-3.3-70b-versatile 已下线（model_not_found）。2026-12 实测：qwen3.8-27b 约 630ms、
+    // 不思考；gpt-oss-20b 按 low 发约 810ms。
+    defaultModels: ['qwen/qwen3.8-27b', 'openai/gpt-oss-20b', 'openai/gpt-oss-120b'],
     consoleUrl: 'https://console.groq.com/keys',
   },
   {
@@ -96,14 +104,16 @@ export const AI_PROVIDERS: AiProvider[] = [
     label: 'OpenRouter',
     defaultUrl: 'https://openrouter.ai/api/v1',
     urlOptional: true,
-    defaultModels: ['deepseek/deepseek-v4.1-flash'],
+    defaultModels: ['deepseek/deepseek-v4.1-flash', 'qwen/qwen3.8-flash', 'openai/gpt-6-luna'],
     consoleUrl: 'https://openrouter.ai/settings/keys',
   },
   {
     value: 'openai_compat',
     get label() { return t('aiProvider.openaiCompat') },
     defaultUrl: 'https://api.openai.com',
-    defaultModels: ['gpt-4o-mini'],
+    // gpt-4o-mini 2027-01-14 停用，官方指定的替代是 gpt-6-luna。它默认 reasoning_effort=medium，
+    // ai_openai_compat.rs 对官方地址上的 gpt-6 系发 none。
+    defaultModels: ['gpt-6-luna'],
   },
   {
     value: 'ollama',
@@ -579,23 +589,49 @@ const DEEPSEEK_RETIRED_MODELS: Record<string, string> = {
 }
 
 /**
+ * 各家官方地址上已经调不通的模型名 → 接替它的那个。下面这些都是 2026-12 实测已经报错的
+ * （不是「公告要停」），留着不换，AI 整理每次都失败：
+ *  - MiMo：V2.5 / V2.5-Pro 于 2026-10-21 下线，返回 `Unsupported model`；同档换到 V2.6。
+ *  - 豆包：2-0 lite / mini 的 260215 版返回 `InvalidEndpoint.ClosedEndpoint`，换同档的 260428。
+ *    pro-260215 还能用，不动。新版本也要在方舟控制台开通，没开通会报 ModelNotOpen ——
+ *    比 ClosedEndpoint 好懂，至少指得出该去哪里点。
+ *  - Groq：llama-3.3-70b-versatile 返回 `model_not_found`，没有同系列的接替，
+ *    换成目录里的第一个 qwen/qwen3.8-27b。
+ */
+const RETIRED_MODELS_BY_HOST: Record<string, Record<string, string>> = {
+  'api.deepseek.com': DEEPSEEK_RETIRED_MODELS,
+  'api.xiaomimimo.com': {
+    'mimo-v2.5': 'mimo-v2.6-flash',
+    'mimo-v2.5-pro': 'mimo-v2.6-pro',
+  },
+  'ark.cn-beijing.volces.com': {
+    'doubao-seed-2-0-lite-260215': 'doubao-seed-2-0-lite-260428',
+    'doubao-seed-2-0-mini-260215': 'doubao-seed-2-0-mini-260428',
+  },
+  'api.groq.com': {
+    'llama-3.3-70b-versatile': 'qwen/qwen3.8-27b',
+  },
+}
+
+/**
  * 这条服务的模型名该换成什么（不用换就原样返回）。
  *
- * 只认 **DeepSeek 官方地址**，DeepSeek 卡和「OpenAI 兼容」卡都算。中转站、聚合网关上的
- * 模型名是对方定的，它们未必认 deepseek-flash，照改只会把一份能用的配置改坏。
- * DeepSeek 卡地址空着时按官方地址算（保存时会补上默认值）。
+ * 只认上表里的**官方地址**，内置卡和「OpenAI 兼容」卡都算。中转站、聚合网关上的
+ * 模型名是对方定的，它们未必认新名字，照改只会把一份能用的配置改坏。
+ * 内置卡地址空着时按它的默认地址算（保存时会补上默认值）；「OpenAI 兼容」卡没填地址
+ * 就不知道对面是谁，不动。
  */
 export function upgradeRetiredAiModel(provider: string, apiUrl: string, model: string): string {
-  if (provider !== 'deepseek' && provider !== 'openai_compat') return model
-  const url = apiUrl.trim() || (provider === 'deepseek' ? findProvider('deepseek').defaultUrl : '')
+  const card = AI_PROVIDERS.find((p) => p.value === provider)
+  if (!card) return model
+  const url = apiUrl.trim() || (provider === 'openai_compat' ? '' : card.defaultUrl)
   let hostname = ''
   try {
     hostname = new URL(url).hostname.toLowerCase()
   } catch {
     return model
   }
-  if (hostname !== 'api.deepseek.com') return model
-  return DEEPSEEK_RETIRED_MODELS[model.trim().toLowerCase()] ?? model
+  return RETIRED_MODELS_BY_HOST[hostname]?.[model.trim().toLowerCase()] ?? model
 }
 
 /**

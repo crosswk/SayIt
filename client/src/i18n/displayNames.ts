@@ -25,6 +25,8 @@ const BUILTIN_APP_NAME_KEYS: Record<string, TranslationKey> = {
   wecom: 'builtinApp.wecom',
   dingtalk: 'builtinApp.dingtalk',
   doubao: 'builtinApp.doubao',
+  feishu: 'builtinApp.feishu',
+  terminal: 'builtinApp.terminal',
 }
 
 const LOCAL_MODEL_KEYS: Record<string, {

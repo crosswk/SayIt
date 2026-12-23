@@ -54,7 +54,7 @@ const META_PROMPT = `你是提示词工程师，为一款语音输入软件写�
 【输出格式】
 第一行：「名称：」后面接模式的名称，2~8 个字，概括用途，例如「会议纪要」「邮件回复」。描述是英文时写成 "Name: ..."，不超过 4 个词。
 第二行：「摘要：」后面接一句话，说清这个模式把口述整理成什么样，10~25 个字，句末不加句号，例如「整理成分条的会议纪要，待办单独列出」。描述是英文时写成 "Summary: ..."，不超过 14 个词。
-第三行：「图标：」后面接一个最贴切的图标代号，只能从下面选，照抄英文代号：sparkle 通用整理、proofread 校对、translate 翻译、talk 口语、chat 聊天、robot AI 工具、document 长文、words 关键词、checklist 清单、meeting 会议、tea 闲聊、math 公式、mail 邮件、chart 周报和数据、calendar 日程、code 代码、pen 写作、note 笔记、book 读书、idea 灵感、megaphone 宣传、service 客服、cart 电商、study 学习、medical 医疗、legal 法律、globe 外语、video 视频、music 音乐、game 游戏、heart 情感、star 点评、send 发布、rocket 产品。描述是英文时写成 "Icon: ..."。
+第三行：「图标：」后面接一个最贴切的图标代号，只能从下面选，照抄英文代号：sparkle 通用整理、proofread 校对、translate 翻译、talk 口语、chat 聊天、robot AI 工具、document 长文、words 关键词、checklist 清单、meeting 会议、tea 闲聊、math 公式、mail 邮件、briefcase 工作、chart 周报和数据、calendar 日程、code 代码、pen 写作、note 笔记、book 读书、idea 灵感、megaphone 宣传、service 客服、cart 电商、study 学习、medical 医疗、legal 法律、globe 外语、video 视频、music 音乐、game 游戏、heart 情感、star 点评、send 发布、rocket 产品。描述是英文时写成 "Icon: ..."。
 空一行，然后是 System Prompt 正文。
 
 【输出要求】

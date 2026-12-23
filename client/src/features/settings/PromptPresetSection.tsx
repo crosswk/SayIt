@@ -17,7 +17,7 @@ import {
   type BuiltinPromptLanguage,
   type PromptPreset,
 } from '@/services/store'
-import { isFromMarket } from '@/services/templateMarket'
+import { isFromMarket, isOptionalBuiltin } from '@/services/templateMarket'
 import { ComboShortcutInput, type ShortcutValidate } from './ShortcutInputs'
 import { displayAccelerator } from './utils'
 import { useT } from '@/i18n/useT'
@@ -464,7 +464,7 @@ export default function PromptPresetSection({
               <PresetIcon icon={presetIconId(preset)} className="mt-0.5" />
               <div className="min-w-0 flex-1">
                 {/* 右上角的操作按钮悬停才出来，那时标题让出位置 */}
-                <div className={cn('flex items-center gap-1.5', preset.builtin ? 'group-hover:pr-7' : 'group-hover:pr-24')}>
+                <div className={cn('flex items-center gap-1.5', preset.builtin ? 'group-hover:pr-14' : 'group-hover:pr-24')}>
                   {/* 选中标记和别的卡片一样：标题前一个绿色对勾。这里先后用过单选圈、「使用中」胶囊，都换掉了 */}
                   {active && <SelectedCheck label={t('promptPreset.inUse')} />}
                   <p className="min-w-0 truncate text-sm font-medium">{presetName}</p>
@@ -523,7 +523,7 @@ export default function PromptPresetSection({
                     <Share2 className="h-3.5 w-3.5" />
                   </button>
                 )}
-                {!preset.builtin && (
+                {(!preset.builtin || isOptionalBuiltin(preset.id)) && (
                   <button
                     onClick={(event) => {
                       event.stopPropagation()

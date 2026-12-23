@@ -10,9 +10,9 @@ import { presetTemplateById, PRESET_TEMPLATES, toPromptPreset } from './personal
 import * as bridge from './bridge'
 import { addRuntimeEvent } from './debugLog'
 import { getBackendBaseUrl, getOfficialUpdateBaseUrl } from './runtimeConfig'
-import type { PromptPreset } from './store'
+import { getBuiltinPromptPresets, type PromptPreset } from './store'
 import type { PresetIconId } from '@/components/ui/preset-icon'
-import type { Locale } from '@/i18n'
+import { t, type Locale } from '@/i18n'
 
 const TIMEOUT_MS = 15_000
 const MARKET_ID_PREFIX = 'mkt_'
@@ -129,9 +129,28 @@ export function isFromMarket(presetId: string): boolean {
   return presetId.startsWith(MARKET_ID_PREFIX) || presetTemplateById(presetId) !== undefined
 }
 
+/** 不默认摆在页面上的内置润色模式：在市场里列出来，添加 = 放回页面（见 AIInstructionsPage）。 */
+export function isOptionalBuiltin(presetId: string): boolean {
+  return presetId === 'zh2en'
+}
+
 /** 官方模板跟着应用走，断网也看得到。 */
 export function officialTemplates(locale: Locale): MarketTemplate[] {
-  return PRESET_TEMPLATES.map((item) => ({ id: item.id, icon: item.icon, ...item.text[locale], official: true }))
+  const templates = PRESET_TEMPLATES.map((item) => ({ id: item.id, icon: item.icon as string, ...item.text[locale], official: true }))
+  const zh2en: MarketTemplate = {
+    id: 'zh2en',
+    icon: 'translate',
+    name: t('builtinPreset.zh2en'),
+    description: t('promptPreset.builtinDesc.zh2en'),
+    // i18n-allow-start: 示例取自这个模式提示词里的例子，说中文、出英文，两种界面语言一样
+    said: '那个，明天下午两点半的部门例会，我们改到五层的一号会议室吧，大家记得准时参加。',
+    written: "Let's move tomorrow afternoon's 2:30 department regular meeting to Meeting Room 1 on the 5th floor. Everyone please remember to attend on time.",
+    // i18n-allow-end
+    systemPrompt: getBuiltinPromptPresets(locale === 'en' ? 'en' : 'zh-CN').find((preset) => preset.id === 'zh2en')?.systemPrompt ?? '',
+    official: true,
+  }
+  const at = templates.findIndex((item) => item.id === 'lib_no_punctuation')
+  return [...templates.slice(0, at), zh2en, ...templates.slice(at)]
 }
 
 export function marketTemplateToPreset(item: MarketTemplate, locale: Locale): PromptPreset {

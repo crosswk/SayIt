@@ -1,7 +1,8 @@
 // 选图标：一个显示当前图标的按钮，点开是整套图标。用在新建 / 编辑润色模式和分享模板的表单里。
 
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
+import { usePopoverDismiss } from '@/hooks/usePopoverDismiss'
 import { useT } from '@/i18n/useT'
 import { cn } from '@/lib/utils'
 import { PRESET_ICON_IDS, PresetIcon, type PresetIconId } from './preset-icon'
@@ -11,24 +12,7 @@ export function PresetIconPicker({ value, onChange }: { value: PresetIconId; onC
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
 
-  useEffect(() => {
-    if (!open) return
-    const onPointer = (event: PointerEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false)
-    }
-    // 捕获阶段拦下 Esc：外面可能是弹窗，一次 Esc 只该关掉这个小面板
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      event.stopImmediatePropagation()
-      setOpen(false)
-    }
-    document.addEventListener('pointerdown', onPointer)
-    window.addEventListener('keydown', onKey, true)
-    return () => {
-      document.removeEventListener('pointerdown', onPointer)
-      window.removeEventListener('keydown', onKey, true)
-    }
-  }, [open])
+  usePopoverDismiss(rootRef, open, () => setOpen(false))
 
   return (
     <div ref={rootRef} className="relative">

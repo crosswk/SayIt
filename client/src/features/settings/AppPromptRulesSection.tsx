@@ -1,12 +1,12 @@
 // 「应用规则」：在不同软件里自动换用润色模式。
 //
-// 2026-12-22 重做：内置软件从 9 个加到 25 个以后，原来一条一行、每行一个开关的列表划不到头。
-// 改成按模式分组，软件是小标签，点一下就开 / 关；整组还有一个开关。
-// 改用哪个模式、附加提示词、进程名这些很少动，收进编辑弹窗（标签悬停时的铅笔）。
-// 拖动排序去掉了：内置软件的进程名互不重叠，顺序不影响结果；自己建的规则启用时排最前（见 AIInstructionsPage）。
+// 按模式分组，每组列出归它管的软件，后面一个加号往里加。
+// 一个软件只能归一个模式：加进来就从原来那组挪走（services/personalization/defaults.ts 的 assignRule）。
+// 走过的弯路（2026-12-22~23，都被用户否了）：25 个软件一条一行带开关，划不到头；
+// 改成标签后开着的打勾、关着的画加号，一排全是勾，加号也看不懂。现在「在这里就是开着」。
 
-import { useState } from 'react'
-import { Check, Crosshair, Pencil, Plus, Trash2 } from 'lucide-react'
+import { useRef, useState, type ReactNode } from 'react'
+import { Crosshair, Plus, Trash2, X } from 'lucide-react'
 import * as bridge from '@/services/bridge'
 import { Button } from '@/components/ui/button'
 import { InfoTip } from '@/components/ui/info-tip'
@@ -16,6 +16,7 @@ import { PresetIcon, presetIconId, type PresetIconId } from '@/components/ui/pre
 import { Select, type SelectOption } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { useDiscardConfirm } from '@/hooks/useDiscardConfirm'
+import { usePopoverDismiss } from '@/hooks/usePopoverDismiss'
 import { appPromptRuleDisplayName, promptPresetDisplayName } from '@/i18n/displayNames'
 import { useLocale, useT } from '@/i18n/useT'
 import { IS_MAC } from '@/lib/platform'
@@ -36,6 +37,9 @@ import { SettingsRow } from './SettingsLayout'
  */
 const DETECT_COUNTDOWN_SEC = 5
 
+/** 这几组就算空了也留着，用户才有地方往里加 */
+const DEFAULT_GROUPS = ['lib_chat', 'lib_ai_request', 'lib_longform']
+
 const BUILTIN_ORDER = new Map(BUILTIN_APP_RULES.map((rule, index) => [rule.id, index]))
 
 export interface AppRuleDraft {
@@ -54,7 +58,10 @@ interface PresetChoice {
 export default function AppPromptRulesSection({
   presets,
   rules,
-  onToggleRules,
+  enabled,
+  onEnabledChange,
+  onAssign,
+  onRemove,
   onSaveRule,
   onResetRule,
   onCreateRule,
@@ -62,8 +69,12 @@ export default function AppPromptRulesSection({
 }: {
   presets: PromptPreset[]
   rules: AppPromptRule[]
-  /** 按下即落库，见 AIInstructionsPage.handleToggleAppRules */
-  onToggleRules: (ruleIds: string[], enabled: boolean) => void
+  /** 总开关 */
+  enabled: boolean
+  onEnabledChange: (enabled: boolean) => void
+  /** 把软件放进某个模式；原来在别的模式里的会挪过来 */
+  onAssign: (rule: AppPromptRule, presetId: string) => void
+  onRemove: (rule: AppPromptRule) => void
   onSaveRule: (rule: AppPromptRule) => Promise<void>
   onResetRule: (ruleId: string) => Promise<void>
   onCreateRule: (draft: AppRuleDraft) => Promise<void>
@@ -71,8 +82,10 @@ export default function AppPromptRulesSection({
 }) {
   const t = useT()
   const locale = useLocale()
-  /** 正在编辑哪条；'new' = 添加软件 */
-  const [editing, setEditing] = useState<AppPromptRule | 'new' | null>(null)
+  /** 正在编辑哪条；create = 给某个模式加一个清单里没有的软件 */
+  const [dialog, setDialog] = useState<{ edit: AppPromptRule } | { create: string } | null>(null)
+  /** 刚点「给其他模式指定软件」加出来、还没放软件的那几行 */
+  const [extraGroups, setExtraGroups] = useState<string[]>([])
 
   // 模板不用先添加就能选：内置规则默认指向的就是它们
   const templates = PRESET_TEMPLATES.filter((item) => !presets.some((preset) => preset.id === item.id))
@@ -80,27 +93,32 @@ export default function AppPromptRulesSection({
     ...presets.map((preset) => ({ id: preset.id, label: promptPresetDisplayName(preset), icon: presetIconId(preset) })),
     ...templates.map((item) => ({ id: item.id, label: item.text[locale].name, icon: item.icon })),
   ]
-  const options: SelectOption[] = [
-    { value: '', label: t('appPrompt.inheritGlobal'), group: t('appSwitch.presetGroup') },
-    ...choices.map((choice, index) => ({
-      value: choice.id,
-      label: choice.label,
-      group: t(index < presets.length ? 'appSwitch.presetGroup' : 'appSwitch.templateGroup'),
-    })),
-  ]
+  const choiceById = new Map(choices.map((choice) => [choice.id, choice]))
+  const currentPreset: PresetChoice = { id: '', label: t('appPrompt.currentPreset'), icon: 'sparkle' }
+  const options: SelectOption[] = choices.map((choice, index) => ({
+    value: choice.id,
+    label: choice.label,
+    group: t(index < presets.length ? 'appSwitch.presetGroup' : 'appSwitch.templateGroup'),
+  }))
 
-  // 组和标签的顺序固定，不跟着启用顺序变：点一下标签它自己跳到别处去，会以为点错了
+  // 软件的顺序固定，不跟着启用先后变
   const position = (rule: AppPromptRule) => BUILTIN_ORDER.get(rule.id) ?? BUILTIN_ORDER.size
-  const groups = new Map<string, AppPromptRule[]>()
-  for (const rule of [...rules].sort((a, b) => position(a) - position(b) || a.id.localeCompare(b.id))) {
-    // 指向的模式已经被删掉的，实际用的是当前模式，和「跟随当前模式」归到一组
-    const key = choices.some((choice) => choice.id === rule.presetId) ? rule.presetId! : ''
-    groups.set(key, [...(groups.get(key) ?? []), rule])
-  }
+  const ordered = [...rules].sort((a, b) => position(a) - position(b) || a.id.localeCompare(b.id))
+  /**
+   * 归在哪个模式里；没开着就是 null。没指定模式的（以前可以只写附加提示词）、模式已经被删掉的，
+   * 实际用的都是当前模式，归到 ''。不能漏掉它们：在生效却看不见，用户没法关。
+   */
+  const presetOf = (rule: AppPromptRule) => (rule.enabled ? (choiceById.has(rule.presetId ?? '') ? rule.presetId! : '') : null)
+  const groupIds = [...new Set([
+    ...DEFAULT_GROUPS.filter((id) => choiceById.has(id)),
+    ...ordered.map(presetOf).filter((id): id is string => id !== null),
+    ...extraGroups.filter((id) => choiceById.has(id)),
+  ])]
 
   return (
     <>
       <SettingsRow
+        titleId="app-rules-title"
         title={(
           <span className="inline-flex items-center gap-1.5">
             {t('appPrompt.title')}
@@ -108,102 +126,168 @@ export default function AppPromptRulesSection({
           </span>
         )}
         description={t('appPrompt.shortDesc')}
-        control={(
-          <Button variant="outline" size="xs" onClick={() => setEditing('new')}>
-            <Plus className="h-3.5 w-3.5" aria-hidden />
-            {t('appPrompt.newRule')}
-          </Button>
-        )}
+        control={<Switch checked={enabled} labelledBy="app-rules-title" onChange={() => onEnabledChange(!enabled)} />}
       >
-        <div className="space-y-4">
-          {[...groups].map(([presetId, group]) => {
-            const choice = choices.find((item) => item.id === presetId)
-            const label = choice?.label ?? t('appPrompt.inheritGlobal')
-            const allOn = group.every((rule) => rule.enabled)
-            return (
-              <div key={presetId} role="group" aria-label={label} className="flex items-start gap-3">
-                <PresetIcon icon={choice?.icon ?? 'sparkle'} size="sm" className="mt-0.5" />
-                <p className="w-24 shrink-0 truncate text-sm leading-7">{label}</p>
-                <div className="flex min-w-0 flex-1 flex-wrap gap-1.5">
-                  {group.map((rule) => (
-                    <AppChip
-                      key={rule.id}
-                      name={appPromptRuleDisplayName(rule)}
-                      on={rule.enabled}
-                      onToggle={() => onToggleRules([rule.id], !rule.enabled)}
-                      onEdit={() => setEditing(rule)}
-                    />
+        {enabled && (
+          <div className="space-y-3">
+            {groupIds.map((presetId) => {
+              const choice = choiceById.get(presetId) ?? currentPreset
+              return (
+                <div key={presetId} role="group" aria-label={choice.label} className="flex items-start gap-3">
+                  <PresetIcon icon={choice.icon} size="sm" className="mt-0.5" />
+                  <p className="w-28 shrink-0 truncate text-sm leading-7">{choice.label}</p>
+                  <div className="flex min-w-0 flex-1 flex-wrap gap-1.5">
+                    {ordered.filter((rule) => presetOf(rule) === presetId).map((rule) => (
+                      <AppChip key={rule.id} name={appPromptRuleDisplayName(rule)} onEdit={() => setDialog({ edit: rule })} onRemove={() => onRemove(rule)} />
+                    ))}
+                    <AddPopover label={t('appPrompt.addTo', { name: choice.label })}>
+                      {(close) => (
+                        <>
+                          {/* 没用上的在前；已经归了别的模式的按组列，点了就挪过来 */}
+                          <div className="custom-scrollbar max-h-72 space-y-3 overflow-y-auto">
+                            {[null, ...groupIds.filter((id) => id !== presetId)].map((from) => {
+                              const items = ordered.filter((rule) => presetOf(rule) === from)
+                              if (items.length === 0) return null
+                              return (
+                                <div key={from ?? 'unused'}>
+                                  <p className="mb-1.5 text-2xs text-muted-foreground">
+                                    {from === null ? t('appPrompt.unused') : t('appPrompt.moveFrom', { name: (choiceById.get(from) ?? currentPreset).label })}
+                                  </p>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {items.map((rule) => (
+                                      <button
+                                        key={rule.id}
+                                        type="button"
+                                        onClick={() => { onAssign(rule, presetId); close() }}
+                                        className="h-7 rounded-full border border-border px-3 text-xs outline-none transition-colors hover:border-foreground/20 hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                                      >
+                                        {appPromptRuleDisplayName(rule)}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                              )
+                            })}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => { close(); setDialog({ create: presetId }) }}
+                            className="mt-3 flex w-full items-center gap-1.5 border-t border-divider pt-3 text-xs text-muted-foreground transition-colors hover:text-foreground"
+                          >
+                            <Plus className="h-3.5 w-3.5" aria-hidden />
+                            {t('appPrompt.otherApp')}
+                          </button>
+                        </>
+                      )}
+                    </AddPopover>
+                  </div>
+                </div>
+              )
+            })}
+            <AddPopover label={t('appPrompt.addPreset')} text>
+              {(close) => (
+                <div className="grid grid-cols-2 gap-1">
+                  {choices.filter((choice) => !groupIds.includes(choice.id)).map((choice) => (
+                    <button
+                      key={choice.id}
+                      type="button"
+                      onClick={() => { setExtraGroups((current) => [...current, choice.id]); close() }}
+                      className="flex items-center gap-2 rounded-lg p-1.5 text-left text-xs outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <PresetIcon icon={choice.icon} size="sm" />
+                      <span className="min-w-0 truncate">{choice.label}</span>
+                    </button>
                   ))}
                 </div>
-                <span id={`app-group-${presetId}`} className="sr-only">{t('appPrompt.groupSwitch', { name: label })}</span>
-                <Switch
-                  size="sm"
-                  className="mt-1.5"
-                  checked={allOn}
-                  labelledBy={`app-group-${presetId}`}
-                  onChange={() => onToggleRules(group.map((rule) => rule.id), !allOn)}
-                />
-              </div>
-            )
-          })}
-        </div>
+              )}
+            </AddPopover>
+          </div>
+        )}
       </SettingsRow>
 
-      {editing && (
+      {dialog && (
         <RuleDialog
-          rule={editing === 'new' ? null : editing}
-          options={options}
-          onClose={() => setEditing(null)}
+          rule={'edit' in dialog ? dialog.edit : null}
+          presetId={'edit' in dialog ? dialog.edit.presetId ?? '' : dialog.create}
+          options={'edit' in dialog && !choiceById.has(dialog.edit.presetId ?? '') ? [{ value: dialog.edit.presetId ?? '', label: currentPreset.label }, ...options] : options}
+          onClose={() => setDialog(null)}
           onSubmit={async (draft) => {
-            if (editing === 'new') await onCreateRule(draft)
+            if ('create' in dialog) await onCreateRule(draft)
             else {
               await onSaveRule({
-                ...editing,
+                ...dialog.edit,
                 name: draft.name,
                 presetId: draft.presetId,
                 promptAppend: draft.promptAppend,
-                matcher: { ...editing.matcher, processNames: draft.processNames },
+                matcher: { ...dialog.edit.matcher, processNames: draft.processNames },
               })
             }
-            setEditing(null)
+            setDialog(null)
           }}
-          onReset={async () => { if (editing !== 'new') await onResetRule(editing.id); setEditing(null) }}
-          onDelete={async () => { if (editing !== 'new') await onDeleteRule(editing.id); setEditing(null) }}
+          onReset={async () => { if ('edit' in dialog) await onResetRule(dialog.edit.id); setDialog(null) }}
+          onDelete={async () => { if ('edit' in dialog) await onDeleteRule(dialog.edit.id); setDialog(null) }}
         />
       )}
     </>
   )
 }
 
-/** 一个软件：点名字开 / 关；右边那一格平时是开关状态，悬停或键盘聚焦时变成编辑。 */
-function AppChip({ name, on, onToggle, onEdit }: { name: string; on: boolean; onToggle: () => void; onEdit: () => void }) {
+/**
+ * 归在某个模式里的一个软件。在这里就是开着的，所以不画勾也不画加号
+ *（用户 2026-12-23：一排全是勾很奇怪）。点名字改细节，悬停时右上角出移除。
+ */
+function AppChip({ name, onEdit, onRemove }: { name: string; onEdit: () => void; onRemove: () => void }) {
   const t = useT()
-  const Mark = on ? Check : Plus
   return (
-    <span
-      className={cn(
-        'group/chip relative inline-flex h-7 items-center rounded-full border text-xs transition-colors',
-        on ? 'border-border bg-card' : 'border-transparent bg-muted text-muted-foreground',
-      )}
-    >
-      <button
-        type="button"
-        aria-pressed={on}
-        onClick={onToggle}
-        className="flex h-full items-center gap-1.5 rounded-full pl-3 pr-2.5 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        {name}
-        <Mark className={cn('h-3 w-3 transition-opacity group-focus-within/chip:opacity-0 group-hover/chip:opacity-0', on ? 'text-success-strong' : 'text-faint')} aria-hidden />
-      </button>
+    <span className="group/chip relative inline-flex">
       <button
         type="button"
         aria-label={t('appPrompt.editRule', { name })}
         onClick={onEdit}
-        className="absolute right-1 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground opacity-0 outline-none transition-opacity hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring group-focus-within/chip:opacity-100 group-hover/chip:opacity-100"
+        className="h-7 rounded-full border border-border bg-card px-3 text-xs outline-none transition-colors hover:border-foreground/20 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <Pencil className="h-3 w-3" aria-hidden />
+        {name}
+      </button>
+      <button
+        type="button"
+        aria-label={t('appPrompt.removeApp', { name })}
+        onClick={onRemove}
+        className="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-foreground text-background opacity-0 outline-none transition-opacity focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring group-hover/chip:opacity-100"
+      >
+        <X className="h-2.5 w-2.5" aria-hidden />
       </button>
     </span>
+  )
+}
+
+/** 加号按钮，点开一个小面板。text = 按钮上直接写字，而不是只有加号。 */
+function AddPopover({ label, text = false, children }: { label: string; text?: boolean; children: (close: () => void) => ReactNode }) {
+  const [open, setOpen] = useState(false)
+  const rootRef = useRef<HTMLDivElement>(null)
+  const close = () => setOpen(false)
+  usePopoverDismiss(rootRef, open, close)
+  return (
+    <div ref={rootRef} className="relative">
+      <button
+        type="button"
+        aria-label={label}
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className={cn(
+          'inline-flex h-7 items-center justify-center rounded-full text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
+          text ? 'gap-1.5 text-xs' : 'w-7 bg-muted',
+          text && !open && 'hover:bg-transparent',
+        )}
+      >
+        <Plus className="h-3.5 w-3.5" aria-hidden />
+        {text && label}
+      </button>
+      {open && (
+        <div role="dialog" aria-label={label} className="absolute left-0 top-full z-20 mt-1.5 w-[22rem] max-w-[calc(100vw-4rem)] rounded-lg border border-border bg-card p-3 shadow-lg">
+          {children(close)}
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -215,6 +299,7 @@ type DetectHint =
 /** 添加软件，或者改一条规则。内置软件的名字和进程名不能改。 */
 function RuleDialog({
   rule,
+  presetId,
   options,
   onSubmit,
   onReset,
@@ -222,6 +307,7 @@ function RuleDialog({
   onClose,
 }: {
   rule: AppPromptRule | null
+  presetId: string
   options: SelectOption[]
   onSubmit: (draft: AppRuleDraft) => Promise<void>
   onReset: () => Promise<void>
@@ -234,7 +320,7 @@ function RuleDialog({
     name: rule?.name ?? '',
     // 输入框存原文，不存解析后的列表：那样刚敲下的逗号会被立刻吃掉，第二个进程名输不进去
     process: rule?.matcher.processNames.join(', ') ?? '',
-    presetId: rule?.presetId ?? '',
+    presetId,
     append: rule?.promptAppend ?? '',
   }
   const [form, setForm] = useState(initial)

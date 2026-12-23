@@ -13,7 +13,8 @@ import { IS_MAC } from '@/lib/platform'
 interface BuiltinApp {
   id: string
   name: string
-  presetId: string
+  /** 默认归哪个模式。没有 = 只出现在「添加软件」的清单里，用户自己决定放哪 */
+  presetId?: string
   promptAppend?: string
   windows: string[]
   /**
@@ -23,7 +24,7 @@ interface BuiltinApp {
   mac: string[]
   /** mac 上名字或提示词不一样的（记事本对应「文本编辑」） */
   macOverride?: { name: string; promptAppend: string }
-  /** 「按软件自动切换」一键打开时要不要包括它，新装的用户也按这个默认打开 */
+  /** 默认就打开（见 applyRecommendedRules） */
   recommended?: boolean
 }
 
@@ -50,6 +51,7 @@ const BUILTIN_APPS: BuiltinApp[] = [
   { id: 'gemini', name: 'Gemini', presetId: 'lib_ai_request', windows: ['gemini.exe'], mac: ['gemini'], recommended: true },
   { id: 'cursor', name: 'Cursor', presetId: 'lib_ai_request', windows: ['cursor.exe'], mac: ['com.todesktop.230313mzl4w4u92'], recommended: true },
   { id: 'kiro', name: 'Kiro', presetId: 'lib_ai_request', windows: ['kiro.exe'], mac: ['dev.kiro.desktop'], recommended: true },
+  { id: 'vscode', name: 'VSCode', presetId: 'lib_ai_request', windows: ['code.exe'], mac: ['com.microsoft.VSCode'], recommended: true },
   { id: 'antigravity', name: 'Antigravity', presetId: 'lib_ai_request', windows: ['antigravity.exe'], mac: ['antigravity'], recommended: true },
   { id: 'trae', name: 'Trae', presetId: 'lib_ai_request', windows: ['trae.exe', 'trae cn.exe'], mac: ['trae', 'trae cn'], recommended: true },
   { id: 'opencode', name: 'OpenCode', presetId: 'lib_ai_request', windows: ['opencode.exe'], mac: ['opencode'], recommended: true },
@@ -69,23 +71,15 @@ const BUILTIN_APPS: BuiltinApp[] = [
     },
     recommended: true,
   },
-  // 下面两个不默认打开：邮件和编辑器里写什么的都有
-  {
-    id: 'outlook',
-    name: 'Outlook',
-    presetId: 'intent',
-    promptAppend: '适合工作邮件草稿。语气正式、完整，必要时自然分段，但不要编造收件人、称呼或任何事实。', // i18n-allow: 中文口述整理 Prompt
-    windows: ['outlook.exe', 'olk.exe'],
-    mac: ['com.microsoft.Outlook'],
-  },
-  {
-    id: 'vscode',
-    name: 'VSCode',
-    presetId: 'faithful',
-    promptAppend: '面向 VSCode 编辑区。保留代码、命令、文件名、API、英文术语和 Markdown 结构，不要过度润色技术内容。', // i18n-allow: 中文口述整理 Prompt
-    windows: ['code.exe'],
-    mac: ['com.microsoft.VSCode'],
-  },
+  { id: 'outlook', name: 'Outlook', presetId: 'lib_email', windows: ['outlook.exe', 'olk.exe'], mac: ['com.microsoft.Outlook'], recommended: true },
+  // 用的人不少，但里面写什么都有，不替用户定
+  { id: 'feishu', name: 'Feishu', windows: ['feishu.exe', 'lark.exe'], mac: ['com.electron.lark', 'com.bytedance.ee.lark'] },
+  { id: 'slack', name: 'Slack', windows: ['slack.exe'], mac: ['com.tinyspeck.slackmacgap'] },
+  { id: 'obsidian', name: 'Obsidian', windows: ['obsidian.exe'], mac: ['md.obsidian'] },
+  { id: 'notion', name: 'Notion', windows: ['notion.exe'], mac: ['notion.id'] },
+  { id: 'powerpoint', name: 'PowerPoint', windows: ['powerpnt.exe'], mac: ['com.microsoft.Powerpoint'] },
+  { id: 'excel', name: 'Excel', windows: ['excel.exe'], mac: ['com.microsoft.Excel'] },
+  { id: 'terminal', name: 'Terminal', windows: ['windowsterminal.exe'], mac: ['com.apple.Terminal', 'com.googlecode.iterm2'] },
 ]
 
 export const BUILTIN_APP_RULES: AppPromptRule[] = BUILTIN_APPS.map((app) => ({
@@ -101,9 +95,32 @@ export const BUILTIN_APP_RULES: AppPromptRule[] = BUILTIN_APPS.map((app) => ({
 
 const RECOMMENDED_IDS = new Set(BUILTIN_APPS.filter((app) => app.recommended).map((app) => app.id))
 
-/** 一键打开「按软件自动切换」：只打开推荐的、现在关着的；已经开着的（用户自己配过）一个字都不改。 */
-export function enableRecommendedRules(rules: AppPromptRule[]): AppPromptRule[] {
-  return rules.map((rule) => (!rule.enabled && RECOMMENDED_IDS.has(rule.id) ? { ...rule, enabled: true } : rule))
+/** 规则管哪些进程，统一小写再比。 */
+const processKeys = (rule: AppPromptRule) => rule.matcher.processNames.map((name) => name.trim().toLowerCase())
+
+/**
+ * 打开推荐的软件。用户自己给同一个软件建过规则、正开着的，不再打开内置那条：
+ * 一个软件只能归一个模式。
+ */
+export function applyRecommendedRules(rules: AppPromptRule[]): AppPromptRule[] {
+  const taken = new Set(rules.filter((rule) => rule.enabled && !RECOMMENDED_IDS.has(rule.id)).flatMap(processKeys))
+  return rules.map((rule) => (
+    RECOMMENDED_IDS.has(rule.id) && !rule.enabled && !processKeys(rule).some((name) => taken.has(name)) ? { ...rule, enabled: true } : rule
+  ))
+}
+
+/**
+ * 让一个软件归到某个模式下。放到最前面，并把管着同一个进程的别的规则关掉：
+ * 一个软件只能归一个模式，界面上也只出现一次。
+ */
+export function assignRule(rules: AppPromptRule[], rule: AppPromptRule): AppPromptRule[] {
+  const names = new Set(processKeys(rule))
+  return [
+    { ...rule, enabled: true },
+    ...rules
+      .filter((other) => other.id !== rule.id)
+      .map((other) => (other.enabled && processKeys(other).some((name) => names.has(name)) ? { ...other, enabled: false } : other)),
+  ]
 }
 
 /**
@@ -116,13 +133,18 @@ const OLD_DEFAULTS: Record<string, { presetId: string; promptAppend: string }> =
   codex: { presetId: 'faithful', promptAppend: '面向 Codex 编码工具，多为用自然语言下达编程指令。保留代码、命令、文件名、路径和英文标识符，把要做的事说清楚，不要把技术词改写成普通中文。' }, // i18n-allow: 旧版内置 Prompt
   cursor: { presetId: 'faithful', promptAppend: '面向 Cursor 编辑区。保留代码、命令、路径、技术名词和英文标识符，不要擅自解释或补全技术内容。' }, // i18n-allow: 旧版内置 Prompt
   weixin: { presetId: 'casual', promptAppend: '适合微信聊天。输出可直接发送的自然口语短消息，简洁亲切，不要用书面或邮件腔。' }, // i18n-allow: 旧版内置 Prompt
+  outlook: { presetId: 'intent', promptAppend: '适合工作邮件草稿。语气正式、完整，必要时自然分段，但不要编造收件人、称呼或任何事实。' }, // i18n-allow: 旧版内置 Prompt
+  vscode: { presetId: 'faithful', promptAppend: '面向 VSCode 编辑区。保留代码、命令、文件名、API、英文术语和 Markdown 结构，不要过度润色技术内容。' }, // i18n-allow: 旧版内置 Prompt
   qq: { presetId: 'casual', promptAppend: '适合 QQ 聊天。输出轻松自然、可直接发送的短消息，口语化、简洁。' }, // i18n-allow: 旧版内置 Prompt
 }
 
-/** 没打开过、内容也没改过的旧默认规则，换成现在的默认内容。开着的不动：那是用户正在用的效果。 */
+/**
+ * 内容没改过的旧默认规则，换成现在的默认内容，开着的也换（用户 2026-12-23：Codex、Kiro 就该在「AI 沟通」里）。
+ * 改过一个字的都不动。
+ */
 export function upgradeBuiltinRule(rule: AppPromptRule, current: AppPromptRule): AppPromptRule {
   const old = OLD_DEFAULTS[rule.id]
-  if (!old || rule.enabled || rule.presetId !== old.presetId || rule.promptAppend !== old.promptAppend) return rule
+  if (!old || rule.presetId !== old.presetId || rule.promptAppend !== old.promptAppend) return rule
   return { ...rule, presetId: current.presetId, promptAppend: current.promptAppend }
 }
 

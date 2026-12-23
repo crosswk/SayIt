@@ -460,6 +460,27 @@ describe('已下线模型名的迁移', () => {
     expect(upgradeRetiredAiModel('openai_compat', 'https://api.deepseek.com', 'deepseek-v4-flash')).toBe('deepseek-flash')
   })
 
+  it('MiMo、豆包、Groq 官方地址上已经调不通的名字换成同档新版', () => {
+    const mimo = 'https://api.xiaomimimo.com/v1'
+    expect(upgradeRetiredAiModel('mimo', mimo, 'mimo-v2.5')).toBe('mimo-v2.6-flash')
+    expect(upgradeRetiredAiModel('mimo', mimo, 'mimo-v2.5-pro')).toBe('mimo-v2.6-pro')
+    expect(upgradeRetiredAiModel('mimo', '', 'mimo-v2.5')).toBe('mimo-v2.6-flash')
+    // ASR 用的 mimo-v2.5-asr 还在，不能被前缀误伤
+    expect(upgradeRetiredAiModel('mimo', mimo, 'mimo-v2.5-asr')).toBe('mimo-v2.5-asr')
+
+    const ark = 'https://ark.cn-beijing.volces.com/api/v3'
+    expect(upgradeRetiredAiModel('doubao', ark, 'doubao-seed-2-0-lite-260215')).toBe('doubao-seed-2-0-lite-260428')
+    expect(upgradeRetiredAiModel('doubao', ark, 'doubao-seed-2-0-mini-260215')).toBe('doubao-seed-2-0-mini-260428')
+    expect(upgradeRetiredAiModel('doubao', ark, 'doubao-seed-2-0-pro-260215')).toBe('doubao-seed-2-0-pro-260215')
+
+    expect(upgradeRetiredAiModel('groq', 'https://api.groq.com/openai/v1', 'llama-3.3-70b-versatile'))
+      .toBe('qwen/qwen3.8-27b')
+    expect(upgradeRetiredAiModel('openai_compat', 'https://api.groq.com/openai/v1', 'llama-3.3-70b-versatile'))
+      .toBe('qwen/qwen3.8-27b')
+    // 同名模型挂在别家网关上不动
+    expect(upgradeRetiredAiModel('openai_compat', 'https://relay.example.com/v1', 'mimo-v2.5')).toBe('mimo-v2.5')
+  })
+
   /** 中转站上的模型名是对方定的，换了可能就打不通了。 */
   it('中转站、别家供应商、还在用的名字一律不动', () => {
     expect(upgradeRetiredAiModel('deepseek', 'https://relay.example.com/v1', 'deepseek-chat')).toBe('deepseek-chat')
