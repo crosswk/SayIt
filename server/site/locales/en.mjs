@@ -22,10 +22,8 @@ export default {
   nav: {
     label: 'Main',
     home: 'SayIt home',
-    rules: 'AI cleanup',
+    features: 'Features',
     selfhost: 'Self-hosting',
-    models: 'Models',
-    app: 'Tour',
     faq: 'FAQ',
     feedback: 'Feedback',
     github: 'SayIt on GitHub',
@@ -35,18 +33,16 @@ export default {
     switchTo: { href: '/zh/', hreflang: 'zh-CN', label: '中文', title: '切换到中文' },
   },
   // Fixed overlay strings, as in client/src/i18n/locales/en.json.
-  overlay: { live: 'Live', listening: 'Listening…', processing: 'Processing' },
+  overlay: { listening: 'Listening…', processing: 'AI cleanup' },
   hero: {
-    title: 'Just say it,<br>and write well.',
-    lead: 'Press Right Alt and say what you want. A clean prompt lands in Claude Code, Codex, Kiro, or anywhere else you can type.',
+    title: 'Just say it, and write well.',
+    lead: 'Press Right Alt and say what comes to mind. Finished text lands at your cursor. Free and open source.',
     cta: 'Download for Windows',
     ctaMac: 'Download for Mac',
-    cta2: 'Try it in your browser',
     macNote: 'The Mac version needs Apple silicon and macOS 14 or later',
-    facts: ['Free and open source', 'Fully custom prompts', 'Self-host it for your team'],
     stage: {
       label:
-        'Illustration: dictating to Claude Code, Codex and Kiro. The overlay shows the raw words live; once you stop, AI drops the fillers, follows the self-correction, fixes the terms and pastes the clean prompt in.',
+        'Illustration: dictating to Claude Code, Codex, Kiro and Amazon Quick. The overlay shows the raw words live; once you stop, AI drops the fillers, follows the self-correction, fixes the terms and pastes the clean prompt in.',
       switchLabel: 'Choose an AI tool',
       // The tools' own interface text lives in build.mjs (TOOL_UI); only the conversation is here.
       tabs: [
@@ -54,190 +50,190 @@ export default {
           app: 'claude',
           name: 'Claude Code',
           title: '✳ Claude Code',
-          cwd: 'C:\\Users\\me\\shop',
+          cwd: 'C:\\Users\\me\\countdown',
           history: [
-            ['user', 'The login form validation is broken, take a look'],
-            ['tool', 'Read(src/pages/Login.tsx)', 'Read 86 lines'],
-            ['tool', 'Update(src/pages/Login.tsx)', 'Updated src/pages/Login.tsx with 4 additions and 1 removal'],
-            ['text', 'Fixed the form validation. All tests pass. What next?'],
+            ['user', 'I want a small web page that counts down to dates'],
+            ['text', 'Sure. What should it do? Just tell me.'],
           ],
-          said: 'Um, so pull the retry logic into a hook, set the timeout to twenty, no wait, thirty seconds, and add unit tests.',
-          typed: 'Pull the retry logic into a hook, set the timeout to 30 seconds, and add unit tests.',
-          secs: 7,
+          said: 'Um, I put in a name and a date and it shows how many days are left, newest, no, soonest first, and birthdays start over every year.',
+          typed: '1. Enter a name and a date, and see how many days are left\n2. Soonest first\n3. Birthdays start over every year',
+          secs: 8,
         },
         {
           // The Codex desktop app (GUI), not the CLI (owner, 2026-10-16).
           app: 'codex',
           name: 'Codex',
-          thread: 'Check the release scripts',
+          thread: 'Tidy up Downloads',
           threads: [
-            ['sayit', [['Check the release scripts', 'now'], ['Fix the update loop', '2d']]],
-            ['shop', [['Login form validation', '5d']]],
+            ['My files', [['Tidy up Downloads', 'now'], ['Merge three expense sheets', '2d']]],
           ],
           history: [
-            ['user', 'Read the release scripts first'],
-            ['tool', 'Explored 2 files', 'release_preflight.ps1, publish_update.ps1'],
-            ['text', 'Read 12 files. Ready when you are.'],
+            ['text', 'There are 214 files in Downloads. How would you like them sorted?'],
           ],
-          said: 'Before the release check three things, first the version number, second that all tests pass, and, uh, third the changelog.',
-          typed: 'Before the release, check three things:\n1. The version number\n2. That all tests pass\n3. The changelog',
-          secs: 6,
+          said: 'Put the pictures together, the documents together, uh, delete the duplicates, no, don’t delete them yet, make me a list first.',
+          typed: 'Sort them like this:\n1. Pictures together\n2. Documents together\n3. Don’t delete duplicates yet; list them for me first',
+          secs: 7,
         },
         {
           app: 'kiro',
           name: 'Kiro',
           project: 'notes-app',
           file: 'design.md',
-          session: 'Notes cache design',
-          doc: ['# Design', '', '## Overview', 'Notes are read far more than written,', 'so the list page needs a cache.', '', '## Cache', '- Approach: TBD', '- Invalidate on save'],
+          session: 'Notes app design',
+          doc: ['# Design', '', '## Overview', 'A simple notes app. Open it and write.', '', '## First version', '- Create, edit, delete notes', '- Search: TBD'],
           history: [
-            ['user', 'Write a design doc for this feature'],
-            ['text', 'The design doc is ready. The cache approach is still open. Which one do you want?'],
-            ['files', ['requirements.md', 'design.md']],
+            ['text', 'The design doc is ready. Should search be in the first version?'],
           ],
-          said: 'For the cache in the design doc use read is, no actually, start with an in-memory cache and switch later.',
-          typed: 'For the cache in the design doc, start with an in-memory cache and switch to Redis later.',
-          secs: 5,
+          said: 'Leave search out of the first version, um, do folders first, no, tags first, and add search in the next one.',
+          typed: 'Do tags in the first version, and add search in the next one.',
+          secs: 6,
+        },
+        {
+          app: 'quick',
+          name: 'Amazon Quick',
+          recent: ['Customer feedback', 'Travel expenses'],
+          history: [
+            ['user', 'Collect this week’s feedback'],
+            ['text', 'Done. 46 in all, mostly refunds and shipping. What next?'],
+          ],
+          said: 'Make it a weekly report, focus on refunds, uh, refunds and shipping, then two, no, three slides, and send it to me by Friday.',
+          typed: 'Make it a weekly report:\n1. Focus on refunds and shipping\n2. Then make 3 slides\n3. Send it to me by Friday',
+          secs: 6,
         },
       ],
     },
   },
-  cleanup: {
-    title: 'Think out loud. No draft needed.',
-    lead: 'Ums, slips and changes of mind get cleaned up for you.',
-    said: 'What you said',
-    typed: 'What gets typed',
-    examples: [
-      {
-        said: '~~So, um,~~ I think ~~the, uh,~~ the new build is ready for testing~~, you know~~.',
-        typed: 'I think the new build is ready for testing.',
-      },
-      {
-        said: 'Let’s meet at ~~ten, no, actually make it~~ eleven tomorrow.',
-        typed: 'Let’s meet at 11 tomorrow.',
-      },
-      {
-        said: 'Check the {{cooper netties}} config before we deploy.',
-        typed: 'Check the Kubernetes config before we deploy.',
-      },
-    ],
-    note: 'Illustrative. Real results depend on the speech model and the AI model you choose.',
+  // Typing against talking (2026-12-22). keys is every key this sentence takes; build.mjs counts them.
+  // Times assume 45 words a minute typing and 150 talking.
+  race: {
+    title: '{typing} seconds to type, {talking} to say.',
+    unit: 'seconds',
+    saved: '{saved} s saved',
+    lead: 'The same request, typed on the left and spoken on the right.',
+    typing: { count: '{n} keystrokes', secs: 84, label: 'What you typed' },
+    talking: { count: '{n} key presses', secs: 25, label: 'What SayIt wrote', key: 'Right Alt', start: 'start', stop: 'done' },
+    // Someone who does not write software, asking for an app in plain words (owner, 2026-12-23). `clean` is what
+    // the "Talking to AI" template really returned.
+    keys: 'I want to make a recipe app for my family. Adding a recipe should be easy, take a photo and write a few lines about how to make it. Then it should plan what we eat this week and not keep repeating the same thing. And a shopping list, make it automatically, and let me tick things off when I have bought them.',
+    clean: ['Make a recipe app for my family.', 'Requirements:', [
+      ['Add recipes', ['Make it easy to add a recipe', 'Take a photo and write a few lines about how to make it']],
+      ['Plan meals for the week', ['Automatically plan what we eat this week', 'Don’t keep repeating the same meals']],
+      ['Create a shopping list automatically', ['Let me tick off items when I’ve bought them']],
+    ]],
+    note: 'Assumes 45 words a minute typing and 150 talking. Recognition and cleanup take another second or two.',
   },
   rules: {
-    // One screen (owner, 2026-11-10, after comparing with the Doubao IME page): heading, one line,
-    // three short facts, the fan-out picture. The preset editor card is gone (the clickable app below
-    // edits the same prompts), and the per-app rules became the third fact.
-    title: 'Write the prompt, get the text you want.',
-    lead: 'Say it once, and each preset types it its own way.',
-    facts: ['Every built-in prompt is open', 'Write your own presets', 'Switches per app'],
-    inputLabel: 'What you said',
-    input: 'Um, so I fixed the form validation on the login page, and uh, added the unit tests too, can you tell the product team it’s ready for testing tomorrow.',
-    builtin: 'Built in',
-    custom: 'Custom',
-    cards: [
-      { name: 'Intent cleanup', kind: 'builtin', desc: 'Clear, concise writing', output: 'Fixed the login page form validation and added unit tests. Please tell the product team it’s ready for testing tomorrow.' },
-      { name: 'Faithful cleanup', kind: 'builtin', desc: 'Your wording, errors fixed', output: 'I fixed the form validation on the login page and added the unit tests too. Can you tell the product team it’s ready for testing tomorrow?' },
-      { name: 'Commit message', kind: 'custom', desc: 'Your own prompt', output: 'fix(login): repair form validation and add unit tests', mono: true },
-      { name: 'Into Chinese', kind: 'custom', desc: 'Your own prompt', output: '登录页的表单校验已修复，单元测试也补上了。请告诉产品团队明天可以提测。' },
+    title: 'You decide how it writes.',
+    lead: 'Chat in WhatsApp, a proper email in Outlook.\nThe usual apps are set up. Change any style.',
+    note: 'Illustrative. Results depend on the models you use.',
+    youSaid: 'You said',
+    apps: { teams: 'Teams', outlook: 'Outlook', whatsapp: 'WhatsApp', codex: 'Codex' },
+    // The same sentences as the what's-new card in the app (client/src/features/whatsNew/demoText.ts).
+    // Change both together. The results are what the templates really returned (2026-12-23, gpt-6-luna).
+    takes: [
+      {
+        said: 'Um, the text is a bit small, my mom can’t read it, and make the buttons bigger too. The colors are a bit much, just use a white background. Then swap the picture on the home page for the beach one, no, the family photo, and put the date it was taken under it.',
+        secs: 20,
+        results: [
+          { app: 'whatsapp', mode: 'Chat reply', ask: 'The page is ready. Anything to change?', text: 'The text is a bit small, my mom can’t read it, and make the buttons bigger too. The colors are a bit much, just use a white background. Then swap the picture on the home page for the family photo, and put the date it was taken under it' },
+          { app: 'codex', mode: 'Talking to AI', ask: 'The page is ready. What should I change?', text: 'Make the text larger so my mom can read it, and make the buttons bigger. Use a white background instead of the current colors.\n\nRequirements:\n- Replace the picture on the home page with the family photo.\n- Put the date it was taken under the photo.' },
+        ],
+      },
+      {
+        said: 'Um, I read the contract and it’s fine, just the payment, could we split it into two, and get back to me this week, thanks.',
+        secs: 8,
+        results: [
+          { app: 'teams', mode: 'Chat reply', ask: 'Have you read the contract?', text: 'I read the contract and it’s fine. Could we split the payment into 2? Get back to me this week, thanks' },
+          { app: 'outlook', mode: 'Email', ask: 'Subject: Re: Contract', text: 'I read the contract, and it’s fine except for the payment. Could we split it into two payments?\n\nCould you get back to me this week?\n\nThanks,' },
+        ],
+      },
     ],
   },
-  selfhost: {
-    title: 'Self-host it for your team or company.',
-    lead: 'The server is open source and runs on your own machine. The whole team shares one, and audio and text never leave your network.',
-    // The fourth fact is what is left of the three-row speed table (2026-11-10); the full numbers
-    // are in the README and llms.txt.
-    facts: [
-      ['container', 'One Docker Compose command'],
-      ['link', 'Teammates just enter its address'],
-      ['gauge', 'Concurrency limits and quotas built in'],
-      ['zap', '5 minutes of audio in about 3 s on an A10G'],
+  // Context-aware writing. was / now: the same document before and after; **…** is the selection and then
+  // what replaced it, | is the caret. `now` is what the app's own prompts really returned (2026-12-23,
+  // gpt-6-luna). It is off by default and cannot read every app, so the note stays.
+  context: {
+    title: 'Context awareness.',
+    lead: 'Select text, and what you say is the instruction.\nTranslate it, shorten it, change the tone.\nWith nothing selected, it carries on from the names and numbering above.',
+    note: 'Off by default: turn it on under AI cleanup. Some apps are not supported.',
+    takes: [
+      {
+        file: 'House notes.txt', does: 'Translate', secs: 3,
+        said: 'Translate this into Spanish.',
+        was: 'House notes\n**The door code is 0628. Slippers are on your right as you come in.\nPlease put trash in the bin by the door, and keep it down after 10 pm.**',
+        now: 'House notes\n**El código de la puerta es 0628. Las pantuflas están a tu derecha al entrar.\nPor favor, tira la basura en el cubo que está junto a la puerta y no hagas ruido después de las 10 p. m.**',
+      },
+      {
+        file: 'Lunch.txt', does: 'Tighten', secs: 4,
+        said: 'Um, this is too long, tighten it up.',
+        was: 'Saturday lunch\n**Hi everyone, about lunch this Saturday, since the forecast says it might rain that day, we talked it over and decided to move it from the park to Maya’s place. The time is not changing, so it is still 11 am.**',
+        now: 'Saturday lunch\n**Hi everyone, due to possible rain, we’re moving Saturday’s lunch from the park to Maya’s place. Same time: 11 am.**',
+      },
+      {
+        file: 'Who does what.txt', does: 'Carry on', secs: 5,
+        said: 'Um, Shivon brings drinks and, uh, paper cups.',
+        was: 'Saturday lunch: who does what\nComing: Maya, Siobhan, Kaito\n\n1. Maya: tables and chairs\n2. Kaito: cake and fruit\n3. |',
+        now: 'Saturday lunch: who does what\nComing: Maya, Siobhan, Kaito\n\n1. Maya: tables and chairs\n2. Kaito: cake and fruit\n3. **Siobhan: drinks and paper cups.**',
+      },
     ],
+  },
+  market: {
+    title: 'Plenty of templates, free to share.',
+    lead: 'Add a ready-made one with a click.\nShare your own.',
+    note: 'Illustrative. See the app for what is in the market today.',
+    heads: ['Template market', 'My presets'],
+    shared: [['star', 'Social posts', 'by Maya'], ['service', 'Support reply', 'by Ken'], ['book', 'Reading notes', 'by Lin']],
+    builtin: ['proofread', 'Faithful proofread'],
+    own: ['chart', 'Weekly report'],
+    byYou: 'by you',
+    pending: 'In review',
+    approved: 'Listed',
+  },
+  selfhost: {
+    title: 'Host it yourself. Data stays in.',
+    lead: 'An open-source server, one command to install, shared by the whole team.',
     diagram: {
       boundary: 'Company network',
-      people: ['Engineering', 'Product', 'Support'],
+      people: [['Engineering', 'in the terminal'], ['Product', 'in a document'], ['Support', 'in a chat']],
       server: 'SayIt server',
-      serverSub: 'GPU · Qwen3-ASR',
-      llm: 'In-house LLM',
-      llmSub: 'Optional',
+      specs: [['Speech', 'Qwen3-ASR'], ['AI cleanup', 'Your in-house LLM'], ['Audio', 'Not kept']],
       outside: 'Internet',
-      blocked: 'Stays inside',
     },
-    github: 'View on GitHub',
-    guide: 'Server guide',
+    guide: 'Read the server guide',
   },
   // Where speech is recognized (owner, 2026-10-18: the old title, lead and table cards were weak).
   // Since 2026-11-10 the cards carry one line of cost and setup and no model lists; the models are
   // one strip under the cards. The first field of a strip item is a file in server/web/img/logos/;
   // 'plug' marks a protocol entry with no brand.
   modes: {
-    title: 'You choose where your speech is recognized.',
-    lead: 'Only two things differ: where the audio goes, and whose model hears it.',
-    pc: 'Your PC',
-    speak: 'You talk',
+    // The visitor decides where the audio goes. One picture since 2026-12-22 (three cards before):
+    // the white area is your computer, and a line either stays inside it or leaves.
+    title: 'Your voice goes where you say.',
+    lead: 'Keep it on your computer, or hand it to a provider you trust. Switch any time.',
+    // Three things side by side, all visible without a click.
     items: [
-      {
-        id: 'local',
-        name: 'Local mode',
-        head: 'Works offline',
-        dest: 'On your PC',
-        privacy: 'Audio never leaves your PC',
-        line: 'Free. Download one model first, from 240 MB.',
-      },
-      {
-        id: 'cloud',
-        name: 'Cloud API mode',
-        head: 'The big providers’ models',
-        dest: 'Provider',
-        privacy: 'Audio goes straight to the provider, not through SayIt',
-        line: 'Your own API key. Pay the provider for usage.',
-      },
-      {
-        id: 'server',
-        name: 'Server mode',
-        tag: 'Default',
-        head: 'Talk right after install',
-        dest: 'Server',
-        privacy: 'Audio goes to the server you connect to and is not kept',
-        line: 'The trial server is free, with limits.',
-      },
+      { id: 'local', name: 'Your computer', facts: ['Audio never leaves', 'Free, works offline'] },
+      { id: 'cloud', name: 'Cloud API', facts: ['Straight to the provider', 'Pay for usage'] },
+      { id: 'server', name: 'A server', facts: ['Audio is not kept', 'The trial one is free'] },
     ],
     // Recognition and AI cleanup in one row, each brand once. Local models go under their maker:
     // Qwen includes the local Qwen3-ASR, SenseVoice stands for Alibaba's SenseVoice / Fun-ASR,
-    // Nemotron for NVIDIA's Nemotron / Parakeet.
+    // Nemotron for NVIDIA's Nemotron / Parakeet. The first field of an item is a file in
+    // server/web/img/logos/; 'plug' marks a protocol entry with no brand.
     strip: {
-      title: 'Models and providers',
-      sub: 'Pick recognition and AI cleanup separately. AI cleanup works in every mode.',
+      title: 'Models and providers for recognition and AI cleanup',
       items: [['qwen', 'Qwen'], ['alibaba', 'SenseVoice'], ['nvidia', 'Nemotron'], ['doubao', 'Doubao'], ['mimo', 'Xiaomi MiMo'], ['openai', 'OpenAI'], ['gemini', 'Gemini'], ['deepseek', 'DeepSeek'], ['zhipu', 'Zhipu GLM'], ['groq', 'Groq'], ['openrouter', 'OpenRouter'], ['ollama', 'Ollama'], ['plug', 'OpenAI-compatible']],
     },
   },
   app: {
-    title: 'App walkthrough',
-    lead: 'This is the real SayIt main window, filled with sample data. Click around. Recording and model downloads need the desktop app, so they do nothing here.',
-    tryLabel: 'Try',
-    tries: [['history', 'Browse history'], ['engine', 'Switch recognition'], ['ai', 'Edit a prompt'], ['settings:appearance', 'Restyle the overlay']],
+    title: 'Simple from the first look.',
+    lead: 'This is the real app. Click around.',
     frameTitle: 'SayIt main window (sample data)',
-  },
-  demo: {
-    title: 'Try it in your browser',
-    lead: 'Talk for a few seconds. The recording is sent to the SayIt trial server.',
-    // 5 minutes, the app's own limit per take (MAX_RECORDING_SEC = 300); the server's default too.
-    points: [['wand2', 'Cleaned up into written text as you stop'], ['clock', 'Up to 5 minutes per take'], ['user', 'Nothing to install, no sign-up']],
-    window: 'SayIt web demo',
-    start: 'Start recording',
-    resultLabel: 'Result',
-    placeholder: 'Press the button on the left and talk. Your text will appear here.',
-    rawLabel: 'Raw transcript',
-    copy: 'Copy text',
-    again: 'Record again',
-    play: 'Play recording',
-    downloadAudio: 'Download recording',
-    speed: 'Playback speed',
-    noscript: 'The online demo needs JavaScript and a microphone. The desktop app works without it.',
   },
   faq: {
     title: 'Questions, answered.',
-    // Each answer starts with the answer, then one concrete detail (owner, 2026-10-18: the old ones
-    // were long and read like a manual).
+    // Each answer starts with the answer, then one concrete detail (owner, 2026-10-18). Six on the
+    // page (2026-12-22): the ones that decide whether to install. `more` only goes into llms.txt.
     items: [
       {
         q: 'Is it free?',
@@ -245,27 +241,29 @@ export default {
       },
       {
         q: 'Are my recordings kept?',
-        a: 'Your history and recordings stay on your own PC. In Local mode the audio never leaves it; in Cloud API mode it goes straight to your provider; in Server mode the server recognizes it and does not keep it.',
-      },
-      {
-        q: 'Is there a Mac or phone version?',
-        a: 'Mac, yes: it needs Apple silicon (M1 or later) and macOS 14 or later, and the dmg is on GitHub. There is no phone version yet.',
+        a: 'Your history and recordings stay on your own computer. In Local mode the audio never leaves it; in Cloud API mode it goes straight to your provider; in Server mode the server recognizes it and does not keep it.',
       },
       {
         q: 'Do I have to replace my keyboard or input method?',
         a: 'No. SayIt only takes a shortcut. Keep typing as you do now, and press the shortcut when you want to talk.',
       },
       {
+        q: 'How does the shortcut work?',
+        a: 'Press Right Alt once to start and again to finish, and the cleaned-up text is typed for you. To talk while holding the key instead, hold it for more than 0.3 seconds and let go to finish. The shortcut can be another key or a mouse side button. On a Mac the default is Right ⌘.',
+      },
+      {
+        q: 'What does it run on?',
+        a: 'Windows 10 and 11, and Macs with Apple silicon (M1 or later) on macOS 14 or later. There is no phone version yet. You do not need a powerful computer or a GPU: Local mode runs on the CPU, and the other two modes ask nothing of your computer.',
+      },
+      {
+        q: 'How does it compare with Typeless or Wispr Flow?',
+        a: 'It does the same job. They are subscription cloud services; SayIt is free and open source, lets you write your own prompts, and can recognize speech on your computer or your company’s network. It runs on Windows and Mac.',
+      },
+    ],
+    more: [
+      {
         q: 'Does it work in Claude Code, Codex and Kiro?',
         a: 'Yes. Text lands at the cursor, so terminals, IDEs, browsers and chat apps all work. The built-in conversational preset is made for instructing AI tools, and presets can switch per app.',
-      },
-      {
-        q: 'How does the shortcut work?',
-        a: 'Press Right Alt once to start and again to finish, and the cleaned-up text is typed for you. To talk while holding the key instead, hold it for more than 0.3 seconds and let go to finish. The shortcut can be another key or a mouse side button. Voice translate and Ask anything each work once you give them a key combination. On a Mac the default is Right ⌘ to start and finish.',
-      },
-      {
-        q: 'Do I need a powerful PC?',
-        a: 'No, and no GPU either. Server mode and Cloud API mode ask nothing of your PC. Local mode runs on the CPU and uses a GPU when there is one.',
       },
       {
         q: 'Which languages does it understand?',
@@ -275,14 +273,10 @@ export default {
         q: 'How do we run it inside our company?',
         a: 'Set up one NVIDIA GPU server with 16 GB of VRAM or more and start it with one Docker Compose command. Teammates enter its address under Voice engine → Server mode.',
       },
-      {
-        q: 'How does it compare with Typeless or Wispr Flow?',
-        a: 'It does the same job. They are subscription cloud services; SayIt is free and open source, lets you write your own prompts, and can recognize speech on your computer or your company’s network. It runs on Windows and Mac.',
-      },
     ],
   },
   closer: {
-    title: 'Press Right Alt. Say it.',
+    title: 'Say the next one.',
     lead: 'Free for Windows 10 and 11, and macOS 14 or later.',
   },
   footer: {
@@ -294,7 +288,6 @@ export default {
     download: 'Download',
     releases: 'All releases',
     changelog: 'Changelog',
-    demo: 'Web demo',
     serverGuide: 'Server guide',
     asrGuide: 'Speech recognition setup (Chinese)',
     aiGuide: 'AI cleanup setup (Chinese)',
@@ -302,8 +295,8 @@ export default {
     feedback: 'Feedback board',
     contributing: 'Contributing',
     video: '',
-    wechat: '',
-    // The license is moving to Apache-2.0 later (owner, 2026-10-13): change this and LICENSE_URL in build.mjs then.
+    follow: null,
+    // Staying on AGPL-3.0 (owner, 2026-12-23). If that ever changes, change this and LICENSE_URL in build.mjs.
     license: 'Open source under AGPL-3.0.',
     credits: 'Made by crosswk and contributors.',
   },
@@ -315,6 +308,7 @@ export default {
       'Local speech recognition with GGUF models and GPU acceleration',
       'Cloud API mode with your own speech and AI provider keys',
       'Built-in team server, deployable inside a company network with Docker Compose',
+      'Select text and say how to translate, shorten or rewrite it, or carry on with the names and numbering already there',
       'Hotwords, live captions and local history',
     ],
   },

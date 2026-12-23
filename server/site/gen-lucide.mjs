@@ -28,6 +28,10 @@ const map = {
   // The company-network diagram, the model wall and the per-app rules.
   globe: 'globe', shieldCheck: 'shield-check', plug: 'plug', container: 'container', link: 'link', gauge: 'gauge',
   notepadText: 'notepad-text',
+  // The template market.
+  share2: 'share-2', pointer: 'mouse-pointer-2',
+  // Amazon Quick's sidebar in the hero.
+  activity: 'activity', library: 'library', layers: 'layers', repeat: 'repeat', arrowLeft: 'arrow-left', arrowRight: 'arrow-right',
 }
 
 const out = {}

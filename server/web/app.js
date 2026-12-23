@@ -1,6 +1,7 @@
-/* SayIt public site: download link, tabs, hero replay, and the browser demo.
+/* SayIt public site: download link, hero replay, the framed app.
    All copy that crawlers should see lives in the HTML (server/site/build.mjs).
-   This file only holds strings for runtime states. */
+   There is no web demo any more (owner, 2026-12-22); the server's /ws/transcribe?client=web_demo is
+   still there but nothing on the page uses it. */
 
 const LOCALE = (document.documentElement.lang || 'en').toLowerCase().startsWith('zh') ? 'zh-CN' : 'en'
 
@@ -8,152 +9,9 @@ const LOCALE = (document.documentElement.lang || 'en').toLowerCase().startsWith(
 // so it keeps the static Windows-first look rather than pushing a dmg it can't open.
 const onMac = /Macintosh/.test(navigator.userAgent) && !(navigator.maxTouchPoints > 1)
 
-// Each visitor's own platform gets the accent. Swapping classes, not order, so nothing moves after load.
-if (onMac) {
-  document.querySelectorAll('[data-dl-platform]').forEach((a) => {
-    const mine = a.dataset.dlPlatform === 'mac'
-    a.classList.toggle('btn-accent', mine)
-    a.classList.toggle('btn-standard', !mine)
-  })
-}
-
-const MESSAGES = {
-  en: {
-    'status.unavailable': 'Demo offline',
-    'status.connecting': 'Connecting…',
-    'status.connectionFailed': 'Could not connect',
-    'overlay.listening': 'Listening…',
-    'status.disconnected': 'Disconnected, retrying…',
-    'status.busy': 'Busy right now, retrying shortly…',
-    'status.retry': 'Could not connect. Press record to try again.',
-    'status.dropped': 'Connection lost while recording',
-    'status.rejected': 'Not available on this address',
-    'status.insecure': 'Needs an HTTPS page',
-    'status.quota': 'Demo limit reached for now',
-    'status.ready': 'Ready',
-    'status.requestFailed': 'Request failed',
-    'status.recording': 'Listening…',
-    'status.processing': 'Transcribing…',
-    'status.recordingFailed': 'Could not start recording',
-    'status.micDenied': 'Microphone access is blocked',
-    'status.initFailed': 'Could not load the demo',
-    'demo.start': 'Start recording',
-    'demo.stop': 'Stop recording',
-    'demo.offline': 'The online demo is offline right now. The desktop app works on its own.',
-    'demo.rejected': 'The online demo can’t be used from this address. The desktop app works on its own.',
-    'demo.insecure': 'Browsers only allow recording on HTTPS pages. Open this site from an https:// address to try it.',
-    'result.receiving': 'Receiving audio…',
-    // Not "no speech was recognized": an empty result can also mean the call failed on the way
-    // (quota exhausted, server closed the stream). Naming a cause we did not verify sends people
-    // off to debug a microphone that works fine.
-    'result.empty': 'No text came back for this recording.',
-    // The app's recording.remainingSeconds.
-    'timer.remaining': '{s}s left',
-    'result.labelRaw': 'Result',
-    'result.labelAi': 'Cleaned up by AI',
-    'result.aiFailed': 'AI cleanup did not go through this time, so this is the raw transcript.',
-    'result.audio': 'Audio {s} s',
-    'result.asr': 'Recognition {s} s',
-    'result.ai': 'AI cleanup {s} s',
-    'copy.copy': 'Copy text',
-    'copy.copied': 'Copied',
-    'error.audioContext': 'This browser cannot record audio here.',
-  },
-  'zh-CN': {
-    'status.unavailable': '暂未开放',
-    'status.connecting': '连接中…',
-    'status.connectionFailed': '连接失败',
-    'overlay.listening': '正在聆听…',
-    'status.disconnected': '已断开，正在重连…',
-    'status.busy': '体验的人有点多，稍后自动重试…',
-    'status.retry': '没连上，点录音按钮再试一次',
-    'status.dropped': '录音时连接断了',
-    'status.rejected': '当前网址用不了在线体验',
-    'status.insecure': '需要 HTTPS 页面',
-    'status.quota': '体验次数暂时用完了',
-    'status.ready': '准备就绪',
-    'status.requestFailed': '请求失败',
-    'status.recording': '正在听…',
-    'status.processing': '识别中…',
-    'status.recordingFailed': '录音没能开始',
-    'status.micDenied': '麦克风权限被拦住了',
-    'status.initFailed': '在线体验加载失败',
-    'demo.start': '开始录音',
-    'demo.stop': '结束录音',
-    'demo.offline': '在线体验暂时关闭了，桌面客户端不受影响。',
-    'demo.rejected': '当前网址暂时用不了在线体验，桌面客户端不受影响。',
-    'demo.insecure': '浏览器只允许在 HTTPS 页面里录音，换成 https:// 开头的网址再试。',
-    'result.receiving': '正在接收语音…',
-    'result.empty': '这次没有返回文字。',
-    'timer.remaining': '剩余 {s}s',
-    'result.labelRaw': '识别结果',
-    'result.labelAi': 'AI 整理后',
-    'result.aiFailed': '这次 AI 整理没成功，显示的是识别原文。',
-    'result.audio': '语音 {s} 秒',
-    'result.asr': '识别 {s} 秒',
-    'result.ai': 'AI 整理 {s} 秒',
-    'copy.copy': '复制文本',
-    'copy.copied': '已复制',
-    'error.audioContext': '这个浏览器在这里录不了音。',
-  },
-}
-
-const tr = (key, vars = {}) => {
-  const template = MESSAGES[LOCALE][key] ?? MESSAGES.en[key] ?? key
-  return template.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? ''))
-}
-const $ = (id) => document.getElementById(id)
+// The one string the script writes into the page: the live caption before the first words arrive.
+const LISTENING = LOCALE === 'zh-CN' ? '正在聆听…' : 'Listening…'
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
-
-/* ── Tabs (selector bar, Settings nav, mode radio cards) ─────────────────── */
-
-function initTabs(list) {
-  const tabs = Array.from(list.querySelectorAll('[role="tab"]'))
-  const vertical = list.getAttribute('aria-orientation') === 'vertical'
-  const panelOf = (tab) => document.getElementById(tab.getAttribute('aria-controls'))
-  const select = (tab, focus) => {
-    tabs.forEach((t) => {
-      const on = t === tab
-      t.setAttribute('aria-selected', String(on))
-      t.tabIndex = on ? 0 : -1
-      const panel = panelOf(t)
-      if (panel) panel.hidden = !on
-    })
-    if (focus) tab.focus({ preventScroll: true })
-  }
-  // Keep the chosen item visible when the list scrolls sideways on small screens. Scroll only the
-  // list itself: scrollIntoView would also scroll the page, and on load that jumps past the hero.
-  const reveal = (tab) => {
-    if (list.scrollWidth <= list.clientWidth) return
-    const left = tab.offsetLeft - list.offsetLeft
-    const right = left + tab.offsetWidth
-    if (left < list.scrollLeft) list.scrollLeft = left - 8
-    else if (right > list.scrollLeft + list.clientWidth) list.scrollLeft = right - list.clientWidth + 8
-  }
-  // Without JavaScript every panel stays visible (and readable by crawlers); with it, one at a time.
-  select(tabs.find((t) => t.getAttribute('aria-selected') === 'true') || tabs[0], false)
-  list.addEventListener('click', (e) => {
-    const tab = e.target.closest('[role="tab"]')
-    if (!tab) return
-    select(tab, false)
-    reveal(tab)
-  })
-  list.addEventListener('keydown', (e) => {
-    const i = tabs.indexOf(document.activeElement)
-    if (i < 0) return
-    const next = vertical ? ['ArrowDown', 'ArrowRight'] : ['ArrowRight']
-    const prev = vertical ? ['ArrowUp', 'ArrowLeft'] : ['ArrowLeft']
-    let j = -1
-    if (next.includes(e.key)) j = (i + 1) % tabs.length
-    else if (prev.includes(e.key)) j = (i - 1 + tabs.length) % tabs.length
-    else if (e.key === 'Home') j = 0
-    else if (e.key === 'End') j = tabs.length - 1
-    if (j < 0) return
-    e.preventDefault()
-    select(tabs[j], true)
-    reveal(tabs[j])
-  })
-}
 
 /* ── Overlay waveform: client/src/services/waveform.ts computeBarsFromPCM, ported ──
    Every bar is the RMS of one slice of the same audio frame, through an adaptive gain, a tanh
@@ -182,24 +40,21 @@ function stepWave(s, sliceRms, frameRms) {
   }
   return s.prev
 }
-function barsFromPcm(pcm, s) {
-  const n = s.prev.length
-  if (!pcm.length) return s.prev
-  let sum = 0
-  for (let i = 0; i < pcm.length; i++) sum += (pcm[i] / 32768) ** 2
-  const per = Math.max(1, Math.floor(pcm.length / n))
-  const slices = new Array(n)
-  for (let i = 0; i < n; i++) {
-    const start = i * per
-    const end = i === n - 1 ? pcm.length : Math.min(pcm.length, start + per)
-    let acc = 0
-    for (let j = start; j < end; j++) acc += (pcm[j] / 32768) ** 2
-    slices[i] = Math.sqrt(acc / Math.max(1, end - start))
-  }
-  return stepWave(s, slices, Math.sqrt(sum / pcm.length))
-}
 // Slices of one speech frame differ a lot (pitch periods fall across them); silence is flat noise.
 const synthSlices = (frame, n) => Array.from({ length: n }, () => frame * (0.45 + Math.random() * 1.1))
+// How loud a voice is right now: phrases of uneven length with a breath between them, syllables of uneven
+// stress. A plain sine is flattened by the adaptive gain and the bars just tremble at one height.
+// Same formula as spokenLevel in client/src/features/whatsNew/demos.tsx.
+function spokenLevel(t) {
+  const stress = (k) => { const x = Math.sin(k * 127.1 + 11.7) * 43758.5453; return x - Math.floor(x) }
+  const phrase = Math.floor(t / 1.5)
+  const within = t / 1.5 - phrase
+  const breath = 0.68 + 0.14 * stress(phrase)
+  if (within > breath) return 0.002
+  const beat = t * 4.6
+  const syllable = Math.sin((beat - Math.floor(beat)) * Math.PI) ** 1.3
+  return 0.09 * (0.3 + 0.7 * stress(Math.floor(beat) + 50)) * (0.12 + 0.88 * syllable) * Math.min(1, (breath - within) * 8) * (0.85 + Math.random() * 0.3)
+}
 function paintBars(els, heights) {
   for (let i = 0; i < els.length; i++) {
     const h = Math.round(heights[i] ?? WAVE.minHeight)
@@ -208,12 +63,202 @@ function paintBars(els, heights) {
   }
 }
 
+/* ── One thing moves at a time ───────────────────────────────────────────── */
+
+// With a tall window or the page zoomed out, the hero, the keyboard and the closing are all in view, and all
+// of them moving left nothing to look at (owner, 2026-12-23). So they take turns: the one you are at plays,
+// the others stand as finished pictures. Whoever is playing keeps the turn while most of it is in view;
+// after that it is the first one down the page that is. Pointing at one gives it the turn.
+const turns = (() => {
+  const parts = []
+  let mine = null
+  let pointed = null
+  let queued = false
+  let settle = 0
+  const share = (p) => {
+    const r = p.el.getBoundingClientRect()
+    const seen = Math.min(r.bottom, innerHeight) - Math.max(r.top, 64) // 64: the top bar
+    return Math.max(0, seen) / Math.min(r.height, innerHeight - 64)
+  }
+  const choose = () => {
+    if (document.hidden) return null
+    if (pointed && share(pointed) > 0.3) return pointed
+    if (mine && share(mine) > 0.6) return mine
+    const seen = parts.map((p) => [share(p), p])
+    const first = seen.find(([s]) => s > 0.6)
+    if (first) return first[1]
+    const [most, p] = seen.reduce((a, b) => (b[0] > a[0] ? b : a), [0, null])
+    return most > 0.3 ? p : null
+  }
+  const update = () => {
+    queued = false
+    const next = choose()
+    if (next === mine) return
+    mine?.stop()
+    mine = next
+    // Not for something that is only passing by.
+    clearTimeout(settle)
+    if (next) settle = setTimeout(() => next.start(), 200)
+  }
+  const ask = () => {
+    if (queued) return
+    queued = true
+    requestAnimationFrame(update)
+  }
+  addEventListener('scroll', ask, { passive: true })
+  addEventListener('resize', ask)
+  document.addEventListener('visibilitychange', update)
+  return {
+    // stop() has to leave the part as a finished picture. It can come before start() has been called.
+    add(el, start, stop) {
+      const p = { el, start, stop }
+      parts.push(p)
+      parts.sort((a, b) => (a.el.compareDocumentPosition(b.el) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1))
+      el.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') { pointed = p; ask() } })
+      el.addEventListener('pointerleave', () => { if (pointed === p) pointed = null })
+      ask()
+    },
+  }
+})()
+
+// How long a written result stays: long enough to read it, no longer. Everything before it, the speaking and
+// the waiting, runs faster than life (owner, 2026-12-23: quicker overall, slow only where there is reading).
+function readingMs(text) {
+  const cjk = (text.match(/[\u3400-\u9fff]/g) || []).length
+  return Math.min(3800, Math.max(1900, 1200 + cjk * 28 + (text.length - cjk) * 10))
+}
+
+/* ── The live caption ────────────────────────────────────────────────────── */
+
+/* A port of client/src/overlay/smoothCaption.ts + CaptionBubble.tsx. Change the app first, then here.
+   One thing moves: the front x, how far along the unwrapped text has been shown. The characters it
+   has passed are visible and the bubble's right edge sits on it, so text and bubble cannot drift
+   apart. The front chases the end of the text with a critically damped spring, so batches of words
+   arriving from the recognizer join into one steady flow. At full width the text wraps instead;
+   height grows to three lines, then the text slides up. */
+const CAP = { maxWidth: 440, chrome: 34, caret: 4, maxHeight: 72, rate: 12, minSpeed: 90 }
+
+function followStep(x, velocity, target, dtMs) {
+  if (x >= target) return { x: target, velocity: 0 }
+  const dt = Math.max(0, dtMs) / 1000
+  const offset = x - target
+  const drift = (velocity + CAP.rate * offset) * dt
+  const decay = Math.exp(-CAP.rate * dt)
+  const next = Math.max(target + (offset + drift) * decay, x + CAP.minSpeed * dt)
+  if (next >= target) return { x: target, velocity: 0 }
+  return { x: next, velocity: (velocity - CAP.rate * drift) * decay }
+}
+
+function makeCaption(cap, room) {
+  const body = cap.querySelector('.ov-cap-body')
+  const measure = cap.querySelector('[data-cap-measure]')
+  const content = cap.querySelector('.ov-cap-content')
+  const text = cap.querySelector('[data-cap-text]')
+  let x = 0
+  let velocity = 0
+  let widest = 0
+  let raf = 0
+  const stop = () => cancelAnimationFrame(raf)
+
+  const set = (target, { placeholder = false, instant = false } = {}) => {
+    stop()
+    const inner = Math.min(CAP.maxWidth, room()) - CAP.chrome
+    cap.classList.toggle('is-empty', placeholder)
+    content.style.width = `${inner}px`
+    measure.textContent = target
+    const node = measure.firstChild
+    if (!node) return
+    const ends = [0]
+    for (const ch of target) ends.push(ends[ends.length - 1] + ch.length)
+    const range = document.createRange()
+    range.setStart(node, 0)
+    const edgeOf = (n) => {
+      if (n <= 0) return 0
+      range.setEnd(node, ends[n])
+      return range.getBoundingClientRect().width
+    }
+    const revealed = () => {
+      let lo = 0
+      let hi = ends.length - 1
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1
+        if (edgeOf(mid) <= x + 0.5) lo = mid
+        else hi = mid - 1
+      }
+      return lo
+    }
+    const end = edgeOf(ends.length - 1)
+    const paint = () => {
+      widest = Math.min(inner, Math.max(widest, x + (placeholder ? 0 : CAP.caret)))
+      cap.style.width = `${widest + CAP.chrome}px`
+      text.textContent = target.slice(0, ends[revealed()])
+      const full = content.offsetHeight
+      const shown = Math.min(full, CAP.maxHeight)
+      body.style.height = `${shown}px`
+      body.classList.toggle('is-over', full > shown)
+      content.style.transform = `translateY(${shown - full}px)`
+    }
+    if (placeholder || instant) {
+      x = end
+      velocity = 0
+      paint()
+      if (placeholder) x = 0
+      return
+    }
+    x = Math.min(x, end)
+    paint()
+    let last = null
+    const step = (ts) => {
+      const next = followStep(x, velocity, end, last === null ? 16 : ts - last)
+      last = ts
+      x = next.x
+      velocity = next.velocity
+      paint()
+      if (x < end) raf = requestAnimationFrame(step)
+    }
+    if (x < end) raf = requestAnimationFrame(step)
+  }
+  const reset = () => {
+    stop()
+    x = 0
+    velocity = 0
+    widest = 0
+  }
+  return { set, reset }
+}
+
+/* The pill between recording and processing (client/src/overlay/pillMorph.ts and index.css): the last
+   frame of bars flattens and gathers into the progress track, and the width springs to its new size. */
+const SPRING = 'linear(0, 0.03, 0.106, 0.207, 0.32, 0.434, 0.543, 0.642, 0.728, 0.802, 0.862, 0.91, 0.948, 0.976, 0.996, 1.01, 1.019, 1.023, 1.025, 1.025, 1.024, 1.021, 1.018, 1.015, 1.013, 1.01, 1.008, 1.006, 1.004, 1.003, 1)'
+
+function morphPill(pill, bars, change) {
+  const from = pill.getBoundingClientRect().width
+  const ghost = document.createElement('span')
+  ghost.className = 'ov-collapse'
+  ghost.style.setProperty('--collapse-scale', String(48 / (bars.length * 2.5 + (bars.length - 1) * 2)))
+  bars.forEach((b) => {
+    const g = b.cloneNode()
+    g.style.setProperty('--from-h', b.style.height)
+    ghost.append(g)
+  })
+  change()
+  pill.append(ghost)
+  setTimeout(() => ghost.remove(), 400)
+  const to = pill.getBoundingClientRect().width
+  const keys = [{ width: `${from}px` }, { width: `${to}px` }]
+  try {
+    pill.animate(keys, { duration: 500, easing: SPRING })
+  } catch (_) {
+    pill.animate(keys, { duration: 360, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' })
+  }
+}
+
 /* ── Hero replay ─────────────────────────────────────────────────────────── */
 
 /* The stage replays what the app does, phase for phase (client/src/overlay/Overlay.tsx):
    preparing (three dots in a 48px pill) -> listening (bars follow the voice; the live caption
-   grows a few characters at a time, the way streaming ASR delivers partial results) ->
-   processing (the progress track) -> the overlay hides and the clean text is pasted in one go.
+   flows out as makeCaption describes) -> processing (the bars gather into the progress track, the
+   caption fades) -> the overlay hides and the clean text is pasted in one go.
    The old version typed character by character into a growing, re-centring bubble with
    strike-throughs; the owner found it jittery and unlike the app (2026-10-13).
    Clicking a tab stops the replay and shows that tab's finished frame. */
@@ -222,11 +267,12 @@ function initReplay() {
   if (!fig) return
   const tabs = Array.from(fig.querySelectorAll('.switcher [role="tab"]'))
   const panes = tabs.map((t) => document.getElementById(t.getAttribute('aria-controls')))
-  const cap = fig.querySelector('.ov-cap')
-  const capText = fig.querySelector('[data-cap-text]')
+  const pill = fig.querySelector('.ov-pill')
+  const capEl = fig.querySelector('.ov-cap')
   const bars = Array.from(fig.querySelectorAll('.ov-bars i'))
   const timer = fig.querySelector('[data-timer]')
-  if (!tabs.length || panes.some((p) => !p) || !cap || !capText || !timer) return
+  if (!tabs.length || panes.some((p) => !p) || !capEl || !pill || !timer) return
+  const cap = makeCaption(capEl, () => fig.clientWidth - 16)
 
   const scripts = tabs.map((tab, i) => {
     const typed = panes[i].querySelector('[data-typed]')
@@ -241,20 +287,20 @@ function initReplay() {
   let level = 0
   let speaking = false
 
-  // Partial results arrive two to four characters (or one or two words) at a time.
+  // Partial results arrive in small batches, as in the app's own preview (AppearancePage.tsx).
   const chunks = (text) => {
     const out = []
     if (byChar) {
       const ch = Array.from(text)
       for (let i = 0; i < ch.length;) {
-        const n = 2 + Math.floor(Math.random() * 3)
+        const n = 4 + Math.floor(Math.random() * 4)
         out.push(ch.slice(i, i + n).join(''))
         i += n
       }
     } else {
       const words = text.split(/(?<=\s)/)
       for (let i = 0; i < words.length;) {
-        const n = 1 + Math.floor(Math.random() * 2)
+        const n = 2 + Math.floor(Math.random() * 2)
         out.push(words.slice(i, i + n).join(''))
         i += n
       }
@@ -291,8 +337,8 @@ function initReplay() {
   const finish = (i) => {
     const s = scripts[i]
     show(i)
-    cap.classList.remove('is-empty')
-    capText.textContent = s.said
+    cap.reset()
+    cap.set(s.said, { instant: true })
     s.typedEl.textContent = s.typed
     timer.textContent = `${s.secs}s`
     stopWave(true)
@@ -307,13 +353,13 @@ function initReplay() {
     fig.dataset.state = 'idle'
     s.typedEl.textContent = ''
     s.typedEl.classList.remove('is-pasted')
-    cap.classList.add('is-empty')
-    capText.textContent = tr('overlay.listening')
+    cap.reset()
+    cap.set(LISTENING, { placeholder: true })
     timer.textContent = '0s'
     stopWave(false)
-    await wait(700, id)
+    await wait(450, id)
     fig.dataset.state = 'preparing'
-    await wait(380, id)
+    await wait(280, id)
     fig.dataset.state = 'listening'
     speaking = false
     startWave()
@@ -322,65 +368,52 @@ function initReplay() {
     tick = setInterval(() => {
       timer.textContent = `${Math.floor((performance.now() - started) / 1000)}s`
     }, 250)
-    await wait(450, id)
+    await wait(300, id)
     let shown = ''
     for (const c of chunks(s.said)) {
       speaking = true
       level = 0.05 + Math.random() * 0.04
-      await wait((byChar ? 200 : 220) + Math.random() * 120, id)
+      await wait(230 + Math.random() * 110, id)
       shown += c
-      cap.classList.remove('is-empty')
-      capText.textContent = shown
+      cap.set(shown)
       // A breath after each clause: the bars sink (slowly, as the app's decay does) before the next words.
       if (/[，。、,.]\s*$/.test(c)) {
         speaking = false
-        await wait(280, id)
+        await wait(160, id)
       }
     }
     speaking = false
-    await wait(650, id)
+    await wait(400, id)
     clearInterval(tick)
-    stopWave(false)
-    fig.dataset.state = 'thinking'
-    await wait(1300, id)
+    clearInterval(wave)
+    morphPill(pill, bars, () => { fig.dataset.state = 'thinking' })
+    await wait(850, id)
     fig.dataset.state = 'done'
     await wait(180, id)
     s.typedEl.textContent = s.typed
     s.typedEl.classList.add('is-pasted')
-    await wait(2600, id)
+    await wait(readingMs(s.typed), id)
   }
 
-  /* Plays Claude Code -> Codex -> Kiro and starts over, for as long as the page is open (owner,
-     2026-10-18: no replay button, keep cycling). It waits while the stage is off screen or the tab
-     is hidden, so a page left open in the background does not keep animating. */
-  let onScreen = false
-  let wake = null
-  const visible = () => onScreen && !document.hidden
-  const whenVisible = (id) =>
-    visible()
-      ? Promise.resolve()
-      : new Promise((resolve, reject) => {
-        wake = () => (id === run ? resolve() : reject(new Error('cancelled')))
-      })
-  const nudge = () => {
-    if (wake && visible()) {
-      const w = wake
-      wake = null
-      w()
-    }
+  /* Plays Claude Code -> Codex -> Kiro -> Amazon Quick and starts over, for as long as it has the turn
+     (owner, 2026-10-18: no replay button, keep cycling). Without it the finished picture of the tool it was
+     at stands still; the next turn begins with that tool. */
+  let on = false
+  let current = 0
+  const still = (i) => {
+    run++
+    current = i
+    clearInterval(tick)
+    clearInterval(wave)
+    finish(i)
+    fig.dataset.state = 'summary'
   }
 
   async function play(from = 0) {
     const id = ++run
-    if (wake) {
-      // A pending wait belongs to the run this one replaces.
-      const w = wake
-      wake = null
-      w()
-    }
     try {
       for (let i = from; ; i = (i + 1) % scripts.length) {
-        await whenVisible(id)
+        current = i
         await playTab(i, id)
       }
     } catch (_) {
@@ -398,12 +431,11 @@ function initReplay() {
     clearInterval(tick)
     if (focus) tabs[i].focus({ preventScroll: true })
     if (reduceMotion.matches) {
-      run++
-      finish(i)
-      fig.dataset.state = 'summary'
+      still(i)
       return
     }
-    void play(i)
+    if (on) void play(i)
+    else still(i)
   }
   tabs.forEach((t, i) => t.addEventListener('click', () => pick(i, false)))
   fig.querySelector('.switcher').addEventListener('keydown', (e) => {
@@ -415,578 +447,364 @@ function initReplay() {
     pick(j, true)
   })
 
-  if (reduceMotion.matches || !('IntersectionObserver' in window)) return
-  let started = false
+  // The static frame, in the caption's real geometry.
+  finish(0)
+  if (reduceMotion.matches) return
+  turns.add(fig, () => { on = true; void play(current) }, () => { on = false; still(current) })
+}
+
+/* ── Typing against talking ──────────────────────────────────────────────── */
+
+// Both sides run against one clock in seconds, the big number, sped up almost eight times, over and over while it has
+// the turn (owner, 2026-12-22: it should be moving; playing once looked like a still). Left, the keys go
+// down one by one, the seconds climb and the text comes out word by word. Right, the shortcut goes down
+// twice and the text is there, at the point it would be in real time, and stays while the left goes on.
+// The markup is the finished picture, which is what you get with reduced motion or without scripts.
+function initRace() {
+  const root = document.querySelector('[data-race]')
+  if (!root || reduceMotion.matches) return
+  const $ = (sel) => root.querySelector(sel)
+  const PLAY = 9500
+  const REST = 3000
+  const typingSecs = Number(root.dataset.typingSecs)
+  const talkingSecs = Number(root.dataset.talkingSecs)
+  const scale = PLAY / typingSecs // ms on screen per second in the story
+  const DOWN = 200 // how long the shortcut stays down
+  // Right, one thing at a time: the key is there, goes down, and is gone; the voice; the key again; the text.
+  const KEY = 300
+  const VOICE = 700
+  const TEXT = 750 // after the talking stops
+
+  const wall = $('.keys')
+  const keys = Array.from(wall.children)
+  const chars = Array.from(wall.dataset.keys)
+  const left = { n: $('.is-typing [data-count]'), clock: $('.is-typing [data-clock]'), live: $('.is-typing .live') }
+  const right = { n: $('.is-talking [data-count]'), clock: $('.is-talking [data-clock]'), live: $('.is-talking .live') }
+  const saved = $('[data-saved]')
+  const caps = root.querySelectorAll('.two kbd')
+  const bars = Array.from(root.querySelectorAll('.ov-bars i'))
+  const timer = $('[data-timer]')
+  const sim = makeWave(bars.length)
+  const final = [left, right].map((s) => s.clock.textContent)
+
+  // When each key goes down. People do not type like a metronome: uneven keys, a stop after a comma.
+  let sum = 0
+  const at = chars.map((c, i) => (sum += (0.5 + ((i * 7919) % 97) / 97) + (/[,.]/.test(chars[i - 1] || '') ? 7 : 0)))
+  at.forEach((v, i) => { at[i] = (v / sum) * PLAY })
+
+  // What the box says after k keys: the words chosen so far, and the letters still waiting for one.
+  const words = wall.dataset.words?.split('/')
+  const shown = []
+  if (words) {
+    let done = ''
+    wall.dataset.keys.match(/[a-z]+ ?|[^a-z]/g).forEach((stretch, w) => {
+      for (let i = 1; i < stretch.length; i++) shown.push([done, stretch.slice(0, i).trim()])
+      done += words[w]
+      shown.push([done, ''])
+    })
+  } else chars.forEach((_, i) => shown.push([wall.dataset.keys.slice(0, i + 1), '']))
+
+  // The finished text keeps its place, unseen, so nothing jumps; the live text lies on top of it.
+  const typed = document.createElement('p')
+  const text = document.createTextNode('')
+  const pending = document.createElement('u')
+  typed.append(text, pending)
+  typed.className = 'live-text'
+  typed.setAttribute('aria-hidden', 'true')
+  left.live.append(typed)
+
+  const stopAt = talkingSecs * scale
+  let pos = 0
+  let pressed = -1
+  let phase = ''
+  let waveAt = 0
+
+  const enter = (next) => {
+    if (next === phase) return
+    phase = next
+    root.dataset.phase = next
+    if (next === 'talk') resetWave(sim)
+    else bars.forEach((b) => { b.style.height = '3px'; b.style.opacity = '0.75' })
+  }
+  const draw = (now) => {
+    let k = pressed
+    while (k + 1 < at.length && at[k + 1] <= pos) keys[++k].classList.add('is-down')
+    for (let i = Math.max(0, pressed); i < k; i++) keys[i].classList.remove('is-now')
+    if (k !== pressed) {
+      pressed = k
+      keys[k].classList.add('is-now')
+      left.n.textContent = k + 1
+      text.data = shown[k][0]
+      pending.textContent = shown[k][1]
+    }
+    const over = pos >= PLAY
+    if (over && k >= 0) keys[k].classList.remove('is-now')
+    left.clock.textContent = over ? final[0] : Math.floor(pos / scale)
+
+    const talked = Math.min(talkingSecs, pos / scale)
+    const said = pos >= stopAt
+    caps[0].classList.toggle('is-down', pos >= KEY && pos < KEY + DOWN)
+    caps[1].classList.toggle('is-down', pos >= stopAt + KEY && pos < stopAt + KEY + DOWN)
+    right.n.textContent = pos >= stopAt + KEY ? 2 : pos >= KEY ? 1 : 0
+    const step = pos >= stopAt + TEXT ? 4 : said ? 3 : pos >= VOICE ? 2 : pos > 30 ? 1 : 0
+    if (root.dataset.step !== String(step)) root.dataset.step = step
+    right.clock.textContent = said ? final[1] : Math.floor(talked)
+    timer.textContent = `${Math.floor(talked)}s`
+    // Starts when the talking is done and climbs for as long as the typing goes on.
+    saved.textContent = Math.max(0, Math.floor(Math.min(typingSecs, pos / scale) - talkingSecs))
+    enter(over ? 'rest' : said ? 'said' : 'talk')
+    if (!said && now - waveAt > 33) {
+      waveAt = now
+      const loud = pos < VOICE ? 0 : spokenLevel(now / 1000)
+      paintBars(bars, stepWave(sim, synthSlices(loud, bars.length), loud))
+    }
+  }
+  const restart = () => {
+    pos = 0
+    pressed = -1
+    keys.forEach((k) => k.classList.remove('is-down', 'is-now'))
+    left.n.textContent = 0
+    text.data = ''
+    pending.textContent = ''
+  }
+
+  let raf = 0
+  let last = 0
+  const frame = (now) => {
+    pos += Math.min(100, now - last)
+    last = now
+    if (pos >= PLAY + REST) restart()
+    draw(now)
+    raf = requestAnimationFrame(frame)
+  }
+  // The finished picture: all the keys, both texts.
+  const rest = () => {
+    cancelAnimationFrame(raf)
+    pos = PLAY
+    draw(0)
+    root.dataset.phase = phase = 'still'
+  }
+  root.classList.add('is-live')
+  restart()
+  rest()
+  turns.add(root, () => { restart(); last = performance.now(); raf = requestAnimationFrame(frame) }, rest)
+}
+
+/* ── The template market ─────────────────────────────────────────────────── */
+
+// A pointer adds someone else's preset, which flies over into your list; then it shares one of yours, which
+// flies the other way, waits for review and is listed. At rest it is the markup: both already done.
+function initMarket() {
+  const root = document.querySelector('[data-market]')
+  if (!root || reduceMotion.matches) return
+  const $ = (sel) => root.querySelector(sel)
+  const pointer = $('.mk-pointer')
+  const added = $('[data-added]')
+  const listed = $('[data-listed]')
+  const status = $('[data-status]')
+  const by = listed.querySelector('small')
+  const pickRow = $('[data-picked]').closest('li')
+  const ownRow = $('[data-share]').closest('li')
+  // What happens, and when (ms).
+  const END = 7800
+  const script = [
+    [400, () => point($('[data-pick]'))],
+    [1100, () => {
+      tap()
+      root.classList.remove('is-before')
+      fly(added, pickRow)
+    }],
+    [2700, () => point($('[data-share]'))],
+    [3500, () => {
+      tap()
+      root.classList.remove('is-unlisted')
+      status.textContent = root.dataset.pending
+      status.classList.add('is-pending')
+      by.style.visibility = 'hidden'
+      fly(listed, ownRow)
+    }],
+    [5200, listedNow],
+  ]
+  function listedNow() {
+    status.textContent = root.dataset.approved
+    status.classList.remove('is-pending')
+    by.style.visibility = ''
+  }
+  let running = []
+  let at = null // where the pointer is, within the pane
+  const spot = (el) => {
+    const p = root.getBoundingClientRect()
+    const q = el.getBoundingClientRect()
+    return { x: q.left - p.left + q.width / 2 - 3, y: q.top - p.top + q.height / 2 - 2 }
+  }
+  const place = (from, to, ms) => {
+    at = to
+    pointer.style.transform = `translate(${to.x}px, ${to.y}px)`
+    if (ms) running.push(pointer.animate([{ transform: `translate(${from.x}px, ${from.y}px)` }, { transform: pointer.style.transform }], { duration: ms, easing: 'cubic-bezier(.4, 0, .2, 1)' }))
+  }
+  const point = (el) => place(at, spot(el), 600)
+  const tap = () => running.push(pointer.firstElementChild.animate([{ scale: 1 }, { scale: 0.78 }, { scale: 1 }], { duration: 260 }))
+  const fly = (el, source) => {
+    const a = source.getBoundingClientRect()
+    const b = el.getBoundingClientRect()
+    running.push(el.animate([{ transform: `translate(${a.left - b.left}px, ${a.top - b.top}px)` }, { transform: 'none' }], { duration: 550, easing: 'cubic-bezier(.3, 0, .1, 1)' }))
+  }
+  let pos = 0
+  let next = 0
+  let last = 0
+  let raf = 0
+  const begin = () => {
+    pos = 0
+    next = 0
+    root.classList.add('is-playing', 'is-before', 'is-unlisted')
+    place(null, { x: root.clientWidth * 0.47, y: root.clientHeight * 0.86 }, 0)
+  }
+  const frame = (now) => {
+    pos += Math.min(100, now - last)
+    last = now
+    while (next < script.length && pos >= script[next][0]) script[next++][1]()
+    if (pos > END) begin()
+    raf = requestAnimationFrame(frame)
+  }
+  const rest = () => {
+    cancelAnimationFrame(raf)
+    running.forEach((x) => x.cancel())
+    running = []
+    root.classList.remove('is-playing', 'is-before', 'is-unlisted')
+    listedNow()
+  }
+  turns.add(root.closest('.art'), () => { begin(); last = performance.now(); raf = requestAnimationFrame(frame) }, rest)
+}
+
+// Wraps the text in spans, one Chinese character or one word each. Punctuation stays with what it follows.
+function cutUp(el) {
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+  const texts = []
+  while (walk.nextNode()) texts.push(walk.currentNode)
+  return texts.flatMap((node) => {
+    const parts = node.data.match(/[\u3400-\u9fff][^\u3400-\u9fffA-Za-z0-9]*|[^\s\u3400-\u9fff]+\s*|\s+/g) || []
+    const spans = parts.map((text) => {
+      const u = document.createElement('span')
+      u.className = 'u'
+      u.textContent = text
+      return u
+    })
+    node.replaceWith(...spans)
+    return spans
+  })
+}
+
+/* ── Said once, written down ─────────────────────────────────────────────── */
+
+// One sentence in two apps: it is spoken word by word with the overlay's waveform going, then what gets
+// written appears in both, all at once, as in the app.
+// Several takes follow one another. At rest it is the markup: everything said and everything written.
+function initSpoken() {
+  if (reduceMotion.matches) return
+  document.querySelectorAll('[data-spoken]').forEach((root) => {
+    const THINK = 450
+    const found = Array.from(root.querySelectorAll('[data-take]'))
+    const takes = (found.length ? found : [root]).map((el) => {
+      const units = cutUp(el.querySelector('.said'))
+      const bars = Array.from(el.querySelectorAll('.ov-bars i'))
+      const timer = el.querySelector('[data-timer]')
+      const cjk = /[\u3400-\u9fff]/.test(el.querySelector('.said').textContent)
+      const was = el.querySelector('[data-was]')
+      const written = Array.from(el.querySelectorAll('[data-out], [data-now] mark'), (x) => x.textContent).join('')
+      return {
+        el, units, bars, timer,
+        still: bars.map((b) => b.style.cssText),
+        secs: parseInt(timer.textContent, 10),
+        // A moment with the text as it was, before anything is said about it.
+        look: was ? Math.min(1400, 600 + was.textContent.length * 8) : 0,
+        talk: Math.min(3000, Math.max(1100, units.length * (cjk ? 60 : 110))),
+        read: readingMs(written),
+        sim: makeWave(bars.length),
+      }
+    })
+    let now = 0 // which take
+    let pos = 0
+    let last = 0
+    let waveAt = 0
+    let raf = 0
+    const show = (i) => takes.forEach((k, n) => {
+      if (takes.length < 2) return
+      k.el.classList.toggle('is-on', n === i)
+      if (n === i) k.el.removeAttribute('aria-hidden')
+      else k.el.setAttribute('aria-hidden', 'true')
+    })
+    const begin = (i) => {
+      now = i
+      pos = 0
+      const k = takes[i]
+      root.dataset.phase = k.look ? 'look' : 'talk'
+      k.units.forEach((u) => u.classList.add('is-off'))
+      resetWave(k.sim)
+      show(i)
+    }
+    const frame = (t) => {
+      const k = takes[now]
+      pos += Math.min(100, t - last)
+      last = t
+      const said = pos - k.look
+      const talking = said < k.talk
+      const heard = Math.ceil(Math.min(1, said / (k.talk - 300)) * k.units.length)
+      for (let i = 0; i < heard; i++) k.units[i].classList.remove('is-off')
+      k.timer.textContent = `${Math.min(k.secs, Math.max(0, Math.floor((said / k.talk) * k.secs)))}s`
+      const phase = said < 0 ? 'look' : talking ? 'talk' : said < k.talk + THINK ? 'think' : 'done'
+      if (root.dataset.phase !== phase) root.dataset.phase = phase
+      if (t - waveAt > 33) {
+        waveAt = t
+        const loud = talking && said > 0 ? spokenLevel(t / 1000) : 0
+        paintBars(k.bars, stepWave(k.sim, synthSlices(loud, k.bars.length), loud))
+      }
+      if (said > k.talk + THINK + k.read) begin((now + 1) % takes.length)
+      raf = requestAnimationFrame(frame)
+    }
+    const rest = () => {
+      cancelAnimationFrame(raf)
+      root.dataset.phase = 'still'
+      takes.forEach((k) => {
+        k.units.forEach((u) => u.classList.remove('is-off'))
+        k.bars.forEach((b, i) => { b.style.cssText = k.still[i] })
+        k.timer.textContent = `${k.secs}s`
+      })
+    }
+    turns.add(root, () => { begin(now); last = performance.now(); raf = requestAnimationFrame(frame) }, rest)
+  })
+}
+
+/* ── The closing ─────────────────────────────────────────────────────────── */
+
+// The picture and the heading are already there; silk.js sets the one moving and voice.js speaks the other.
+// Fetched three screens ahead: with one, a brisk scroll got there first and missed the beginning.
+function initClosing() {
+  const box = document.querySelector('[data-silk]')
+  if (!box || reduceMotion.matches || !('IntersectionObserver' in window)) return
   const io = new IntersectionObserver(
     (entries) => {
-      onScreen = entries.some((e) => e.isIntersecting)
-      if (onScreen && !started) {
-        started = true
-        void play()
-      }
-      nudge()
-    },
-    { threshold: 0.3 },
-  )
-  io.observe(fig)
-  document.addEventListener('visibilitychange', nudge)
-}
-
-/* ── Copy helpers ────────────────────────────────────────────────────────── */
-
-async function copyText(text, btn) {
-  if (!text) return
-  await navigator.clipboard.writeText(text)
-  btn.classList.add('is-copied')
-  btn.setAttribute('aria-label', tr('copy.copied'))
-  btn.title = tr('copy.copied')
-  setTimeout(() => {
-    btn.classList.remove('is-copied')
-    btn.setAttribute('aria-label', tr('copy.copy'))
-    btn.title = tr('copy.copy')
-  }, 1500)
-}
-
-/* ── Browser demo ────────────────────────────────────────────────────────── */
-
-const els = {
-  recordButton: $('recordButton'),
-  stateText: $('stateText'),
-  stateDot: $('stateDot'),
-  timer: $('timer'),
-  bars: $('demoBars'),
-  resultText: $('resultText'),
-  resultLabel: $('resultLabel'),
-  resultNote: $('resultNote'),
-  resultMeta: $('resultMeta'),
-  resultDetails: $('resultDetails'),
-  asrText: $('asrText'),
-  copyResult: $('copyResult'),
-  playbackSection: $('playbackSection'),
-  playBtn: $('playBtn'),
-  trackInput: $('trackInput'),
-  playTime: $('playTime'),
-  dlAudioBtn: $('dlAudioBtn'),
-  clearBtn: $('clearBtn'),
-}
-
-const state = {
-  config: null,
-  ws: null,
-  wsReady: false,
-  recording: false,
-  llmEnabled: false,
-  mediaStream: null,
-  audioCtx: null,
-  workletNode: null,
-  sourceNode: null,
-  analyser: null,
-  timerId: 0,
-  timerStarted: 0,
-  wave: null,
-  waveAt: 0,
-  pcmChunks: [],
-  wavBlob: null,
-  audioEl: null,
-  playRaf: 0,
-  connecting: null,
-  retry: 0,
-  retryTimer: 0,
-  stopped: false,
-}
-
-// Close codes the backend uses (server/backend/app/main.py, _WS_CLOSE_*).
-const WS_CLOSE = { idle: 4000, rejected: 4003, perIp: 4029, full: 1013 }
-const RETRY_MAX = 5
-
-function setStatus(key, dot = '') {
-  if (!els.stateText) return
-  els.stateText.textContent = tr(key)
-  els.stateDot.className = 'state-dot' + (dot ? ' ' + dot : '')
-}
-
-function setRecordUI(recording) {
-  els.recordButton.classList.toggle('is-recording', recording)
-  els.recordButton.setAttribute('aria-label', tr(recording ? 'demo.stop' : 'demo.start'))
-  els.recordButton.setAttribute('aria-pressed', String(recording))
-}
-
-/* The site-wide rule (owner, 2026-10-13 / 10-18): a line never holds just one or two characters.
-   build.mjs glues the end of every static paragraph; text set here at runtime gets the same
-   treatment: the last four characters of the last line (two words in English) in one nowrap run. */
-const CJK_RE = /[\u3400-\u9fff\uf900-\ufaff]/
-const NO_LINE_START = '，、；：。！？）」』》,.;:!?)'
-function setGlued(el, text) {
-  const s = String(text ?? '')
-  const nl = s.lastIndexOf('\n') + 1
-  const ch = Array.from(s.slice(nl))
-  el.replaceChildren()
-  let cut = -1
-  if (CJK_RE.test(ch.join('')) && ch.length > 3) {
-    cut = ch.length - (ch.length <= 12 ? 4 : 6)
-    while (cut > 0 && /[A-Za-z0-9.\-+]/.test(ch[cut - 1]) && /[A-Za-z0-9.\-+]/.test(ch[cut])) cut--
-    while (cut < ch.length - 1 && NO_LINE_START.includes(ch[cut])) cut++
-  } else if (ch.length) {
-    const sp = ch.join('').trimEnd().lastIndexOf(' ')
-    const sp2 = sp > 0 ? ch.join('').lastIndexOf(' ', sp - 1) : -1
-    if (sp2 > 0) cut = Array.from(ch.join('').slice(0, sp2 + 1)).length
-  }
-  if (cut <= 0) {
-    el.textContent = s
-    return
-  }
-  const span = document.createElement('span')
-  span.className = 'nb'
-  span.textContent = ch.slice(cut).join('')
-  el.append(s.slice(0, nl) + ch.slice(0, cut).join(''), span)
-}
-
-function setResult(text, { placeholder = false } = {}) {
-  const value = String(text || '')
-  const empty = placeholder || !value
-  setGlued(els.resultText, empty ? value || els.resultText.dataset.placeholder : value)
-  els.resultText.classList.toggle('is-placeholder', empty)
-  els.copyResult.hidden = empty || !navigator.clipboard
-}
-
-// Timings only. Model and provider names are server internals and mean nothing to a visitor
-// (owner, 2026-10-19).
-function setMeta(opts) {
-  els.resultMeta.replaceChildren()
-  const add = (text) => {
-    const span = document.createElement('span')
-    span.className = 'meta-text'
-    span.textContent = text
-    els.resultMeta.appendChild(span)
-  }
-  const sec = (ms) => (ms / 1000).toFixed(1)
-  if (opts.durationSec) add(tr('result.audio', { s: Number(opts.durationSec).toFixed(1) }))
-  if (opts.asrMs) add(tr('result.asr', { s: sec(opts.asrMs) }))
-  if (opts.llmMs) add(tr('result.ai', { s: sec(opts.llmMs) }))
-}
-
-function showRaw(asr, llm) {
-  const show = Boolean(asr && llm && asr !== llm)
-  els.resultDetails.hidden = !show
-  setGlued(els.asrText, show ? asr : '')
-}
-
-// The label says what the text is: cleaned up by AI, or the raw transcript. When cleanup was on but
-// failed, the server still returns the transcript; say so instead of passing it off as cleaned up.
-function setResultKind(kind) {
-  if (els.resultLabel) els.resultLabel.textContent = tr(kind === 'ai' ? 'result.labelAi' : 'result.labelRaw')
-  if (!els.resultNote) return
-  els.resultNote.hidden = kind !== 'aiFailed'
-  setGlued(els.resultNote, kind === 'aiFailed' ? tr('result.aiFailed') : '')
-}
-
-/* The demo's bars are computed exactly as the app computes them: from each microphone PCM frame
-   (barsFromPcm, the port of computeBarsFromPCM), at most every 33ms. Not from the analyser's
-   frequency bins, which looked nothing like the app. Out of recording the bars rest at 3px. */
-function renderBars() {
-  const bars = els.bars ? Array.from(els.bars.children) : []
-  if (!state.recording) {
-    if (state.wave) resetWave(state.wave)
-    paintBars(bars, [])
-  }
-}
-function pushPcmBars(pcm) {
-  if (!els.bars) return
-  const bars = Array.from(els.bars.children)
-  if (!state.wave || state.wave.prev.length !== bars.length) state.wave = makeWave(bars.length)
-  const view = pcm instanceof ArrayBuffer ? new Int16Array(pcm) : new Int16Array(pcm.buffer, pcm.byteOffset, Math.floor(pcm.byteLength / 2))
-  const heights = barsFromPcm(view, state.wave)
-  const now = performance.now()
-  if (now - (state.waveAt || 0) < 33) return
-  state.waveAt = now
-  paintBars(bars, heights)
-}
-
-/* The app's overlay timer (formatRecordingTimer, client/src/services/recorder/types.ts): whole
-   seconds as "7s", the time left in the last minute ("剩余 47s"), and at the limit the recording
-   stops by itself, as the app does at MAX_RECORDING_SEC = 300 (owner, 2026-10-19: five minutes, the
-   same as the app). The limit is the server's web_demo.max_duration_sec, which rejects anything
-   longer; without stopping here a visitor could talk past it and only then be told it was too long.
-   It stops half a second early because the audio runs a tick behind the clock. */
-const COUNTDOWN_SEC = 60
-const demoLimitSec = () => Number(state.config?.web_demo?.max_duration_sec) || 300
-function resetTimer() {
-  els.timer.textContent = '0s'
-  els.timer.classList.remove('is-countdown', 'is-urgent')
-}
-/* Once stopped, the app's overlay leaves the timer for the processing bar; this pill stays, so it
-   settles on the length of the take. A pulsing "剩余 1s" left behind would read as still counting. */
-function freezeTimer() {
-  if (!state.timerStarted) return
-  // Rounded, so the take that hit the limit (stopped 0.5s early) reads "300s", not "299s".
-  els.timer.textContent = `${Math.round((performance.now() - state.timerStarted) / 1000)}s`
-  els.timer.classList.remove('is-countdown', 'is-urgent')
-  state.timerStarted = 0
-}
-function startTimer() {
-  const started = performance.now()
-  const limit = demoLimitSec()
-  resetTimer()
-  state.timerStarted = started
-  state.timerId = setInterval(() => {
-    const ms = performance.now() - started
-    const elapsed = Math.floor(ms / 1000)
-    const left = Math.max(0, limit - elapsed)
-    const countdown = left <= COUNTDOWN_SEC
-    els.timer.textContent = countdown ? tr('timer.remaining', { s: left }) : `${elapsed}s`
-    els.timer.classList.toggle('is-countdown', countdown)
-    els.timer.classList.toggle('is-urgent', countdown && left <= 10)
-    if (ms >= limit * 1000 - 500 && state.recording) stopRecording()
-  }, 250)
-}
-
-/* WAV from captured 16 kHz PCM, for playback and download. */
-function createWavBlob(chunks, sampleRate) {
-  const total = chunks.reduce((n, c) => n + c.byteLength, 0)
-  if (total <= 0) return null
-  const buffer = new ArrayBuffer(44 + total)
-  const view = new DataView(buffer)
-  const str = (o, s) => { for (let i = 0; i < s.length; i++) view.setUint8(o + i, s.charCodeAt(i)) }
-  str(0, 'RIFF'); view.setUint32(4, 36 + total, true); str(8, 'WAVE'); str(12, 'fmt ')
-  view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true)
-  view.setUint32(24, sampleRate, true); view.setUint32(28, sampleRate * 2, true)
-  view.setUint16(32, 2, true); view.setUint16(34, 16, true); str(36, 'data'); view.setUint32(40, total, true)
-  const out = new Uint8Array(buffer, 44)
-  let offset = 0
-  for (const c of chunks) { out.set(new Uint8Array(c), offset); offset += c.byteLength }
-  return new Blob([buffer], { type: 'audio/wav' })
-}
-
-const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
-function setupPlayback() {
-  const blob = createWavBlob(state.pcmChunks, 16000)
-  if (!blob) return
-  state.wavBlob = blob
-  if (state.audioEl) { state.audioEl.pause(); URL.revokeObjectURL(state.audioEl.src) }
-  const audio = new Audio(URL.createObjectURL(blob))
-  audio.preload = 'auto'
-  const rate = document.querySelector('.rate[aria-pressed="true"]')
-  audio.playbackRate = rate ? Number(rate.dataset.rate) : 1
-  state.audioEl = audio
-  els.playbackSection.hidden = false
-  els.trackInput.value = '0'
-  els.playTime.textContent = '0:00 / 0:00'
-  audio.addEventListener('loadedmetadata', () => { els.playTime.textContent = `0:00 / ${fmtTime(audio.duration)}` })
-  audio.addEventListener('ended', () => setPlaying(false))
-}
-function setPlaying(playing) {
-  els.playBtn.classList.toggle('is-playing', playing)
-  cancelAnimationFrame(state.playRaf)
-  if (!playing) return
-  const step = () => {
-    const a = state.audioEl
-    if (!a) return
-    els.trackInput.value = String(a.duration ? Math.round((a.currentTime / a.duration) * 1000) : 0)
-    els.playTime.textContent = `${fmtTime(a.currentTime)} / ${fmtTime(a.duration || 0)}`
-    if (!a.paused) state.playRaf = requestAnimationFrame(step)
-  }
-  state.playRaf = requestAnimationFrame(step)
-}
-
-/* Server connection.
-   The old loop reconnected every 2 s forever, whatever the reason for the close. When the server
-   refuses this page (guard: Origin not on the allow-list, code 4003) that is an endless
-   "Disconnected, retrying…" that also hammers the server. Now: a refusal stops for good, an idle
-   close waits for the next click, anything else backs off and gives up after RETRY_MAX tries. */
-function wsUrl() {
-  const demo = state.config && state.config.web_demo
-  if (!demo || !demo.ws_url) return null
-  const target = new URL(demo.ws_url, window.location.origin)
-  target.protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-  return target.toString()
-}
-
-function canRecordHere() {
-  return Boolean(window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia)
-}
-
-function setOffline(statusKey, messageKey) {
-  state.stopped = true
-  els.recordButton.disabled = true
-  setStatus(statusKey)
-  setResult(tr(messageKey), { placeholder: true })
-}
-
-function scheduleReconnect(code) {
-  clearTimeout(state.retryTimer)
-  if (state.stopped) return
-  if (code === WS_CLOSE.idle) {
-    // Reaped after minutes of silence. Reconnect when the visitor actually presses record.
-    els.recordButton.disabled = false
-    setStatus('status.ready', 'ready')
-    return
-  }
-  if (state.retry >= RETRY_MAX) {
-    els.recordButton.disabled = false
-    setStatus('status.retry')
-    return
-  }
-  const busy = code === WS_CLOSE.perIp || code === WS_CLOSE.full
-  const delay = Math.min(20000, (busy ? 5000 : 1500) * 2 ** state.retry)
-  state.retry += 1
-  setStatus(busy ? 'status.busy' : 'status.disconnected', 'busy')
-  const run = () => {
-    if (document.hidden) {
-      document.addEventListener('visibilitychange', run, { once: true })
-      return
-    }
-    connect().catch(() => { })
-  }
-  state.retryTimer = setTimeout(run, delay)
-}
-
-/* Resolves once the server says "ready", not merely when the socket opens. */
-function connect() {
-  const url = wsUrl()
-  if (!url) return Promise.reject(new Error('no ws url'))
-  if (state.ws && state.ws.readyState === WebSocket.OPEN && state.wsReady) return Promise.resolve()
-  if (state.connecting) return state.connecting
-  setStatus('status.connecting', 'busy')
-  state.connecting = new Promise((resolve, reject) => {
-    const socket = new WebSocket(url)
-    socket.binaryType = 'arraybuffer'
-    state.ws = socket
-    const done = (err) => {
-      state.connecting = null
-      clearTimeout(timeout)
-      err ? reject(err) : resolve()
-    }
-    const timeout = setTimeout(() => { done(new Error('timeout')); try { socket.close() } catch (_) { } }, 10000)
-    socket.onerror = () => { state.wsReady = false }
-    socket.onclose = (ev) => {
-      if (state.ws !== socket) return
-      const wasRecording = state.recording
-      state.wsReady = false
-      els.recordButton.disabled = true
-      done(new Error(`closed ${ev.code}`))
-      if (wasRecording) {
-        // The audio is still in memory: stop cleanly so it can be played back and downloaded.
-        state.recording = false
-        setRecordUI(false)
-        clearInterval(state.timerId)
-        freezeTimer()
-        renderBars()
-        setupPlayback()
-        els.clearBtn.hidden = false
-      }
-      if (ev.code === WS_CLOSE.rejected) {
-        setOffline('status.rejected', 'demo.rejected')
-        return
-      }
-      scheduleReconnect(ev.code)
-      if (wasRecording) setStatus('status.dropped')
-    }
-    socket.onmessage = (event) => {
-      if (typeof event.data !== 'string') return
-      let p
-      try { p = JSON.parse(event.data) } catch (_) { return }
-      const type = String(p.type || '')
-      if (type === 'ready') {
-        state.wsReady = true
-        state.retry = 0
-        state.llmEnabled = Boolean(p.llm)
-        els.recordButton.disabled = false
-        setStatus('status.ready', 'ready')
-        done()
-      } else if (type === 'asr') {
-        setResult(String(p.text || '') || tr('result.receiving'), { placeholder: !p.text })
-        setMeta({ asrMs: p.asr_ms, durationSec: p.duration_sec })
-      } else if (type === 'final') {
-        const asr = String(p.asr_text || '')
-        const llm = state.llmEnabled ? String(p.llm_text || '') : ''
-        const debug = p.llm_debug || {}
-        if (llm || asr) setResult(llm || asr)
-        else setResult(tr('result.empty'), { placeholder: true })
-        showRaw(asr, llm)
-        // llm_debug.provider is only set when cleanup ran; .error when it was tried and failed.
-        setResultKind(!asr ? 'raw' : debug.provider ? 'ai' : state.llmEnabled && debug.error ? 'aiFailed' : 'raw')
-        setMeta({
-          asrMs: Number(p.asr_ms || 0),
-          llmMs: state.llmEnabled ? Number(p.llm_ms || 0) : 0,
-          durationSec: p.duration_sec,
+      if (!entries.some((e) => e.isIntersecting)) return
+      io.disconnect()
+      Promise.all([import(box.dataset.silk), import(box.dataset.voice)])
+        .then(([{ link, silk }, { voice }]) => {
+          // Where the voice is and how loud, for the silk; and whether they may move at all.
+          const heard = { x: 0, level: 0, on: false }
+          turns.add(box, () => { heard.on = true }, () => { heard.on = false })
+          return Promise.all([voice(box, link, heard), silk(box, heard)])
         })
-      } else if (type === 'error') {
-        // "rejected" is followed by a 4003 close, handled above. Quota messages from the server
-        // are Chinese only, so the English page uses its own wording.
-        if (p.code === 'quota') {
-          setStatus('status.quota')
-          if (LOCALE === 'zh-CN' && p.message) setResult(String(p.message), { placeholder: true })
-        } else if (p.code !== 'rejected') {
-          setStatus('status.requestFailed')
-        }
-      } else if (type === 'done' && !state.recording) {
-        setStatus('status.ready', 'ready')
-        els.clearBtn.hidden = false
-      }
-    }
-  })
-  return state.connecting
+        .catch((e) => console.warn('closing:', e.message))
+    },
+    { rootMargin: '300% 0px' },
+  )
+  io.observe(box)
 }
 
-/* Audio capture */
-const hasLiveMic = (s) => s && s.getAudioTracks().some((t) => t.readyState === 'live')
-async function teardownAudio() {
-  try { if (state.workletNode) { state.workletNode.port.onmessage = null; state.workletNode.disconnect() } } catch (_) { }
-  try { if (state.sourceNode) state.sourceNode.disconnect() } catch (_) { }
-  try { if (state.analyser) state.analyser.disconnect() } catch (_) { }
-  if (state.mediaStream) state.mediaStream.getTracks().forEach((t) => t.stop())
-  try { if (state.audioCtx && state.audioCtx.state !== 'closed') await state.audioCtx.close() } catch (_) { }
-  Object.assign(state, { workletNode: null, sourceNode: null, analyser: null, mediaStream: null, audioCtx: null })
-}
-async function ensureAudio() {
-  const cs = state.audioCtx ? state.audioCtx.state : 'none'
-  if (state.audioCtx && state.workletNode && hasLiveMic(state.mediaStream) && cs !== 'closed' && cs !== 'interrupted') {
-    if (cs === 'suspended') await state.audioCtx.resume()
-    return
-  }
-  await teardownAudio()
-  state.mediaStream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: true } })
-  const Ctor = window.AudioContext || window.webkitAudioContext
-  if (!Ctor) throw new Error(tr('error.audioContext'))
-  try { state.audioCtx = new Ctor({ latencyHint: 'interactive' }) } catch (_) { state.audioCtx = new Ctor() }
-  await state.audioCtx.audioWorklet.addModule('/pcm-worklet.js')
-  state.sourceNode = state.audioCtx.createMediaStreamSource(state.mediaStream)
-  state.analyser = state.audioCtx.createAnalyser()
-  state.analyser.fftSize = 128
-  state.analyser.smoothingTimeConstant = 0.8
-  state.sourceNode.connect(state.analyser)
-  state.workletNode = new AudioWorkletNode(state.audioCtx, 'pcm-processor', {
-    numberOfInputs: 1,
-    numberOfOutputs: 0,
-    processorOptions: { targetRate: 16000, inputRate: state.audioCtx.sampleRate },
-  })
-  state.workletNode.port.onmessage = (e) => {
-    if (!state.recording) return
-    const pcm = e.data && e.data.pcm
-    if (!pcm || pcm.byteLength === 0) return
-    state.pcmChunks.push(pcm.slice(0))
-    pushPcmBars(pcm)
-    if (state.ws && state.ws.readyState === WebSocket.OPEN) state.ws.send(pcm)
-  }
-  state.sourceNode.connect(state.workletNode)
-  if (state.audioCtx.state === 'suspended') await state.audioCtx.resume()
-}
-
-async function startRecording() {
-  if (!state.config?.web_demo?.enabled || state.recording || state.stopped) return
-  if (!state.wsReady || !state.ws || state.ws.readyState !== WebSocket.OPEN) {
-    // After an idle close or a run of failed retries, pressing record is the retry.
-    state.retry = 0
-    els.recordButton.disabled = true
-    try {
-      await connect()
-    } catch (_) {
-      if (!state.stopped) {
-        els.recordButton.disabled = false
-        setStatus('status.retry')
-      }
-      return
-    }
-  }
-  await ensureAudio()
-  state.pcmChunks = []
-  state.recording = true
-  setRecordUI(true)
-  setStatus('status.recording', 'recording')
-  els.playbackSection.hidden = true
-  els.clearBtn.hidden = true
-  els.resultDetails.hidden = true
-  els.resultMeta.replaceChildren()
-  setResult(tr('result.receiving'), { placeholder: true })
-  setResultKind('raw')
-  clearInterval(state.timerId)
-  startTimer()
-  if (state.wave) resetWave(state.wave)
-  state.ws.send(JSON.stringify({ cmd: 'start', disable_ai: !state.llmEnabled }))
-}
-
-function stopRecording() {
-  if (!state.recording) return
-  state.recording = false
-  setRecordUI(false)
-  setStatus('status.processing', 'busy')
-  clearInterval(state.timerId)
-  freezeTimer()
-  renderBars()
-  if (state.ws && state.ws.readyState === WebSocket.OPEN) state.ws.send(JSON.stringify({ cmd: 'stop' }))
-  setupPlayback()
-  els.clearBtn.hidden = false
-}
-
-function clearResults() {
-  els.playbackSection.hidden = true
-  els.clearBtn.hidden = true
-  els.resultDetails.hidden = true
-  els.resultMeta.replaceChildren()
-  setResult('', { placeholder: true })
-  setResultKind('raw')
-  state.pcmChunks = []
-  if (state.audioEl) { state.audioEl.pause(); URL.revokeObjectURL(state.audioEl.src); state.audioEl = null }
-  setPlaying(false)
-  resetTimer()
-  if (state.wsReady) setStatus('status.ready', 'ready')
-}
-
-function initDemo() {
-  if (!els.recordButton) return
-  setRecordUI(false)
-  setStatus('status.connecting', 'busy')
-
-  els.recordButton.addEventListener('click', () => {
-    const action = state.recording ? Promise.resolve(stopRecording()) : startRecording()
-    action.catch((e) => {
-      state.recording = false
-      setRecordUI(false)
-      clearInterval(state.timerId)
-      freezeTimer()
-      setStatus(e && e.name === 'NotAllowedError' ? 'status.micDenied' : 'status.recordingFailed')
-      console.error('Recording error:', e)
-    })
-  })
-  els.copyResult.addEventListener('click', () => {
-    if (els.resultText.classList.contains('is-placeholder')) return
-    void copyText(els.resultText.textContent.trim(), els.copyResult).catch(() => { })
-  })
-  els.clearBtn.addEventListener('click', clearResults)
-  els.playBtn.addEventListener('click', () => {
-    const a = state.audioEl
-    if (!a) return
-    if (a.paused) { void a.play(); setPlaying(true) } else { a.pause(); setPlaying(false) }
-  })
-  els.trackInput.addEventListener('input', () => {
-    const a = state.audioEl
-    if (!a || !a.duration) return
-    a.currentTime = (Number(els.trackInput.value) / 1000) * a.duration
-    els.playTime.textContent = `${fmtTime(a.currentTime)} / ${fmtTime(a.duration)}`
-  })
-  document.querySelector('.rates')?.addEventListener('click', (e) => {
-    const btn = e.target.closest('.rate')
-    if (!btn) return
-    document.querySelectorAll('.rate').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)))
-    if (state.audioEl) state.audioEl.playbackRate = Number(btn.dataset.rate)
-  })
-  els.dlAudioBtn.addEventListener('click', () => {
-    if (!state.wavBlob) return
-    const a = document.createElement('a')
-    a.href = URL.createObjectURL(state.wavBlob)
-    a.download = `sayit_${new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-')}.wav`
-    a.click()
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000)
-  })
-}
-
-/* ── Config: direct download link, version, and whether the demo is open ─── */
+/* ── Config: direct download link and version ────────────────────────────── */
 
 async function loadConfig() {
   const res = await fetch('/api/public/config', { cache: 'no-store', headers: { Accept: 'application/json' } })
   if (!res.ok) throw new Error(`config ${res.status}`)
   const cfg = await res.json()
-  state.config = cfg
   // Static HTML points at the GitHub release so crawlers and offline copies still work.
   // The server's own download endpoint is faster for most visitors, so prefer it when offered.
   // That endpoint only serves the Windows installer: the Windows buttons always take it, the generic
@@ -1001,7 +819,19 @@ async function loadConfig() {
       el.hidden = false
     })
   }
-  return cfg
+}
+
+/* ── The top bar's download ──────────────────────────────────────────────── */
+
+// Plain text while the two big buttons are in view, a button once they are gone: never two sets at once.
+function initTopbar() {
+  const bar = document.querySelector('.topbar')
+  const buttons = document.querySelector('.hero-actions')
+  if (!bar || !buttons || !('IntersectionObserver' in window)) return
+  new IntersectionObserver(
+    ([e]) => bar.classList.toggle('is-past', !e.isIntersecting && e.boundingClientRect.top < 64),
+    { rootMargin: '-64px 0px 0px' },
+  ).observe(buttons)
 }
 
 /* ── The app, framed (build.mjs appMock) ─────────────────────────────────── */
@@ -1009,8 +839,6 @@ async function loadConfig() {
 // The frame holds the real front end at the size of a real window and is scaled to the column, so
 // the layout is the app's own instead of a reflow of it. Under 640px the window is the app's
 // minimum width (800), so a phone gets a bigger picture of the same thing.
-const APP_ROUTES = { home: '/', history: '/history', engine: '/voice-engine', hotwords: '/hotwords', ai: '/ai-instructions', providers: '/ai-service', settings: '/settings' }
-const APP_SETTINGS_TABS = { general: ['常规', 'General'], appearance: ['外观', 'Appearance'] }
 
 function initAppEmbed() {
   const box = document.querySelector('[data-am-embed]')
@@ -1030,35 +858,9 @@ function initAppEmbed() {
   }
   new ResizeObserver(fit).observe(box)
   fit()
-
-  let loaded = false
-  frame.addEventListener('load', () => { loaded = true })
-  // The chips above the window jump to a page; "settings:appearance" also opens a settings tab,
-  // which in the app is component state rather than a route, so it is clicked once the page is up.
-  document.querySelectorAll('[data-am-go]').forEach((chip) =>
-    chip.addEventListener('click', () => {
-      const [page, sub] = chip.dataset.amGo.split(':')
-      const route = APP_ROUTES[page] || '/'
-      if (!loaded) {
-        frame.src = `${frame.dataset.src}#${route}`
-      } else {
-        frame.contentWindow.location.hash = `#${route}`
-      }
-      const labels = APP_SETTINGS_TABS[sub]
-      if (!labels) return
-      let tries = 0
-      const pick = () => {
-        const doc = loaded ? frame.contentDocument : null
-        const btn = doc && [...doc.querySelectorAll('button')].find((b) => labels.includes(b.textContent.trim()))
-        if (btn) btn.click()
-        else if (++tries < 40) setTimeout(pick, 100)
-      }
-      setTimeout(pick, 50)
-    }),
-  )
 }
 
-/* ── Top nav: lift the section in view ────────────────────────────────────── */
+/* ── Top nav: mark the section in view ────────────────────────────────────── */
 
 function initScrollSpy() {
   const links = Array.from(document.querySelectorAll('.topnav [data-spy]'))
@@ -1090,40 +892,13 @@ function initScrollSpy() {
   update()
 }
 
-async function boot() {
-  document.querySelectorAll('[data-tabs]').forEach(initTabs)
-  initScrollSpy()
-  initReplay()
-  initDemo()
-  initAppEmbed()
-  let cfg
-  try {
-    cfg = await loadConfig()
-  } catch (e) {
-    setOffline('status.initFailed', 'demo.offline')
-    console.error('Boot error:', e)
-    return
-  }
-  const demo = cfg.web_demo || {}
-  state.llmEnabled = Boolean(demo.llm_enabled)
-  if (!demo.enabled) return setOffline('status.unavailable', 'demo.offline')
-  // Browsers only expose the microphone on HTTPS (and localhost). On a plain-http address the
-  // demo cannot work at all, so say so instead of connecting.
-  if (!canRecordHere()) return setOffline('status.insecure', 'demo.insecure')
-  // Connect only when the demo is about to be seen: most visitors never scroll this far, and every
-  // open socket counts against the server's per-IP limits. A failed attempt is rescheduled by onclose.
-  const section = document.getElementById('demo')
-  const start = () => connect().catch(() => { })
-  if (!section || !('IntersectionObserver' in window)) return void start()
-  const io = new IntersectionObserver(
-    (entries) => {
-      if (!entries.some((e) => e.isIntersecting)) return
-      io.disconnect()
-      void start()
-    },
-    { rootMargin: '400px 0px' },
-  )
-  io.observe(section)
-}
-
-boot()
+initScrollSpy()
+initTopbar()
+initReplay()
+initRace()
+initSpoken()
+initMarket()
+initAppEmbed()
+initClosing()
+// Without a backend the links stay on the GitHub release, which is what the HTML already says.
+loadConfig().catch((e) => console.warn('config unavailable:', e.message))

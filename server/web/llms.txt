@@ -7,8 +7,8 @@ SayIt 是一款免费开源的语音输入法，支持 Windows 和 Mac：在任�
 ## Key facts
 
 - Platforms: Windows 10 and 11 (x64), and macOS 14 or later on Apple silicon (M1 or later). No Intel Mac, Linux or mobile version.
-- Price: free, no account, no subscription. Licensed under AGPL-3.0.
-- Not an input method: it runs on a global shortcut next to whatever keyboard or IME you already use.
+- Price: free, no account, no subscription. Licensed under AGPL-3.0: commercial use and changes are allowed; if you distribute a changed version or offer it as a network service, its source must be public too.
+- What it is: an AI voice input tool (AI 语音输入法). It works alongside your existing keyboard or IME through a global shortcut, so there is nothing to replace.
 - Default shortcut: press Right Alt (Right ⌘ on a Mac) once to start and again to finish. Since 0.2.8 the same key also works as push-to-talk: hold it for more than 0.3 seconds and recording stops when you let go. There is no separate push-to-talk shortcut any more.
 - Common use: dictating prompts to AI coding tools such as Claude Code, Codex, Kiro and Cursor. It types at the cursor, so terminals, IDEs, browsers and chat apps all work.
 - AI cleanup removes filler words, follows self-corrections, formats spoken lists and fixes names and terms. Every prompt is editable, prompts can switch per app, and cleanup can be turned off.
@@ -18,7 +18,7 @@ SayIt 是一款免费开源的语音输入法，支持 Windows 和 Mac：在任�
 - Server mode is the default and connects to the public trial server for free speech recognition. The public server does recognition only; AI cleanup uses a model you add yourself (DeepSeek, Qwen, OpenAI, Gemini, a local Ollama and others), and the onboarding guide has an optional step for pasting an API key. Teams can host their own with Docker Compose (FastAPI, WebSocket, Qwen3-ASR with vLLM, NVIDIA GPU with 16 GB+ VRAM recommended) so audio and text stay inside the company network.
 - Voice translate (0.2.6): a separate shortcut; speak and the translation, in any of 50+ target languages, is typed at the cursor.
 - Ask anything (0.2.6): a separate shortcut; ask by voice and the answer appears in a card at the bottom of the screen instead of in the document. DeepSeek and similar models can search the web.
-- Other features: context-aware writing (off by default), speak to edit a selection, hotwords, live captions in the overlay, searchable local history with re-transcribe, and one-click clearing of recordings or history.
+- Other features: context-aware writing (off by default: turn it on under AI cleanup; select text and say "translate this" or "make it shorter" to edit it in place, or carry on writing with the names, terms and list numbering already in the document; some apps, including most web pages, do not expose their text), hotwords, live captions in the overlay, searchable local history with re-transcribe, and one-click clearing of recordings or history.
 - Alternatives it is often compared with: Wispr Flow, Typeless and Superwhisper (all closed source and paid).
 - App interface languages: English and Simplified Chinese.
 - Server benchmark (Qwen3-ASR-1.7B + vLLM, NVIDIA A10G 24 GB): 30 s audio ~0.8 s, 1 min ~1.6 s, 5 min ~3.0 s.
@@ -34,6 +34,13 @@ SayIt 是一款免费开源的语音输入法，支持 Windows 和 Mac：在任�
 - [Speech recognition setup, in Chinese](https://github.com/crosswk/SayIt/blob/main/docs/SayIt%20%E8%AF%AD%E9%9F%B3%E8%AF%86%E5%88%AB%E9%85%8D%E7%BD%AE.md)
 - [AI cleanup provider setup, in Chinese](https://github.com/crosswk/SayIt/blob/main/docs/SayIt%20AI%20%E6%B6%A6%E8%89%B2%E4%BE%9B%E5%BA%94%E5%95%86%E9%85%8D%E7%BD%AE.md)
 
+## Questions answered, in Chinese
+
+- [为什么选 SayIt：专注、好看、速度快，还能随意定制的 AI 语音输入法](https://sayitapp.site/zh/why/)
+- [Typeless 的免费开源替代：SayIt 和 Typeless 详细对比](https://sayitapp.site/zh/typeless-alternative/)
+- [能离线用的语音输入法：SayIt 本地模型怎么选、有多快](https://sayitapp.site/zh/offline-voice-typing/)
+- [怎么用语音给 Claude Code、Codex、Cursor 说需求](https://sayitapp.site/zh/voice-coding/)
+
 ## FAQ
 
 ### Is it free?
@@ -42,27 +49,27 @@ Yes. SayIt is free and open source, with no account to create. Only in Cloud API
 
 ### Are my recordings kept?
 
-Your history and recordings stay on your own PC. In Local mode the audio never leaves it; in Cloud API mode it goes straight to your provider; in Server mode the server recognizes it and does not keep it.
-
-### Is there a Mac or phone version?
-
-Mac, yes: it needs Apple silicon (M1 or later) and macOS 14 or later, and the dmg is on GitHub. There is no phone version yet.
+Your history and recordings stay on your own computer. In Local mode the audio never leaves it; in Cloud API mode it goes straight to your provider; in Server mode the server recognizes it and does not keep it.
 
 ### Do I have to replace my keyboard or input method?
 
 No. SayIt only takes a shortcut. Keep typing as you do now, and press the shortcut when you want to talk.
 
+### How does the shortcut work?
+
+Press Right Alt once to start and again to finish, and the cleaned-up text is typed for you. To talk while holding the key instead, hold it for more than 0.3 seconds and let go to finish. The shortcut can be another key or a mouse side button. On a Mac the default is Right ⌘.
+
+### What does it run on?
+
+Windows 10 and 11, and Macs with Apple silicon (M1 or later) on macOS 14 or later. There is no phone version yet. You do not need a powerful computer or a GPU: Local mode runs on the CPU, and the other two modes ask nothing of your computer.
+
+### How does it compare with Typeless or Wispr Flow?
+
+It does the same job. They are subscription cloud services; SayIt is free and open source, lets you write your own prompts, and can recognize speech on your computer or your company’s network. It runs on Windows and Mac.
+
 ### Does it work in Claude Code, Codex and Kiro?
 
 Yes. Text lands at the cursor, so terminals, IDEs, browsers and chat apps all work. The built-in conversational preset is made for instructing AI tools, and presets can switch per app.
-
-### How does the shortcut work?
-
-Press Right Alt once to start and again to finish, and the cleaned-up text is typed for you. To talk while holding the key instead, hold it for more than 0.3 seconds and let go to finish. The shortcut can be another key or a mouse side button. Voice translate and Ask anything each work once you give them a key combination. On a Mac the default is Right ⌘ to start and finish.
-
-### Do I need a powerful PC?
-
-No, and no GPU either. Server mode and Cloud API mode ask nothing of your PC. Local mode runs on the CPU and uses a GPU when there is one.
 
 ### Which languages does it understand?
 
@@ -71,7 +78,3 @@ English, Chinese and a mix of the two all work well. For other languages it depe
 ### How do we run it inside our company?
 
 Set up one NVIDIA GPU server with 16 GB of VRAM or more and start it with one Docker Compose command. Teammates enter its address under Voice engine → Server mode.
-
-### How does it compare with Typeless or Wispr Flow?
-
-It does the same job. They are subscription cloud services; SayIt is free and open source, lets you write your own prompts, and can recognize speech on your computer or your company’s network. It runs on Windows and Mac.

@@ -10,7 +10,7 @@
 //
 // usage: node server/site/gen-logos.mjs <dir>
 //   <dir>/lobe/package/icons/*.svg   (the extracted lobehub tarball)
-//   <dir>/ext/{teams,outlook,vscode,wechat,qq}.svg
+//   <dir>/ext/{teams,outlook,vscode,wechat,qq,whatsapp}.svg
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -37,6 +37,7 @@ const LOGOS = {
   cursor: [lobe('cursor'), INK],
   wechat: [ext('wechat'), '#07C160'],
   qq: [ext('qq'), INK],
+  whatsapp: [ext('whatsapp'), '#25D366'], // simple-icons, current release
   // Speech recognition and AI cleanup providers (client: asrProviderCatalog / aiProviderCatalog)
   doubao: [lobe('doubao-color')],
   qwen: [lobe('qwen-color')],

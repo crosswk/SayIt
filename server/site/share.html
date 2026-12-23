@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<!-- The long picture people share from the app's what's-new card. Rendered by make-share.py, which serves
+     server/web with this page at /__share: the interface pictures are lifted from the built home page, so
+     they are always the ones on the site. 720 CSS px wide, taken at 1.5x. -->
+<html lang="zh-CN">
+
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="/style.css">
+  <style>
+    html, body { width: 720px; min-width: 0; background: #fff; overflow: hidden; }
+    .sh { padding-inline: 44px; }
+    .sh-top { position: relative; padding-block: 48px 52px; isolation: isolate; }
+    .sh-top::before { content: ""; position: absolute; inset: 0; z-index: -1; background: url("/img/art/hero.webp") center / cover; -webkit-mask: linear-gradient(#000 62%, transparent); mask: linear-gradient(#000 62%, transparent); }
+    .sh-brand { display: flex; align-items: center; gap: 12px; font-size: 26px; }
+    .sh-brand img { width: 58px; height: 58px; }
+    .sh h1 { margin-top: 44px; font: 700 78px/1.1 var(--font-display); letter-spacing: -0.02em; white-space: nowrap; }
+    :lang(en).sh h1, html:lang(en) .sh h1 { font-size: 72px; line-height: 1.02; letter-spacing: -0.04em; white-space: normal; }
+    .sh-lead { margin-top: 18px; font-size: 22px; line-height: 1.5; color: #1d1d1f; }
+    .sh-voice { margin-top: 40px; display: grid; justify-items: center; gap: 10px; }
+    .sh-voice .ov { width: 100%; }
+    .sh-voice .ov-cap { max-width: 560px; padding: 16px 24px; border-radius: 20px; font-size: 21px; line-height: 1.6; }
+    .sh-voice .ov-cap del { color: rgba(255, 255, 255, .45); }
+    .sh-voice .ov-pill { zoom: 1.25; }
+    .sh-wrote { width: 100%; margin-top: 14px; padding: 24px 28px; border-radius: 18px; background: #fff; box-shadow: var(--lift-high); font-size: 24px; font-weight: 600; line-height: 1.55; }
+    .sh-wrote small { display: block; margin-bottom: 4px; font-size: 15px; font-weight: 400; color: var(--text-3); }
+    .sh-part { padding-block: 34px 26px; }
+    .sh-part h2 { font: 700 40px/1.25 var(--font-display); letter-spacing: -0.02em; }
+    .sh-part>p { margin-top: 10px; font-size: 20px; line-height: 1.55; color: var(--text-2); }
+    .sh-part .art { min-height: 0; margin-top: 24px; padding: 30px; border-radius: 26px; }
+    .sh-part .art { background: var(--art) center / cover; }
+    .sh-part .art::before, .sh-part .art::after { display: none; }
+    /* 720 px is a phone to style.css, which would stack all of these. */
+    .sh-part .two-apps, .sh-part .market { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .sh-part .market { max-width: none; gap: 16px; padding: 18px; }
+    .sh-part .market li { gap: 9px; padding: 0 10px; }
+    .sh-part .places { grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 26px 8px; }
+    .sh-part .places li { display: block; padding: 0 18px; border-top: 0; border-left: 1px solid #ececea; }
+    .sh-part .places li:first-child { border-left: 0; }
+    .sh-part .places li>* { grid-area: auto; }
+    .sh-part .places h3 { margin-top: 10px; }
+    .sh-part .ov-cap .said-by { display: none; }
+    .sh-part .said { font-size: 18px; line-height: 1.6; }
+    .sh-part .app-win { min-height: 214px; }
+    .sh-part .app-bar { font-size: 16px; }
+    .sh-part .app-bar small { font-size: 13px; }
+    .sh-part .app-out { font-size: 14.5px; }
+    .sh-part .ov-cap { max-width: 540px; }
+    .sh-part .market b { font-size: 16px; }
+    .sh-part .market small, .sh-part .market em, .sh-part .mk-head { font-size: 13.5px; }
+    .sh-part .places { width: 100%; }
+    .sh-part .logo-row { margin-top: 24px; }
+    .sh-shot { overflow: hidden; border-radius: 14px; box-shadow: var(--lift-high); }
+    .sh-shot img { display: block; width: 100%; }
+    .sh-wrote ol { margin-top: 4px; padding-left: 1.3em; font-weight: 500; font-size: 21px; line-height: 1.65; list-style: decimal; }
+    .sh-wrote ol ul { padding-left: 1em; font-size: 19px; font-weight: 400; color: #3f3f46; list-style: "- "; }
+    /* The address, looking like one. There was a QR code here: people scan it with a phone and expect a phone
+       app (owner, 2026-12-23), and a bare "sayitapp.site" did not read as an address at all. */
+    .sh-end { position: relative; margin-top: 24px; padding-block: 76px 56px; text-align: center; isolation: isolate; }
+    .sh-end::before { content: ""; position: absolute; inset: 0; z-index: -1; background: url("/img/art/closer.webp") center / cover; -webkit-mask: linear-gradient(transparent, #000 40%); mask: linear-gradient(transparent, #000 40%); }
+    .sh-end b { display: block; font: 700 36px/1.3 var(--font-display); letter-spacing: -0.02em; }
+    .sh-url { display: flex; align-items: center; gap: 14px; margin-top: 24px; padding: 8px 10px 8px 24px; border-radius: 999px; background: #fff; box-shadow: var(--lift-high); font: 600 27px/1 var(--font); }
+    .sh-url svg { flex-shrink: 0; color: #6b6b70; }
+    .sh-url span { flex: 1; text-align: left; }
+    .sh-url i { padding: 17px 26px; border-radius: 999px; background: #18181b; color: #fff; font-size: 20px; font-style: normal; }
+    .sh-os { display: flex; justify-content: center; gap: 34px; margin-top: 28px; font-size: 19px; font-weight: 500; }
+    .sh-os span { display: inline-flex; align-items: center; gap: 9px; }
+    .sh-os svg { width: 21px; height: 21px; }
+  </style>
+</head>
+
+<body>
+  <div class="sh sh-top">
+    <div class="sh-brand"><img src="/logo-bar.svg" alt=""><span id="wm"></span></div>
+    <h1 id="h1"></h1>
+    <p class="sh-lead" id="lead"></p>
+    <div class="sh-voice">
+      <div class="ov"><div class="ov-cap" id="said"></div><div id="pill"></div></div>
+      <div class="sh-wrote"><small id="wrote-by"></small><div id="wrote"></div></div>
+    </div>
+  </div>
+  <div id="parts"></div>
+  <div class="sh sh-end">
+    <b id="end"></b>
+    <div class="sh-url"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.500 14.500 0 0 0 0 20 14.500 14.500 0 0 0 0-20M2 12h20"/></svg><span>https://sayitapp.site</span><i id="go"></i></div>
+    <div class="sh-os" id="os"></div>
+  </div>
+  <script type="module">
+    const zh = new URLSearchParams(location.search).get('lang') === 'zh'
+    document.documentElement.lang = zh ? 'zh-CN' : 'en'
+    const T = zh ? {
+      h1: '随口说，出色写。', lead: '电脑上的语音输入法。你随便说，它帮你写清楚。',
+      said: '<del>嗯，</del>我想做一个家里用的菜谱应用。加菜谱要方便，拍张照，再写几句做法就行。<del>然后呢，</del>能帮我排好<del>这个月，不对，</del>这一周吃什么，别老是重复。还有买菜的清单，自动列出来，买完能打个勾。',
+      by: '写给 AI 的是这样', wrote: ['做一个家庭用的菜谱应用。', '要求：', [['添加菜谱', ['操作方便', '拍张照，再写几句做法就行']], ['安排每周菜单', ['排好这一周吃什么', '不要总是重复']], ['生成买菜清单', ['自动列出', '买完能打个勾']]]],
+      parts: [
+        ['rules', '同一句话，换个软件换种写法', '发微信像聊天，发给 AI 就列成要点。常用软件都配好了。'],
+        ['market', '模板丰富，自由分享', '聊天、邮件、写文章都有现成的，你写的也能分享。'],
+        ['app', '界面简洁，一看就会', '没有复杂的设置，装好就能用。'],
+        ['models', '声音去哪，你来定', '留在自己电脑上，断网也能用；也可以接上你信得过的服务。'],
+      ],
+      end: '在电脑浏览器里打开，免费下载', go: '下载', open: '开源',
+    } : {
+      h1: 'Just say it, and write well.', lead: 'Voice typing for your computer. Say it however it comes out; it gets written clearly.',
+      said: '<del>Um, </del>I want to make a recipe app for my family. Adding a recipe should be easy, take a photo and write a few lines about how to make it. Then it should plan what we eat <del>this month, no,</del> this week, and not keep repeating the same thing. <del>Oh and</del> a shopping list, make it automatically, and let me tick things off when I’ve bought them.',
+      by: 'What the AI gets', wrote: ['Make a recipe app for my family.', 'Requirements:', [['Add recipes', ['Make it easy to add a recipe', 'Take a photo and write a few lines about how to make it']], ['Plan meals for the week', ['Automatically plan what we eat this week', 'Don’t keep repeating the same meals']], ['Create a shopping list automatically', ['Let me tick off items when I’ve bought them']]]],
+      parts: [
+        ['rules', 'One sentence, written to fit the app', 'Casual in WhatsApp, a clear list in Codex. More than 20 apps are set up already.'],
+        ['market', 'Plenty of templates, free to share', 'For chat, email, articles and more. Share the ones you write yourself, too.'],
+        ['app', 'Simple from the first look', 'Nothing complicated to set up. Install it and start talking.'],
+        ['models', 'You choose where your voice goes', 'Keep it on your computer and work offline, or connect a service you trust.'],
+      ],
+      end: 'Open it on your computer. It’s free.', go: 'Download', open: 'Open source',
+    }
+    const home = new DOMParser().parseFromString(await (await fetch(zh ? '/zh/' : '/')).text(), 'text/html')
+    const $ = (id) => document.getElementById(id)
+    $('wm').innerHTML = home.querySelector('.brand svg').outerHTML
+    $('h1').textContent = T.h1; $('lead').textContent = T.lead
+    $('said').innerHTML = T.said; $('wrote-by').textContent = T.by; $('wrote').innerHTML = `${T.wrote[0]}<br>${T.wrote[1]}<ol>${T.wrote[2].map(([x, more]) => `<li>${x}<ul>${more.map((y) => `<li>${y}</li>`).join('')}</ul></li>`).join('')}</ol>`
+    $('pill').append(home.querySelector('#rules .ov-pill').cloneNode(true))
+    $('end').textContent = T.end;
+    $('go').textContent = T.go
+    const icon = (sel) => home.querySelector(sel).outerHTML
+    $('os').innerHTML = [['[data-download-win] svg', 'Windows'], ['[data-download-win] + .btn svg', 'Mac'], ['.topbar-gh svg', T.open]].map(([sel, name]) => `<span>${icon(sel)}${name}</span>`).join('')
+    const pictures = {
+      rules: () => { const a = home.querySelector('#rules .art'); a.querySelectorAll('.take:not(.is-on)').forEach((x) => x.remove()); return a },
+      market: () => home.querySelector('#market .art'),
+      models: () => { const a = home.querySelector('#models .art'); return [a, home.querySelector('#models .logo-row')] },
+      app: () => {
+        const a = home.querySelector('#models .art').cloneNode(false)
+        a.setAttribute('style', '--art:url(/img/art/race.webp)')
+        a.innerHTML = `<div class="sh-shot"><img src="/__app-${zh ? 'zh' : 'en'}.png" alt=""></div>`
+        return a
+      },
+    }
+    // The app picture first: it borrows the models picture's frame before that one is moved out.
+    const made = Object.fromEntries(['app', 'rules', 'market', 'models'].map((k) => [k, [pictures[k]()].flat()]))
+    for (const [id, title, text] of T.parts) {
+      const part = document.createElement('div')
+      part.className = 'sh sh-part'
+      part.innerHTML = `<h2>${title}</h2><p>${text}</p>`
+      part.append(...made[id])
+      $('parts').append(part)
+    }
+    document.querySelectorAll('img').forEach((i) => { i.loading = 'eager' })
+    await document.fonts.ready
+    // The silks are CSS backgrounds: load them as pictures first. Anything missing: no height, so no render.
+    const silks = ['hero', 'rules', 'cleanup', 'models', 'race', 'closer'].map((n) => Object.assign(new Image(), { src: `/img/art/${n}.webp` }))
+    await Promise.all([...document.images, ...silks].map((i) => i.decode()))
+    document.body.dataset.height = Math.ceil(document.body.getBoundingClientRect().height)
+  </script>
+</body>
+
+</html>
