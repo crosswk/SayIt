@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import * as bridge from '@/services/bridge'
 import { Minus, Square, X, Wand2 } from 'lucide-react'
-import appIcon from '@/assets/ico-frame-48x48.png'
+import appIcon from '@/assets/brand-logo-bar.svg'
+import { BrandWordmark } from '@/components/ui/brand-wordmark'
 import { useAiEnabled, useAiEnabledReady } from '@/hooks/useAiEnabled'
 import { useActivePreset } from '@/hooks/useActivePreset'
 import { toggleAiEnabled } from '@/stores/aiEnabled'
@@ -49,7 +50,7 @@ export default function TitleBar() {
       {!IS_MAC && (
         <div className="flex items-center gap-2.5 pl-3">
           <img src={appIcon} alt="SayIt" className="h-7 w-7" draggable={false} />
-          <span className="text-sm text-foreground" style={{ fontFamily: "'Nunito', sans-serif", fontWeight: 800, letterSpacing: '0.01em' }}>SayIt</span>
+          <BrandWordmark className="text-sm text-foreground" />
         </div>
       )}
       <div className="flex items-center" {...dragRegion}>
