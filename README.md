@@ -18,9 +18,9 @@ Free, open-source voice typing for Windows and macOS, and an alternative to Wisp
 
 <div align="center">
 
-<img src="docs/images/readme/demo-en.gif" width="760" alt="SayIt in action: pressing the shortcut, speaking, and the cleaned-up text appearing at the cursor">
+<img src="docs/images/readme/hero-en.webp" alt="Dictating requests into Claude Code, Codex, Kiro and Amazon Quick: the overlay shows live captions of what was said, then the cleaned-up text appears in the input box">
 
-*Trigger the shortcut, speak, and the cleaned-up text is typed in at your cursor — no window switching.*
+*Speak into Claude Code, Codex, Kiro or any other app. Filler words and corrections are cleaned up, and the text lands at your cursor.*
 
 </div>
 
@@ -34,12 +34,41 @@ Typing is often the slowest part of working with AI. SayIt turns speech into tex
 - **Tap or hold, one key** — tap once to start and again to stop, or hold the same key while you talk and let go to stop.
 - **Flexible speech recognition** — use a cloud ASR provider, run a local GGUF model on your own GPU, connect to the public trial server, or host your own backend. Cloud providers that accept it can be pinned to one recognition language, and Chinese output can be kept in Simplified or Traditional characters.
 - **English and Chinese interface** — the UI follows your system language and can be switched at any time.
-- **Hotwords and per-app rules** — improve names and technical terms, then change cleanup behavior automatically for different apps.
+- **Hotwords and per-app rules** — improve names and technical terms, then change cleanup behavior automatically for different apps. More than twenty common apps come set up: chat apps read like a chat, Outlook like an email, AI tools get a clear list of requirements.
+- **Template market** — add a cleanup preset someone else wrote with one click, and share your own once it passes review.
 - **Voice translate** — give it a shortcut, speak, and the translation is typed at your cursor. More than fifty target languages.
 - **Ask anything** — ask a question by voice and read the answer in a card at the bottom of the screen, without touching your document. Models such as DeepSeek can search the web.
 - **Overlay feedback** — a small waveform overlay shows recording state and elapsed time, with optional live captions while you speak. Captions work with every local model and with the cloud models that support real-time recognition.
 - **Transparent data flow** — the app shows which mode is active and where audio and text are processed.
 - **Local history and diagnostics** — search past dictations, play recordings, and re-transcribe them. See how much space recordings take and clear them in one go, or download a diagnostics package when something goes wrong.
+
+## See it in action
+
+<div align="center">
+
+<img src="docs/images/readme/race-en.webp" alt="The same request typed key by key on the left and spoken with two presses of Right Alt on the right: 84 seconds against 25">
+
+*The same request: 84 seconds to type, 25 to say, and the spoken version comes out organized.*
+
+<br>
+
+<img src="docs/images/readme/rules-en.webp" alt="One spoken sentence written as a casual chat reply in WhatsApp and as a structured request in Codex, then as a Teams reply and an Outlook email">
+
+*Per-app styles: say it once, and it reads like a chat in WhatsApp, an email in Outlook, and a clear list of requirements in Codex.*
+
+<br>
+
+<img src="docs/images/readme/context-en.webp" alt="Context awareness: selected text is translated or tightened by a spoken instruction, and with nothing selected the next list item is written from the names above">
+
+*Context awareness (off by default): select text and say what to do with it, or continue a list and SayIt picks up the names and numbering.*
+
+<br>
+
+<img src="docs/images/readme/market-en.webp" alt="Template market: a shared preset is added to My presets with one click, then one of your own is shared, reviewed and listed">
+
+*Template market: add a preset with one click, or share your own.*
+
+</div>
 
 ## Choose how it runs
 
@@ -55,37 +84,37 @@ Local recognition ships seven GGUF models, with GPU acceleration when available:
 
 <div align="center">
 
-<img src="docs/images/readme/home-en.png" width="760" alt="SayIt home screen showing dictation stats and a feedback box">
+<img src="docs/images/readme/home-en.png" alt="SayIt home screen showing dictation stats and a feedback box">
 
 *Home — dictation stats, the active shortcut, and a feedback box that carries your last transcript.*
 
 <br>
 
-<img src="docs/images/readme/voice-engine-en.png" width="760" alt="Voice engine in Local mode: the three mode cards above the downloaded recognition models, each with speed and accuracy ratings">
+<img src="docs/images/readme/voice-engine-en.png" alt="Voice engine in Local mode: the three mode cards above the downloaded recognition models, each with speed and accuracy ratings">
 
 *Voice engine — choose Local, Cloud API, or Server mode. In Local mode, download a model and click its card to use it. A detected GPU is used automatically.*
 
 <br>
 
-<img src="docs/images/readme/ai-cleanup-en.png" width="760" alt="AI cleanup settings showing built-in presets and per-app rules">
+<img src="docs/images/readme/ai-cleanup-en.png" alt="AI cleanup settings showing built-in presets and per-app rules">
 
 *AI cleanup — every built-in preset is editable, and per-app rules can switch presets based on the app you are typing into.*
 
 <br>
 
-<img src="docs/images/readme/ai-providers-en.png" width="760" alt="AI providers grid with measured response times on each model card">
+<img src="docs/images/readme/ai-providers-en.png" alt="AI providers grid with measured response times on each model card">
 
 *AI providers — bring your own keys, add any OpenAI-compatible endpoint, and test round-trip latency on every card.*
 
 <br>
 
-<img src="docs/images/readme/history-en.png" width="760" alt="History list with search, raw ASR text, timings, and playback controls">
+<img src="docs/images/readme/history-en.png" alt="History list with search, raw ASR text, timings, and playback controls">
 
 *History — searchable local records. Expand one to see the raw ASR text, timings, audio playback, and re-transcribe.*
 
 <br>
 
-<img src="docs/images/readme/appearance-en.png" width="760" alt="Appearance settings with app themes, waveform themes, overlay width, and a live overlay preview">
+<img src="docs/images/readme/appearance-en.png" alt="Appearance settings with app themes, waveform themes, overlay width, and a live overlay preview">
 
 *Appearance — three app themes, waveform styles, overlay width, and live captions with a preview of the overlay.*
 

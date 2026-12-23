@@ -8,8 +8,9 @@
 //              → docs/images/ai/sayit-config-deepseek-api.png、docs/images/asr/sayit-config-asr.png（带红框和步骤编号）
 //   换主题复查：node dev-preview/readme-shots.mjs --theme=dark --out=<目录>（不碰 docs，截到别处看）
 //
-// 窗口按 920x640、2 倍像素截。没用应用默认的 1120x768：README 里图片只显示 760 宽，
-// 按默认尺寸截字只剩 9px 左右，看不清；窗口小一点，同样的显示宽度下字大三成（最小尺寸是 800x600）。
+// 窗口按应用默认的 1120x768（tauri.conf.json）、2 倍像素截。以前用过 920x640，图里字大一些，
+// 但比例和用户打开软件看到的不一样，看着别扭（用户 2026-12-24）。字小的问题交给 README：
+// 图片不写 width，按 GitHub 正文栏的全宽显示。
 import { execFileSync, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -25,8 +26,8 @@ const only = flag('only')?.split(',')
 const theme = flag('theme') || 'light'
 const customOut = flag('out')
 const guides = argv.includes('--guides')
-const W = 920
-const H = 640
+const W = 1120
+const H = 768
 
 // 页面里用的小工具：按文字找元素、往受控输入框里填值、画红框和编号。
 // 找元素取面积最小的那个：外层容器的 textContent 常常和里面的按钮一模一样。

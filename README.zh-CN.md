@@ -25,9 +25,39 @@
 
 <div align="center">
 
-<img src="docs/images/readme/demo-zh.gif" width="760" alt="SayIt 演示：按下快捷键说话，整理后的文字自动插入光标位置">
+<img src="docs/images/readme/hero-zh.webp" alt="SayIt 演示：在 Claude Code、Codex、Kiro 和 Amazon Quick 里口述需求，悬浮窗实时显示原话，说完后整理好的文字放进输入框">
 
-*按下快捷键说话，说完整理好的文字直接落在光标位置，不用切窗口、不用复制粘贴。*
+*在 Claude Code、Codex、Kiro 这些软件里直接说。口头禅和改口自动整理掉，文字落在光标位置，不用切窗口、不用复制粘贴。*
+
+</div>
+
+---
+
+## 动态演示
+
+<div align="center">
+
+<img src="docs/images/readme/race-zh.webp" alt="同一段话，左边一个键一个键打字，右边按两下右 Alt 说出来：75 秒对 22 秒">
+
+*同一段话，打字 75 秒，说话 22 秒，而且说完已经分好了条目。*
+
+<br>
+
+<img src="docs/images/readme/rules-zh.webp" alt="同一句话，在微信里写成聊天回复，在 Codex 里整理成条理清楚的需求；再换成微信和 Outlook 邮件">
+
+*不同软件不同写法：说一遍，微信里像聊天，Outlook 里是邮件，Codex 里把要求列清楚。*
+
+<br>
+
+<img src="docs/images/readme/context-zh.webp" alt="上下文感知：选中的文字按口述指令翻译、精简；没选中时参考上文的名字和序号接着写">
+
+*上下文感知（默认关闭）：选中文字说一句指令就能翻译、精简、改语气；没选中就参考上文的名字和序号接着写。*
+
+<br>
+
+<img src="docs/images/readme/market-zh.webp" alt="模板市场：别人分享的润色模式点一下加进「我的润色模式」，自己的模式分享出去，审核后上架">
+
+*模板市场：别人写好的点一下就能用，自己写的也能分享。*
 
 </div>
 
@@ -37,37 +67,37 @@
 
 <div align="center">
 
-<img src="docs/images/readme/home-zh.png" width="760" alt="SayIt 首页：口述统计与反馈入口">
+<img src="docs/images/readme/home-zh.png" alt="SayIt 首页：口述统计与反馈入口">
 
 *首页 — 口述时长、字数、节省的时间，以及带上最后一条转录的反馈入口*
 
 <br>
 
-<img src="docs/images/readme/voice-engine-zh.png" width="760" alt="语音引擎：本地 / 云 API / 服务器三种工作模式，下面是本地模式已下载的识别模型">
+<img src="docs/images/readme/voice-engine-zh.png" alt="语音引擎：本地 / 云 API / 服务器三种工作模式，下面是本地模式已下载的识别模型">
 
 *语音引擎 — 在本地、云 API、服务器三种模式间切换。本地模式下载好模型，点卡片就能换用，有显卡会自动加速*
 
 <br>
 
-<img src="docs/images/readme/ai-cleanup-zh.png" width="760" alt="AI 整理：内置润色模式与按应用的提示词规则">
+<img src="docs/images/readme/ai-cleanup-zh.png" alt="AI 整理：内置润色模式与按应用的提示词规则">
 
 *AI 整理 — 内置润色模式全部可以改，还能按当前应用自动切换提示词*
 
 <br>
 
-<img src="docs/images/readme/ai-providers-zh.png" width="760" alt="AI 服务：模型卡片上带实测响应耗时">
+<img src="docs/images/readme/ai-providers-zh.png" alt="AI 服务：模型卡片上带实测响应耗时">
 
 *AI 服务 — 用你自己的密钥，支持任意 OpenAI 兼容接口，可以一次测完所有卡片的延迟*
 
 <br>
 
-<img src="docs/images/readme/history-zh.png" width="760" alt="历史记录：可搜索，展开后可见 ASR 原文、耗时与回放">
+<img src="docs/images/readme/history-zh.png" alt="历史记录：可搜索，展开后可见 ASR 原文、耗时与回放">
 
 *历史记录 — 全部存在本地、可搜索。展开一条能看到 ASR 原文、各段耗时、音频回放和重新识别*
 
 <br>
 
-<img src="docs/images/readme/appearance-zh.png" width="760" alt="外观设置：应用主题、波形主题、悬浮窗长度与流式字幕预览">
+<img src="docs/images/readme/appearance-zh.png" alt="外观设置：应用主题、波形主题、悬浮窗长度与流式字幕预览">
 
 *外观 — 三套应用主题、波形样式、悬浮窗长度，以及边说边出字的流式实时字幕*
 
@@ -186,6 +216,8 @@ cd backend && uvicorn app.main:app --host 0.0.0.0 --port 8000
 - **上下文感知**（默认关闭）— 开启后会读取光标附近的文本，让新说的话在语气、术语和格式上与前后文衔接；先选中一段文字再开口，说出的话会被当成对它的编辑指令（翻译、精简、改写或提问），处理完直接替换选中内容。选区编辑默认沿用当前 AI 模型，也可在「AI 整理 → 高级 → 上下文感知」中选择单独的已保存模型。密码框会自动跳过
 - **多种语音识别** — 云端可选豆包、千问、OpenAI、Gemini、xAI Grok、OpenRouter、小米 MiMo、DeepSeek、Groq Whisper，也可以填自己的地址接入任意 OpenAI 兼容服务；本地离线识别有 7 档 GGUF 模型（Parakeet Unified EN、SenseVoice、Fun-ASR Nano、Nemotron 3.5、Qwen3-ASR 三档），可用显卡加速；OpenAI、Groq、xAI 等云端服务可以指定识别语言；中文结果可以统一成简体或繁体
 - **中英双语界面** — 默认跟随系统语言，也可以在设置里随时切换
+- **不同软件不同写法** — 二十多款常用软件已经配好：微信、QQ 像平时聊天，Outlook 写成邮件，Codex、Cursor 这类 AI 工具把要求列清楚；在「应用规则」里随时改
+- **模板市场** — 别人写好的润色模式点一下就能添加，自己写的也能分享，审核通过后大家都能用
 - **热词增强** — 自定义专业术语词表；豆包、千问、服务器模式会参与 ASR 识别偏置，本地模型和不支持热词的云端服务则通过 AI 整理/文本处理做后处理纠错，热词页会说明当前配置属于哪种
 - **语音翻译** — 给它设一个快捷键，说完直接把译文写进光标处，目标语言可选五十多种
 - **随便问** — 用语音提问，答案显示在屏幕下方的卡片里，不写进文档；DeepSeek 等模型可以联网搜索
