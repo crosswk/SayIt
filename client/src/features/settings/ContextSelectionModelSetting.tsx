@@ -6,6 +6,7 @@ import { getSetting, setSetting } from '@/services/store'
 import { CONTEXT_SELECTION_AI_PROFILE_KEY } from '@/services/transcription/selectionAi'
 import { loadAiProfiles } from './aiProfileStore'
 import { isProfileComplete, profileSubtitle, profileTitle, type AiProfile } from './aiProviderCatalog'
+import { useAiFollowsServer } from './useAiFollowsServer'
 
 export default function ContextSelectionModelSetting() {
   const t = useT()
@@ -16,6 +17,7 @@ export default function ContextSelectionModelSetting() {
   const [error, setError] = useState<'load' | 'save' | null>(null)
   const revision = useRef(0)
   const savingRef = useRef(false)
+  const followsServer = useAiFollowsServer()
 
   useEffect(() => {
     let disposed = false
@@ -72,8 +74,9 @@ export default function ContextSelectionModelSetting() {
   // 这个组件的列表与触发器同宽，长名字截断，悬停看全称。
   // 它不支持禁用单项，所以没填齐的服务干脆不列；只有已经选中的那条例外，
   // 否则触发器上什么都不显示，用户看不出自己选过什么（下面另有警告说明原因）。
+  // 默认项跟 AI 整理走：服务器在整理时就写明是服务器，和语音翻译的下拉框同一个说法
   const options: SelectOption[] = [
-    { value: '', label: t('settings.contextAware.sameModel') },
+    { value: '', label: t(followsServer ? 'voiceActions.model.followServer' : 'settings.contextAware.sameModel') },
     ...(missing ? [{ value: profileId, label: t('settings.contextAware.modelMissingOption') }] : []),
     ...profiles
       .filter((profile) => isProfileComplete(profile) || profile.id === profileId)

@@ -443,6 +443,8 @@ export function ComboShortcutInput({
   const [conflict, showConflict] = useTransientMessage()
   // 仅在"本次刚绑定中键"后提示一次；重进页面（组件重挂载）不再显示。
   const [showMiddleHint, setShowMiddleHint] = useState(false)
+  // Ctrl + Win 的提醒同理：刚设上时说一次，以后打开设置不再一直挂着（用户 2026-12-23）
+  const [showCtrlWinHint, setShowCtrlWinHint] = useState(false)
   // 一次录制只提交/探测一次：松开组合键会产生多个 keyup，
   // 若不加守卫会对同一组合键重复调用 test_shortcut，第二次因“自己刚注册”而误报冲突。
   const committingRef = useRef(false)
@@ -490,6 +492,7 @@ export function ComboShortcutInput({
         showConflict(error)
       } else {
         showConflict('')
+        setShowCtrlWinHint(isCtrlWinShortcut(tempValue))
         onChange(tempValue)
       }
       setRecording(false)
@@ -560,7 +563,7 @@ export function ComboShortcutInput({
       className={layout === 'row' ? 'w-full' : 'min-w-[10rem]'}
     />
   )
-  const showCtrlWinNote = Boolean(allowCtrlWin) && isCtrlWinShortcut(value)
+  const showCtrlWinNote = Boolean(allowCtrlWin) && showCtrlWinHint && isCtrlWinShortcut(value)
   const useRightAlt = () => {
     void (async () => {
       const error = await checkShortcutBeforeCommit('AltRight', validate)

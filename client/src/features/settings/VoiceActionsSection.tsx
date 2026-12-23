@@ -39,10 +39,7 @@ import {
   type AskSearchMode,
 } from '@/services/voiceActions/settings'
 import { checkVoiceActionShortcut } from '@/services/voiceActions/shortcutConflicts'
-import { translateUsesServerAi } from '@/services/voiceActions/translateRoute'
-import { getWorkMode } from '@/services/transcription'
-import { loadServerAiSource } from '@/services/transcription/serverAiSource'
-import { getServerAiAvailability, subscribeServerAiAvailability } from '@/services/transcription/serverAiAvailability'
+import { useAiFollowsServer } from './useAiFollowsServer'
 import { describeProviderError } from '@/lib/errorMessages'
 import { loadAiProfiles } from './aiProfileStore'
 import { isProfileComplete, profileSubtitle, profileTitle, type AiProfile } from './aiProviderCatalog'
@@ -60,20 +57,6 @@ async function persist(key: string, value: unknown, options: { shortcuts?: boole
 }
 
 /** 所有已保存的 AI 服务，「AI 供应商」页一改就跟着刷新。 */
-// 「跟随当前」此刻是不是交给服务器翻译。和录音器用同一个判断（translateUsesServerAi），
-// 只是这里没有「单独选了服务」这一项：选了服务时下拉框显示的是那个服务，用不到默认那一项的文字。
-function useTranslateFollowsServer(): boolean {
-  const [source, setSource] = useState<'managed' | 'custom' | null>(null)
-  const [serverLlm, setServerLlm] = useState(() => getServerAiAvailability().serverLlm)
-  useEffect(() => {
-    let cancelled = false
-    void loadServerAiSource().then((value) => { if (!cancelled) setSource(value) }).catch(() => { })
-    const unsubscribe = subscribeServerAiAvailability(() => setServerLlm(getServerAiAvailability().serverLlm))
-    return () => { cancelled = true; unsubscribe() }
-  }, [])
-  return source !== null && translateUsesServerAi({ workMode: getWorkMode(), serverAiSource: source, ownProfile: false, serverLlm })
-}
-
 function useAiProfiles() {
   const [profiles, setProfiles] = useState<AiProfile[]>([])
   const [activeId, setActiveId] = useState('')
@@ -369,7 +352,7 @@ export default function VoiceActionsSection() {
   // 读回之前开关不显示、不带过渡，免得「默认值 → 已保存值」动一下（pitfalls 11）
   const [animate, setAnimate] = useState(false)
   const { profiles, activeId } = useAiProfiles()
-  const translateFollowsServer = useTranslateFollowsServer()
+  const translateFollowsServer = useAiFollowsServer()
   const [searchKeyDraft, setSearchKeyDraft] = useState('')
   const [searchTest, setSearchTest] = useState<{ state: 'running' } | { state: 'ok'; count: number } | { state: 'error'; message: string } | null>(null)
   const searchTestRun = useRef(0)
