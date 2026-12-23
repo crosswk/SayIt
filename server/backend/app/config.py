@@ -96,11 +96,12 @@ class LLMProfile:
 
     openai_base_url: str = "https://api.openai.com"
     openai_api_key: str = ""
-    openai_model: str = "gpt-4o-mini"
+    # gpt-4o-mini 2027-01-14 停用，OpenAI 指定的替代是 gpt-6-luna（客户端 aiProviderCatalog.ts 同此）。
+    openai_model: str = "gpt-6-luna"
     openai_timeout: int = 15
     # None → 请求体整体不带 temperature 字段。推理模型只接受该参数的默认值，显式发
     # 0.2 会被 400 拒收，所以不能靠"换个数字"适配，必须能配成不发送。默认仍是 0.2，
-    # 保证既有 Azure / OpenAI 配置行为不变。
+    # 保证既有 Azure / OpenAI 配置行为不变；GPT-6 系没配这两项时由 _openai_sampling 改默认。
     openai_temperature: float | None = 0.2
     # 空串 → 不发送该字段。取 none/low/medium/high，档位越低延迟越短。
     openai_reasoning_effort: str = ""
@@ -447,6 +448,31 @@ def _opt_reasoning_effort(env_name: str, section: dict[str, Any], default: str) 
     return raw.strip().lower()
 
 
+def _is_gpt6(model: str) -> bool:
+    # 按「名字里带 gpt-6」判：官方叫 gpt-6-luna，经 Bedrock 这类网关叫 global.openai.gpt-6-luna。
+    return "gpt-6" in model.strip().lower()
+
+
+def _openai_sampling(env_prefix: str, section: dict[str, Any], base: LLMProfile, model: str) -> tuple[float | None, str]:
+    """OpenAI 段的 temperature 与 reasoning_effort。
+
+    GPT-6 系没配这两项时换一套默认：不发 temperature（它只认默认值，发 0.2 是 400，
+    而 polish() 会把失败吞成「原文返回」，表现为 AI 整理静默不生效），reasoning_effort
+    发 none（不发就是 medium，口述一句话也要先推理一轮）。和客户端 ai_openai_compat.rs
+    对 gpt-6 的处理一致。显式配过的值一律照用；别的模型行为不变。
+    """
+    gpt6 = _is_gpt6(model)
+    temperature = _opt_temperature(
+        _env_name(env_prefix, "OPENAI_TEMPERATURE"), section, None if gpt6 else base.openai_temperature
+    )
+    effort = _opt_reasoning_effort(
+        _env_name(env_prefix, "OPENAI_REASONING_EFFORT"),
+        section,
+        (base.openai_reasoning_effort or "none") if gpt6 else base.openai_reasoning_effort,
+    )
+    return temperature, effort
+
+
 def _load_llm_profile(
     section: dict[str, Any],
     prompt_dir: str,
@@ -459,6 +485,8 @@ def _load_llm_profile(
     openai = _pick(section, "openai", default={}) or {}
     groq = _pick(section, "groq", default={}) or {}
     ollama = _pick(section, "ollama", default={}) or {}
+    openai_model = _env_str(_env_name(env_prefix, "OPENAI_MODEL"), str(openai.get("model") or base.openai_model))
+    openai_temperature, openai_effort = _openai_sampling(env_prefix, openai, base, openai_model)
 
     return LLMProfile(
         enabled=bool(section.get("enabled", base.enabled)),
@@ -475,14 +503,10 @@ def _load_llm_profile(
             str(openai.get("base_url") or base.openai_base_url),
         ),
         openai_api_key=_env_str(_env_name(env_prefix, "OPENAI_API_KEY"), base.openai_api_key),
-        openai_model=_env_str(_env_name(env_prefix, "OPENAI_MODEL"), str(openai.get("model") or base.openai_model)),
+        openai_model=openai_model,
         openai_timeout=int(openai.get("timeout_sec") or base.openai_timeout),
-        openai_temperature=_opt_temperature(
-            _env_name(env_prefix, "OPENAI_TEMPERATURE"), openai, base.openai_temperature
-        ),
-        openai_reasoning_effort=_opt_reasoning_effort(
-            _env_name(env_prefix, "OPENAI_REASONING_EFFORT"), openai, base.openai_reasoning_effort
-        ),
+        openai_temperature=openai_temperature,
+        openai_reasoning_effort=openai_effort,
         groq_base_url=_env_str(
             _env_name(env_prefix, "GROQ_BASE_URL"),
             str(groq.get("base_url") or base.groq_base_url),
@@ -752,6 +776,8 @@ def load_config(config_path: str | None = None, env_path: str | None = None) -> 
             # 以前这里回落到 LLMProfile 的默认 provider（azure），留空反而开着一个没配密钥的引擎：
             # ready 照报 llm=true，每次整理都失败，客户端也就认不出「服务器不提供 AI 整理」。
             resolved_provider = _env_str(_env_name(env_prefix, "LLM_PROVIDER"), provider_name)
+            openai_model = _env_str(_env_name(env_prefix, "OPENAI_MODEL"), str(openai.get("model") or base.openai_model))
+            openai_temperature, openai_effort = _openai_sampling(env_prefix, openai, base, openai_model)
             return LLMProfile(
                 enabled=bool(resolved_provider),
                 provider=resolved_provider,
@@ -767,14 +793,10 @@ def load_config(config_path: str | None = None, env_path: str | None = None) -> 
                     str(openai.get("base_url") or base.openai_base_url),
                 ),
                 openai_api_key=_env_str(_env_name(env_prefix, "OPENAI_API_KEY"), base.openai_api_key),
-                openai_model=_env_str(_env_name(env_prefix, "OPENAI_MODEL"), str(openai.get("model") or base.openai_model)),
+                openai_model=openai_model,
                 openai_timeout=int(openai.get("timeout_sec") or base.openai_timeout),
-                openai_temperature=_opt_temperature(
-                    _env_name(env_prefix, "OPENAI_TEMPERATURE"), openai, base.openai_temperature
-                ),
-                openai_reasoning_effort=_opt_reasoning_effort(
-                    _env_name(env_prefix, "OPENAI_REASONING_EFFORT"), openai, base.openai_reasoning_effort
-                ),
+                openai_temperature=openai_temperature,
+                openai_reasoning_effort=openai_effort,
                 groq_base_url=_env_str(
                     _env_name(env_prefix, "GROQ_BASE_URL"),
                     str(groq.get("base_url") or base.groq_base_url),

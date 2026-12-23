@@ -190,6 +190,39 @@ class OpenAIConfigTests(unittest.TestCase):
         # reasoning_effort 的 "none" 是一个有效档位，大小写归一后照样发送
         self.assertEqual(profile.openai_reasoning_effort, "none")
 
+    def test_default_model_is_gpt6_without_temperature(self) -> None:
+        """只填密钥、不写模型：默认 gpt-6-luna，且不发 temperature、关掉推理。"""
+        profile = self._load('llm:\n  desktop: "openai"\n  providers:\n    openai:\n      timeout_sec: 15\n')
+        self.assertEqual(profile.openai_model, "gpt-6-luna")
+        self.assertIsNone(profile.openai_temperature)
+        self.assertEqual(profile.openai_reasoning_effort, "none")
+        payload = LLMEngine(profile)._openai_payload([])
+        self.assertNotIn("temperature", payload)
+        self.assertEqual(payload["reasoning_effort"], "none")
+
+    def test_gpt6_defaults_on_both_formats(self) -> None:
+        """两条构造路径各测一次，见本类的说明。"""
+        for yaml_text in (
+            'llm:\n  desktop: "openai"\n  providers:\n    openai:\n      model: "global.openai.gpt-6-luna"\n',
+            'llm:\n  provider: "openai"\n  openai:\n    model: "gpt-6-luna"\n',
+        ):
+            profile = self._load(yaml_text)
+            self.assertIsNone(profile.openai_temperature)
+            self.assertEqual(profile.openai_reasoning_effort, "none")
+
+    def test_gpt6_explicit_values_win(self) -> None:
+        profile = self._load(
+            'llm:\n'
+            '  desktop: "openai"\n'
+            '  providers:\n'
+            '    openai:\n'
+            '      model: "gpt-6-luna"\n'
+            '      temperature: 0.3\n'
+            '      reasoning_effort: "low"\n'
+        )
+        self.assertEqual(profile.openai_temperature, 0.3)
+        self.assertEqual(profile.openai_reasoning_effort, "low")
+
 
 if __name__ == "__main__":
     unittest.main()

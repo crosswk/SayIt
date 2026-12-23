@@ -67,13 +67,15 @@ llm:
       timeout_sec: 15
     openai:
       base_url: "https://api.openai.com"
-      model: "gpt-4o-mini"
+      model: "gpt-6-luna"
       timeout_sec: 15
       # temperature: null              # null = omit the field entirely. Reasoning models
       #                                # reject an explicit value and only accept their
       #                                # default, so omitting is the only way to adapt.
       # reasoning_effort: "none"       # none / low / medium / high. Omit to let the model
       #                                # decide. Lower effort = lower latency.
+      #                                # For GPT-6 models both default to the values above
+      #                                # when left out; other models keep 0.2 and no effort.
     groq:
       base_url: "https://api.groq.com/openai"
       model: "qwen/qwen3-32b"
