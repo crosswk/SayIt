@@ -1650,6 +1650,8 @@
   "voiceActions.model.label": "使用的 AI 服务",
   "voiceActions.model.desc": "默认跟随「AI 服务」里当前启用的那个。",
   "voiceActions.model.followCurrent": "跟随当前 AI 服务",
+  "voiceActions.model.followServer": "跟随 AI 整理（服务器）",
+  "voiceActions.model.descServer": "默认和 AI 整理一样交给服务器翻译。想用自己的 AI 服务，在这里选一个。",
   "voiceActions.model.askAuto": "自动（有 DeepSeek 就用它联网回答）",
   "voiceActions.model.askDesc": "默认优先用你配置过的 DeepSeek（deepseek-flash 自带联网搜索），没有就跟随当前 AI 服务。",
   "voiceActions.model.missing": "选择的 AI 服务已被删除，现在按默认那一项处理。",

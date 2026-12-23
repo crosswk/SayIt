@@ -39,6 +39,10 @@ import {
   type AskSearchMode,
 } from '@/services/voiceActions/settings'
 import { checkVoiceActionShortcut } from '@/services/voiceActions/shortcutConflicts'
+import { translateUsesServerAi } from '@/services/voiceActions/translateRoute'
+import { getWorkMode } from '@/services/transcription'
+import { loadServerAiSource } from '@/services/transcription/serverAiSource'
+import { getServerAiAvailability, subscribeServerAiAvailability } from '@/services/transcription/serverAiAvailability'
 import { describeProviderError } from '@/lib/errorMessages'
 import { loadAiProfiles } from './aiProfileStore'
 import { isProfileComplete, profileSubtitle, profileTitle, type AiProfile } from './aiProviderCatalog'
@@ -56,6 +60,20 @@ async function persist(key: string, value: unknown, options: { shortcuts?: boole
 }
 
 /** 所有已保存的 AI 服务，「AI 供应商」页一改就跟着刷新。 */
+// 「跟随当前」此刻是不是交给服务器翻译。和录音器用同一个判断（translateUsesServerAi），
+// 只是这里没有「单独选了服务」这一项：选了服务时下拉框显示的是那个服务，用不到默认那一项的文字。
+function useTranslateFollowsServer(): boolean {
+  const [source, setSource] = useState<'managed' | 'custom' | null>(null)
+  const [serverLlm, setServerLlm] = useState(() => getServerAiAvailability().serverLlm)
+  useEffect(() => {
+    let cancelled = false
+    void loadServerAiSource().then((value) => { if (!cancelled) setSource(value) }).catch(() => { })
+    const unsubscribe = subscribeServerAiAvailability(() => setServerLlm(getServerAiAvailability().serverLlm))
+    return () => { cancelled = true; unsubscribe() }
+  }, [])
+  return source !== null && translateUsesServerAi({ workMode: getWorkMode(), serverAiSource: source, ownProfile: false, serverLlm })
+}
+
 function useAiProfiles() {
   const [profiles, setProfiles] = useState<AiProfile[]>([])
   const [activeId, setActiveId] = useState('')
@@ -351,6 +369,7 @@ export default function VoiceActionsSection() {
   // 读回之前开关不显示、不带过渡，免得「默认值 → 已保存值」动一下（pitfalls 11）
   const [animate, setAnimate] = useState(false)
   const { profiles, activeId } = useAiProfiles()
+  const translateFollowsServer = useTranslateFollowsServer()
   const [searchKeyDraft, setSearchKeyDraft] = useState('')
   const [searchTest, setSearchTest] = useState<{ state: 'running' } | { state: 'ok'; count: number } | { state: 'error'; message: string } | null>(null)
   const searchTestRun = useRef(0)
@@ -446,13 +465,14 @@ export default function VoiceActionsSection() {
         label={t('voiceActions.translate.title')}
         description={t('voiceActions.translate.desc')}
       >
-        {settings.translateShortcut && noUsableAi && (
+        {/* 服务器会做翻译时，本机没有 AI 服务也能用，不提示 */}
+        {settings.translateShortcut && noUsableAi && !translateFollowsServer && (
           <Feedback tone="warning" message={t('voiceActions.noAi')} />
         )}
         {settings.translateShortcut && (
           <ActionDetails
             id="voice-translate-details"
-            summary={`${languageName(settings.translateTarget, locale)} · ${profileLabel(settings.translateProfile, t('voiceActions.model.followCurrent'))}`}
+            summary={`${languageName(settings.translateTarget, locale)} · ${profileLabel(settings.translateProfile, t(translateFollowsServer ? 'voiceActions.model.followServer' : 'voiceActions.model.followCurrent'))}`}
             attention={isMissingProfile(settings.translateProfile)}
           >
             <SettingRow labelId="voice-translate-target" label={t('voiceActions.translate.target')} description={t('voiceActions.translate.targetDesc')}>
@@ -473,8 +493,8 @@ export default function VoiceActionsSection() {
               id="voice-translate-model"
               value={settings.translateProfile}
               profiles={profiles}
-              defaultLabel={t('voiceActions.model.followCurrent')}
-              description={t('voiceActions.model.desc')}
+              defaultLabel={t(translateFollowsServer ? 'voiceActions.model.followServer' : 'voiceActions.model.followCurrent')}
+              description={t(translateFollowsServer ? 'voiceActions.model.descServer' : 'voiceActions.model.desc')}
               onChange={(value) => {
                 update({ translateProfile: value })
                 void persist(k.translateProfile, value)

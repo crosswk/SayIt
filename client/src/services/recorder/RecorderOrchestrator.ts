@@ -17,6 +17,7 @@ import {
   type VoiceIntent,
 } from '../voiceActions/settings'
 import { renderTranslatePrompt } from '../voiceActions/prompts'
+import { translateUsesServerAi } from '../voiceActions/translateRoute'
 import { languageName } from '../voiceActions/languages'
 import { askQuestion, describeAskSearchNote } from '../voiceActions/ask'
 import { isStreamingDisplayReady } from '@/lib/asrModels'
@@ -1857,8 +1858,8 @@ export class RecorderOrchestrator {
 
     // 冻结本次的 AI 配置。理由是事后解释：用户录完之后改了设置（这次排查里他就把
     // 门槛从 60 改成了 0），这一条的原因也不能跟着变。
-    // 翻译一定要调 AI（不受 AI 整理开关和短语音门槛管：那两个是给润色定的），而且一定由
-    // 本机调用（selectionAiOverride → 路由判成 custom，服务器模式下服务端只做识别）。
+    // 翻译一定要调 AI（不受 AI 整理开关和短语音门槛管：那两个是给润色定的）。由服务器还是本机调用，
+    // 要等连上服务器、知道它有没有 AI 之后才定（translateUsesServerAi），见下面 Promise.all 之后。
     // 随便问的 AI 调用不走这条整理链路，识别这一段要的是原话，所以整理必须关掉。
     const runAiEnabled = intent === 'translate' ? true : intent === 'ask' ? false : this.settings.aiEnabled
     // 选中文字后说的是指令，「翻译成英文」一秒多就说完了，不能按「太短，不用整理」跳过
@@ -1868,6 +1869,7 @@ export class RecorderOrchestrator {
       aiEnabled: runAiEnabled,
       aiMinDurationSec: runAiMinDurationSec,
       serverAiSource: getRuntimeServerAiSource(),
+      // 先按本机调用冻结：在知道服务器有没有 AI 之前就停止录音，也不会交给一个不做 AI 的服务器
       ...(intent === 'translate' && { selectionAiOverride: true }),
     }
     this.run.currentOperationId = `${runId}-${Date.now().toString(36)}`
@@ -2009,6 +2011,18 @@ export class RecorderOrchestrator {
       ])
       const { result: captureResult, plan: micPlan, endpoints: micEndpoints, selectedMicUnavailable } = captureTaskResult
       if (this.isRunCurrent(runId)) this.activeMic = this.describeActiveMic(captureResult, micEndpoints)
+      // 连接已经回了 ready，现在知道服务器有没有 AI。要在 resolveCaptureReady 之前改：
+      // 停止录音会等它，然后按冻结的配置判路由。
+      const translateOnServer = intent === 'translate' && this.run.currentAiConfig != null && translateUsesServerAi({
+        workMode: this.run.currentAiConfig.workMode,
+        serverAiSource: this.run.currentAiConfig.serverAiSource,
+        ownProfile: Boolean(selectionAiConfig),
+        serverLlm: getServerAiAvailability().serverLlm,
+      })
+      if (translateOnServer && this.run.currentAiConfig) {
+        const { selectionAiOverride: _drop, ...rest } = this.run.currentAiConfig
+        this.run.currentAiConfig = rest
+      }
       resolveCaptureReady!()
       if (!this.isRunCurrent(runId)) {
         await stopCapture().catch(() => { })
@@ -2019,10 +2033,14 @@ export class RecorderOrchestrator {
       // 服务器模式下才会让服务端只做识别。
       let startOpts: typeof promptOpts & { selectionAiConfig?: typeof selectionAiConfig } = promptOpts
       if (intent === 'translate') {
-        // 覆盖标记在冻结配置时已经带上；这里只补上选定的那份服务（null = 跟随当前 AI）
-        startOpts = { ...promptOpts, selectionAiConfig }
+        // 本机调用时覆盖标记在冻结配置时已经带上，这里补上选定的那份服务（null = 跟随当前 AI）；
+        // 交给服务器时上面已经去掉了覆盖标记，aiConfig 要换成去掉之后的那份
+        startOpts = translateOnServer
+          ? { ...promptOpts, aiConfig: this.run.currentAiConfig ?? undefined }
+          : { ...promptOpts, selectionAiConfig }
         addRuntimeEvent('info', 'ai', 'Translate run', {
           target: this.voiceActions.translate.targetLanguage,
+          route: translateOnServer ? 'server' : 'own',
           ownProfile: Boolean(selectionAiConfig),
           ...(selectionAiConfig && { provider: selectionAiConfig.provider, model: selectionAiConfig.model }),
         })

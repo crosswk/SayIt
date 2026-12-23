@@ -1650,6 +1650,8 @@
   "voiceActions.model.label": "AI provider",
   "voiceActions.model.desc": "Follows the one currently enabled under AI providers by default.",
   "voiceActions.model.followCurrent": "Same as current AI provider",
+  "voiceActions.model.followServer": "Same as AI cleanup (server)",
+  "voiceActions.model.descServer": "By default the server translates, as it does AI cleanup. Pick one of your own AI providers here to use it instead.",
   "voiceActions.model.askAuto": "Auto (DeepSeek with web search if available)",
   "voiceActions.model.askDesc": "Prefers your DeepSeek provider (deepseek-flash has built-in web search); otherwise follows the current AI provider.",
   "voiceActions.model.missing": "The selected AI provider was deleted, so the default option is used instead.",
