@@ -4,7 +4,7 @@
 // 撞上的后果不显然 —— 组合键只会被注册一次，另一个功能按了没反应，用户只会觉得坏了。
 
 import { t } from '@/i18n'
-import { pttShortcutConflictsWithAccelerator } from '@/lib/shortcutKeys'
+import { pttShortcutConflictsWithAccelerator, shortcutsCollide } from '@/lib/shortcutKeys'
 import { getPresetShortcuts, getSetting } from '../store'
 import { VOICE_ACTION_KEYS } from './settings'
 
@@ -37,7 +37,7 @@ export async function checkVoiceActionShortcut(value: string, self: VoiceActionK
     getPresetShortcuts(),
   ])
   if (ptt && pttShortcutConflictsWithAccelerator(ptt, value)) return t('settings.shortcuts.conflictPtt')
-  if (handsFree && handsFree === value) return t('settings.shortcuts.conflictHandsFree')
+  if (shortcutsCollide(handsFree, value)) return t('settings.shortcuts.conflictHandsFree')
   if (aiToggle && aiToggle === value) return t('settings.shortcuts.conflictAiToggle')
   if (Object.values(presetShortcuts).includes(value)) return t('settings.shortcuts.conflictPreset')
   return voiceActionShortcutConflict((existing) => existing === value, self)

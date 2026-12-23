@@ -161,6 +161,9 @@ fn capture_text_context(element: &AxElement, selection: CFRange) -> Result<TextC
             selection_truncated = true;
         } else if !raw.trim().is_empty() {
             selected_text = raw;
+        } else if raw.is_empty() {
+            // 明明选中了东西却读不出来：不能当成没选中，否则说的话会直接盖掉它
+            selection_truncated = true;
         }
     }
 

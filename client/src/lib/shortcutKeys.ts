@@ -287,11 +287,36 @@ export function displayAccelerator(accelerator: string): string[] {
       Shift: 'Shift',
       Space: 'Space',
       Return: 'Enter',
+      Super: 'Win',
+      // Ctrl + Win（CTRL_WIN_SHORTCUT）存的是物理键名，左右都算，所以不写「左」
+      ControlLeft: 'Ctrl',
+      MetaLeft: 'Win',
     }
   return accelerator.split('+')
     .map((part) => part.trim())
     .filter(Boolean)
     .map((part) => displayNames[part] || part)
+}
+
+/**
+ * 语音输入键可以设成「Ctrl + Win」（只有 Windows，左右两侧的键都算）。
+ *
+ * 它没有主键，系统快捷键注册不了，由 Rust 底层钩子处理（keyboard/mod.rs 的 CtrlWinChord）。
+ * 纯修饰键组合只放开这一种：Ctrl+Shift、Alt+Shift 是切输入法，Ctrl+Alt 在欧洲键盘上就是 AltGr，
+ * Win+Alt 是 Xbox Game Bar。取舍见 .kiro/decisions.md「语音键支持 Ctrl+Win」。
+ */
+export const CTRL_WIN_SHORTCUT = 'ControlLeft+MetaLeft'
+
+export function isCtrlWinShortcut(shortcut: string): boolean {
+  return !IS_MAC && shortcut === CTRL_WIN_SHORTCUT
+}
+
+/** 两个快捷键会不会抢同一次按键：相同，或者一个是 Ctrl + Win、另一个是单独的 Ctrl。 */
+export function shortcutsCollide(a: string, b: string): boolean {
+  if (!a || !b) return false
+  if (a === b) return true
+  const isCtrlAlone = (value: string) => value === 'ControlLeft' || value === 'ControlRight'
+  return (isCtrlWinShortcut(a) && isCtrlAlone(b)) || (isCtrlWinShortcut(b) && isCtrlAlone(a))
 }
 
 /** 单键或 accelerator 的统一显示标签。 */
@@ -300,6 +325,9 @@ export function displayShortcut(shortcut: string): string[] {
     ? [getSingleKeyDisplay(shortcut)]
     : displayAccelerator(shortcut)
 }
+
+// AltGraph：欧洲键盘上右 Alt 的 key 是这个，不算进来会把它录成「Ctrl+Alt+AltGraph」
+const MODIFIER_EVENT_KEYS = ['Control', 'Alt', 'AltGraph', 'Shift', 'Meta']
 
 /**
  * 按键事件 → Tauri accelerator。只有「修饰键 + 主键」才成型，单按修饰键返回 null。
@@ -312,14 +340,19 @@ export function eventToAccelerator(event: KeyboardEvent): string | null {
     // mac 上 ⌘ 与 ⌃ 是两个键：⌘ 存成 CommandOrControl（在 mac 上就是 ⌘），⌃ 单独存 Control
     if (event.metaKey) parts.push('CommandOrControl')
     if (event.ctrlKey) parts.push('Control')
-  } else if (event.ctrlKey || event.metaKey) {
-    parts.push('CommandOrControl')
+  } else {
+    // Win 要单独记。以前和 Ctrl 混成一个，按 Win+K 会存成 Ctrl+K；
+    // 记成 Super 之后由 getAcceleratorShortcutValidationError 当场说明「带 Win 的组合用不了」
+    if (event.ctrlKey) parts.push('CommandOrControl')
+    if (event.metaKey) parts.push('Super')
   }
   if (event.altKey) parts.push('Alt')
   if (event.shiftKey) parts.push('Shift')
 
   const key = event.key
-  if (['Control', 'Alt', 'Shift', 'Meta'].includes(key)) return null
+  if (MODIFIER_EVENT_KEYS.includes(key)) return null
+  // 录到 Ctrl + Win 时 Rust 会补一个没有定义的键来压住开始菜单，别把它录进来
+  if (key === 'Unidentified') return null
 
   // mac：主键按键位取名（⌥ / ⇧ 会改掉 event.key，见 macAcceleratorMainKey）
   if (IS_MAC) {
@@ -364,14 +397,27 @@ export function eventToAccelerator(event: KeyboardEvent): string | null {
  * 再松手的过程中，任何一次不成型的中间事件都会把已经录到的组合键抹掉。
  *
  * comboOnly 用于「必须是组合键」的设置（预设切换）：单键一律不成型。
+ *
+ * **返回空串 = 丢掉已有的候选**（Windows）：按住了两个修饰键、还没有主键。先按下的那个修饰键
+ * 已经被记成单键候选，不丢掉的话，按 Ctrl+Win 再松手会存成单独的「左 Ctrl」——
+ * 之后左 Ctrl 被钩子吞掉，Ctrl+C / Ctrl+V 全部失灵。
  */
 export function keyEventToShortcutCandidate(
   event: KeyboardEvent,
-  options: { comboOnly?: boolean } = {},
+  options: { comboOnly?: boolean; allowCtrlWin?: boolean } = {},
 ): string | null {
   const accelerator = eventToAccelerator(event)
   if (accelerator) return accelerator
   if (options.comboOnly) return null
+  if (!IS_MAC && MODIFIER_EVENT_KEYS.includes(event.key)) {
+    const { ctrlKey, metaKey, altKey, shiftKey } = event
+    const held = [ctrlKey, metaKey, altKey, shiftKey].filter(Boolean).length
+    // 欧洲键盘的 AltGr 按下时系统会先补一个左 Ctrl，录到的仍然应该是右 Alt
+    const isAltGr = event.code === 'AltRight' && held === 2 && ctrlKey && altKey
+    if (held >= 2 && !isAltGr) {
+      return options.allowCtrlWin && held === 2 && ctrlKey && metaKey ? CTRL_WIN_SHORTCUT : ''
+    }
+  }
   return resolveSingleKeyShortcut(event.code) ?? null
 }
 
@@ -459,6 +505,7 @@ export function getAcceleratorShortcutValidationError(accelerator: string): stri
   // mac：单键和鼠标键由我们自己的事件监听处理，不走系统快捷键注册，下面那些组合键规则管不到它们。
   // 以前漏了这一句，单独一个右 ⌥、F5、鼠标侧键也被报「需要带上 ⌘ 或 ⌃」。
   if (IS_MAC) return isSingleKeySetting(accelerator) ? null : getMacAcceleratorValidationError(accelerator)
+  if (isCtrlWinShortcut(accelerator)) return null
   const parts = normalizedAcceleratorParts(accelerator)
   const has = (key: string) => parts.includes(key)
   const mainKeys = parts.filter((part) => !['Control', 'Meta', 'Alt', 'Shift'].includes(part))

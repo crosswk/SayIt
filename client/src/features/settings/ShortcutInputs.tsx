@@ -5,10 +5,12 @@ import { X } from 'lucide-react'
 import { t } from '@/i18n'
 import { SettingsRow } from './SettingsLayout'
 import { iconButtonClass } from '@/components/ui/icon-button'
+import { Button } from '@/components/ui/button'
 import { Kbd } from '@/components/ui/kbd'
 import {
   displayAccelerator,
   getSingleKeyDisplay,
+  isCtrlWinShortcut,
   keyEventToShortcutCandidate,
   resolveSingleKeyShortcut,
 } from './utils'
@@ -370,11 +372,26 @@ export async function checkShortcutBeforeCommit(
   if (systemError) return systemError
   const error = validate ? await validate(value) : null
   if (error) return error
-  const isSingleKey = resolveSingleKeyShortcut(value) !== undefined
-  if (!isSingleKey && !(await bridge.testShortcut(value))) {
+  // 单键和 Ctrl + Win 都由底层钩子处理，不占系统快捷键，没有「被别的程序占用」这回事
+  const viaHook = resolveSingleKeyShortcut(value) !== undefined || isCtrlWinShortcut(value)
+  if (!viaHook && !(await bridge.testShortcut(value))) {
     return t('shortcutInput.conflictOther')
   }
   return null
+}
+
+/** 设成 Ctrl + Win 后的提醒：能用，但推荐右 Alt（用户 2026-12-23 定：不拦，提醒加推荐就行）。 */
+export function CtrlWinNote({ onUseRightAlt }: { onUseRightAlt?: () => void }) {
+  return (
+    <p className="text-xs leading-relaxed text-muted-foreground">
+      {t('shortcutInput.ctrlWinNote')}
+      {onUseRightAlt && (
+        <Button type="button" variant="link" size="xs" className="ml-1 h-auto p-0 underline" onClick={onUseRightAlt}>
+          {t('shortcutInput.useRightAlt')}
+        </Button>
+      )}
+    </p>
+  )
 }
 
 export function ComboShortcutInput({
@@ -384,6 +401,7 @@ export function ComboShortcutInput({
   description,
   comboOnly = false,
   allowMouseShortcut = false,
+  allowCtrlWin = false,
   allowClear = true,
   validate,
   layout = 'inline',
@@ -397,6 +415,8 @@ export function ComboShortcutInput({
   comboOnly?: boolean
   /** 组合键为主的设置也可额外允许鼠标侧键/中键（AI 整理开关）。 */
   allowMouseShortcut?: boolean
+  /** 允许设成 Ctrl + Win（只有语音输入键）。设好后下面会出现提醒和「改用右 Alt」。 */
+  allowCtrlWin?: boolean
   /**
    * 是否给出「清空」按钮。
    *
@@ -421,6 +441,8 @@ export function ComboShortcutInput({
   // 一次录制只提交/探测一次：松开组合键会产生多个 keyup，
   // 若不加守卫会对同一组合键重复调用 test_shortcut，第二次因“自己刚注册”而误报冲突。
   const committingRef = useRef(false)
+  /** 按住过两个修饰键、但没按主键：松手时要说明为什么没录上，否则看着像没反应 */
+  const modifiersOnlyRef = useRef(false)
 
   const cancelRecording = useCallback(() => { setRecording(false); setTempValue('') }, [])
   useSuspendHotkeys(recording, cancelRecording)
@@ -433,14 +455,22 @@ export function ComboShortcutInput({
     // 单键（免提的右 Alt）与组合键（Ctrl+D）的判定收敛在 keyEventToShortcutCandidate。
     // null = 这次按键还没凑成东西（单按 Ctrl、或 comboOnly 下的单键），
     // 此时**保留上一个候选**：提交发生在 keyup，中途覆盖成空会把已录到的组合键抹掉。
-    const candidate = keyEventToShortcutCandidate(event, { comboOnly })
-    if (candidate) setTempValue(candidate)
-  }, [cancelRecording, comboOnly])
+    // 空串 = 按住了两个修饰键、还没有主键，先前那个单键候选要丢掉（原因见该函数的说明）。
+    const candidate = keyEventToShortcutCandidate(event, { comboOnly, allowCtrlWin })
+    if (candidate === null) return
+    modifiersOnlyRef.current = candidate === ''
+    setTempValue(candidate)
+  }, [cancelRecording, comboOnly, allowCtrlWin])
 
   const handleKeyUp = useCallback((event: KeyboardEvent) => {
     if (!isShortcutCaptureOwner(cancelRecording)) return
     event.preventDefault()
     event.stopPropagation()
+    if (modifiersOnlyRef.current) {
+      modifiersOnlyRef.current = false
+      showConflict(t('shortcut.error.modifiersOnly'))
+      return
+    }
     if (!tempValue || committingRef.current) return
 
     // comboOnly 下录到单键：不提交也不结束录制，继续等一个真正的组合键
@@ -525,12 +555,21 @@ export function ComboShortcutInput({
       className={layout === 'row' ? 'w-full' : 'min-w-[10rem]'}
     />
   )
-  const messages = (conflict || (showMiddleHint && value === 'MButton')) ? (
+  const showCtrlWinNote = allowCtrlWin && isCtrlWinShortcut(value)
+  const useRightAlt = () => {
+    void (async () => {
+      const error = await checkShortcutBeforeCommit('AltRight', validate)
+      showConflict(error ?? '')
+      if (!error) onChange('AltRight')
+    })()
+  }
+  const messages = (conflict || showCtrlWinNote || (showMiddleHint && value === 'MButton')) ? (
     <>
       {conflict && <p className="text-xs text-destructive">{conflict}</p>}
       {showMiddleHint && value === 'MButton' && (
         <p className="text-xs text-warning-strong">{t('shortcutInput.middleMouseWarning')}</p>
       )}
+      {showCtrlWinNote && <CtrlWinNote onUseRightAlt={useRightAlt} />}
     </>
   ) : null
 

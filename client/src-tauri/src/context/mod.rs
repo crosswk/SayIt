@@ -297,6 +297,27 @@ fn capture_context_with_text(reason: &str, include_text_context: bool) -> AppCon
     ctx
 }
 
+/// 单次 UIA 调用最多等多久。系统默认是 20 秒：前台程序卡死时，按下快捷键会跟着卡住。
+/// 正常情况下整段读完只要几毫秒（2026-12 日志 416 次：中位 6ms，最长 48ms）。
+#[cfg(windows)]
+const UIA_CALL_TIMEOUT_MS: u32 = 500;
+
+/// 建 UIA 对象并设好超时。能设超时的是 IUIAutomation2，要用 CUIAutomation8 建；
+/// 建不出来就退回旧的，照样能用，只是没有超时。
+#[cfg(windows)]
+unsafe fn create_uia() -> windows::core::Result<windows::Win32::UI::Accessibility::IUIAutomation> {
+    use windows::core::Interface;
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+    use windows::Win32::UI::Accessibility::{CUIAutomation, CUIAutomation8, IUIAutomation, IUIAutomation2};
+
+    if let Ok(uia) = CoCreateInstance::<_, IUIAutomation2>(&CUIAutomation8, None, CLSCTX_INPROC_SERVER) {
+        let _ = uia.SetConnectionTimeout(UIA_CALL_TIMEOUT_MS);
+        let _ = uia.SetTransactionTimeout(UIA_CALL_TIMEOUT_MS);
+        return uia.cast::<IUIAutomation>();
+    }
+    CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
+}
+
 /// 捕获当前前台窗口所在显示器的物理工作区。
 #[cfg(windows)]
 pub fn capture_foreground_monitor() -> Option<MonitorBounds> {
@@ -358,12 +379,9 @@ unsafe fn monitor_work_bounds(monitor: HMONITOR, source: &str) -> Option<Monitor
 /// is_keyboard_focusable, is_enabled, is_read_only in AppContext.
 #[cfg(windows)]
 unsafe fn populate_uia_fields(ctx: &mut AppContext, include_text_context: bool) {
-    use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
-        COINIT_APARTMENTTHREADED,
-    };
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
     use windows::Win32::UI::Accessibility::{
-        CUIAutomation, IUIAutomation, UIA_AutomationIdPropertyId, UIA_ControlTypePropertyId,
+        UIA_AutomationIdPropertyId, UIA_ControlTypePropertyId,
         UIA_IsEnabledPropertyId, UIA_IsKeyboardFocusablePropertyId, UIA_IsPasswordPropertyId,
         UIA_IsTextPattern2AvailablePropertyId, UIA_IsTextPatternAvailablePropertyId,
         UIA_IsValuePatternAvailablePropertyId, UIA_ValueIsReadOnlyPropertyId,
@@ -374,7 +392,7 @@ unsafe fn populate_uia_fields(ctx: &mut AppContext, include_text_context: bool) 
 
     let started = std::time::Instant::now();
     let result = (|| -> Result<(), String> {
-        let uia: IUIAutomation = match CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) {
+        let uia = match create_uia() {
             Ok(uia) => uia,
             Err(e) => {
                 if include_text_context {
@@ -434,10 +452,14 @@ unsafe fn populate_uia_fields(ctx: &mut AppContext, include_text_context: bool) 
 
         // Password controls are a hard boundary. Never ask a pattern for their value or text,
         // even when the user enabled context-aware writing globally.
+        // 查不到是不是密码框时按「是」处理（只影响读正文）：控件不支持这个属性时系统会回 false，
+        // 查询本身失败说明对方没在响应，宁可这次不读。
+        let mut password_known = false;
         let password_val = focused.GetCurrentPropertyValue(UIA_IsPasswordPropertyId);
         if let Ok(v) = password_val {
             if let Ok(b) = bool::try_from(&v) {
                 ctx.is_password = b;
+                password_known = true;
             }
         }
 
@@ -470,6 +492,8 @@ unsafe fn populate_uia_fields(ctx: &mut AppContext, include_text_context: bool) 
         if include_text_context {
             if ctx.is_password {
                 ctx.text_context_diag = Some(text_diag("password", None, started));
+            } else if !password_known {
+                ctx.text_context_diag = Some(text_diag("password_unknown", None, started));
             } else if !ctx.is_enabled {
                 ctx.text_context_diag = Some(text_diag("element_disabled", None, started));
             } else {
@@ -590,16 +614,21 @@ unsafe fn text_context_from_pattern(
 ) -> Result<TextContext, &'static str> {
     use windows::Win32::UI::Accessibility::IUIAutomationTextRange;
 
-    let selection_range = pattern.GetSelection().ok().and_then(|ranges| {
-        (ranges.Length().ok().unwrap_or(0) > 0)
-            .then(|| ranges.GetElement(0).ok())
-            .flatten()
-    });
+    let ranges = pattern.GetSelection().ok();
+    let range_count = ranges.as_ref().and_then(|ranges| ranges.Length().ok()).unwrap_or(0);
+    let selection_range = ranges
+        .filter(|_| range_count > 0)
+        .and_then(|ranges| ranges.GetElement(0).ok());
 
     let mut selected_text = String::new();
+    // true = 有选区但没有完整读到。结果会替换整个选区，前端见到它就不动原文。
     let mut selection_truncated = false;
     if let Some(ref range) = selection_range {
-        if let Ok(text) = range.GetText(SELECTED_TEXT_LIMIT + 1) {
+        let text = range.GetText(SELECTED_TEXT_LIMIT + 1);
+        // 同时选中好几处（表格里跳着选、按列选），或者读文字这一步失败了
+        if (range_count > 1 || text.is_err()) && !range_is_empty(range) {
+            selection_truncated = true;
+        } else if let Ok(text) = text {
             let raw = sanitize_uia_text(&text.to_string());
             if raw.chars().count() > SELECTED_TEXT_LIMIT as usize {
                 // Do not send a partial selection to AI: its output would replace the complete
@@ -634,6 +663,16 @@ unsafe fn text_context_from_pattern(
         text_after,
         selection_truncated,
     })
+}
+
+/// 区间是不是只有一个光标、没选中东西。判断不了时当成空的：没选中的情况远比选中的多。
+#[cfg(windows)]
+unsafe fn range_is_empty(range: &windows::Win32::UI::Accessibility::IUIAutomationTextRange) -> bool {
+    use windows::Win32::UI::Accessibility::{TextPatternRangeEndpoint_End, TextPatternRangeEndpoint_Start};
+    range
+        .CompareEndpoints(TextPatternRangeEndpoint_Start, range, TextPatternRangeEndpoint_End)
+        .map(|difference| difference == 0)
+        .unwrap_or(true)
 }
 
 #[cfg(windows)]
@@ -881,6 +920,22 @@ unsafe fn get_process_image_name(handle: windows::Win32::Foundation::HANDLE) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 超时设不上时程序照样能用、也不报错，只有前台程序卡死那天才会发现，所以在这里钉住。
+    #[cfg(windows)]
+    #[test]
+    fn uia_calls_have_a_timeout() {
+        use windows::core::Interface;
+        use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+        use windows::Win32::UI::Accessibility::IUIAutomation2;
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let uia = super::create_uia().expect("UI Automation is part of Windows");
+            let uia2 = uia.cast::<IUIAutomation2>().expect("Windows 8 and later");
+            assert_eq!(uia2.TransactionTimeout().unwrap(), super::UIA_CALL_TIMEOUT_MS);
+            assert_eq!(uia2.ConnectionTimeout().unwrap(), super::UIA_CALL_TIMEOUT_MS);
+        }
+    }
 
     #[test]
     fn text_context_diag_serializes_codes_only() {

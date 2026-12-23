@@ -27,6 +27,7 @@ import { t, type LanguagePreference, type TranslationKey } from '@/i18n'
 import { useT } from '@/i18n/useT'
 import { getLanguagePreference, switchLanguage } from '@/stores/language'
 import { IS_MAC } from '@/lib/platform'
+import { shortcutsCollide } from '@/lib/shortcutKeys'
 import { MacPermissionsPanel } from '@/components/MacPermissionsPanel'
 
 /** 语言名一律用该语言自己的写法（English / 简体中文），不做翻译 —— 看不懂当前
@@ -159,7 +160,7 @@ export default function GeneralSettingsPage() {
     if (!value) return null
     const presetShortcuts = await getPresetShortcuts()
     if (Object.values(presetShortcuts).includes(value)) return t('settings.shortcuts.conflictPreset')
-    return voiceActionShortcutConflict((existing) => existing === value)
+    return voiceActionShortcutConflict((existing) => shortcutsCollide(existing, value))
   }, [])
 
   const drawWaveform = useCallback((analyser: AnalyserNode) => {
@@ -251,6 +252,7 @@ export default function GeneralSettingsPage() {
           value={handsFreeKey}
           onChange={handleHandsFreeChange}
           validate={validateHandsFree}
+          allowCtrlWin
           label={<ShortcutLabel label={t('settings.shortcuts.handsFree')} help={t(IS_MAC ? 'settings.shortcuts.handsFreeHelpMac' : 'settings.shortcuts.handsFreeHelp')} />}
           description={t('settings.shortcuts.handsFreeDesc')}
         />

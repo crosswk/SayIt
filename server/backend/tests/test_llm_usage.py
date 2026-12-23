@@ -55,6 +55,22 @@ class LlmUsageTests(unittest.TestCase):
         self.assertGreater(debug["usage"]["input_tokens"], 0)
         self.assertEqual(debug["usage"]["output_tokens"], 0)
 
+    def test_output_cut_off_at_the_limit_is_a_failure(self) -> None:
+        data = {"choices": [{"message": {"content": "只写了一半"}, "finish_reason": "length"}]}
+        text, _, debug = _polish(_engine(), AsyncMock(return_value=_response(data)))
+        self.assertEqual(text, "原始识别文本")
+        self.assertEqual(debug["error"], "IncompleteOutput")
+        self.assertNotIn("provider", debug)
+
+    def test_empty_output_for_a_selection_edit_is_a_failure(self) -> None:
+        # 退回去的 text 是「翻译成英文」这类指令。带着 provider 返回，客户端会当成改好了、用它盖掉原文
+        engine = _engine()
+        engine._client = MagicMock(post=AsyncMock(return_value=_response({"choices": [{"message": {"content": ""}}]})))
+        context = {"source": "uia", "text_before": "", "selected_text": "原文", "text_after": ""}
+        _, _, debug = asyncio.run(engine.polish("翻译成英文", system_prompt="p", text_context=context))
+        self.assertEqual(debug["error"], "IncompleteOutput")
+        self.assertNotIn("provider", debug)
+
     def test_garbage_usage_falls_back_to_estimate(self) -> None:
         for usage in (None, "x", {}, {"prompt_tokens": "lots"}, {"prompt_tokens": 0, "completion_tokens": 0}):
             with self.subTest(usage=usage):

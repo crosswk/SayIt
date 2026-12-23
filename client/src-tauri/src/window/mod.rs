@@ -1503,11 +1503,11 @@ mod tests {
     #[test]
     fn every_layout_fits_its_content_under_os_text_scale() {
         // 各布局在 webview 里需要的 CSS 高度（pb-4 + 内容），内容高取实测值。
-        // 兜底卡片 149、输入源条 30 + gap 8、流式气泡 110 + gap 8 都来自现场日志/CSS。
+        // 兜底卡片 206（提示一行 + 正文 max-h-24 撑满；以前写的 149 是短文字时量的）、输入源条 30 + gap 8、流式气泡 110 + gap 8 都来自现场日志/CSS。
         let cases = [
             ("base", OverlayLayout::Base, required_css_height()),
             ("mic_hint", OverlayLayout::BaseWithMicHint, required_css_height() + 8.0 + 30.0),
-            ("fallback", OverlayLayout::Fallback, OVERLAY_ROOT_PADDING_BOTTOM + 149.0),
+            ("fallback", OverlayLayout::Fallback, OVERLAY_ROOT_PADDING_BOTTOM + 206.0),
             // 失败卡：py-4(32) + 标题 20 + 原因**最多三行** 60 + 恢复提示 20
             //        + 两处间距 12 + 边框 2 ≈ 146
             //

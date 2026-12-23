@@ -4,6 +4,8 @@ export interface TextContext {
   selectedText: string
   textAfter: string
   selectionTruncated: boolean
+  /** 选区里有图片、表格这类文字之外的东西（前端按 U+FFFC 判出来的）：结果不能直接替换，会把它们删掉 */
+  selectionHasObjects?: boolean
 }
 
 /** 原生层读正文的诊断，只有原因码和计数（原因码见 context/mod.rs 的 TextContextDiag）。 */
@@ -48,4 +50,6 @@ export interface ActiveAppContext {
   textContext?: TextContext
   /** 请求了正文时才有，读到或没读到都有。 */
   textContextDiag?: TextContextDiag
+  /** 有选区，但太长或没法完整读到：说的话不能直接写进去，那会盖掉整段原文 */
+  selectionUnreadable?: boolean
 }

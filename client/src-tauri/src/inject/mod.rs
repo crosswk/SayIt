@@ -696,6 +696,7 @@ unsafe fn do_inject(target: HWND, focus: HWND, text: &str, restore_clipboard: bo
     );
 
     // Release stuck modifiers
+    wait_for_win_key_release();
     release_modifiers();
     std::thread::sleep(std::time::Duration::from_millis(15));
 
@@ -1366,6 +1367,29 @@ fn make_key_input(vk: VIRTUAL_KEY, flags: KEYBD_EVENT_FLAGS) -> INPUT {
             },
         },
     }
+}
+
+/// Win 还按着就先等它松开，最多 600ms。
+///
+/// 语音输入键可以是 Ctrl + Win，松开其中一个录音就结束；出字快的时候另一个可能还没抬起来，
+/// 这时发 Ctrl+V 会变成 Ctrl+Win+V（Win11 上打开声音输出面板），字插不进去，SendInput 还报成功。
+/// 不像下面那几个键一样补发抬起：Win 的抬起会弹开始菜单，把焦点抢走。
+#[cfg(windows)]
+unsafe fn wait_for_win_key_release() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+    let held = || GetAsyncKeyState(0x5B) < 0 || GetAsyncKeyState(0x5C) < 0;
+    if !held() {
+        return;
+    }
+    let started = Instant::now();
+    while held() && started.elapsed().as_millis() < 600 {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    crate::commands::system::write_log_line(&format!(
+        "[RUST] [inject] waited for the Win key before pasting waitedMs={} released={}",
+        started.elapsed().as_millis(),
+        !held()
+    ));
 }
 
 #[cfg(windows)]

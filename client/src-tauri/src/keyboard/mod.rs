@@ -89,7 +89,21 @@ static HOOK_REFRESH_COUNT: AtomicU32 = AtomicU32::new(0);
 /// 判据：系统记录的「最后一次输入」比钩子最后一次被调用晚了 5 秒以上，说明有输入没经过我们。
 /// 会误报：没绑鼠标键时不装鼠标钩子，只动鼠标也算输入。误报的代价只是重装一次钩子
 /// （几微秒，在钩子线程里先装新的再卸旧的，中间不会处理任何按键，所以不会漏也不会重复），
-/// 所以宁可多装，每分钟最多一次。
+/// 所以宁可多装，最快 HOOK_REFRESH_COOLDOWN_MS 一次。
+///
+/// 以前是 15 秒查一次、每分钟最多装一次：钩子丢了要一分多钟才恢复，用户只会觉得「快捷键坏了」
+/// （2026-12-23 实测：睡眠唤醒后按了几次都没反应，90 秒后才好）。
+const HOOK_CHECK_INTERVAL_MS: i64 = 3_000;
+#[cfg_attr(not(windows), allow(dead_code))]
+const HOOK_REFRESH_COOLDOWN_MS: i64 = 10_000;
+
+/// 上一轮检查到这一轮隔了多久，长得离谱就是电脑刚睡过。唤醒后钩子常常已经失效，直接重装，
+/// 不等用户按了没反应再去发现。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn just_woke_up(since_last_check_ms: i64) -> bool {
+    since_last_check_ms > HOOK_CHECK_INTERVAL_MS + 15_000
+}
+
 #[cfg_attr(not(windows), allow(dead_code))]
 fn hook_looks_removed(callback_age_ms: i64, input_age_ms: i64) -> bool {
     callback_age_ms >= 0 && input_age_ms >= 0 && callback_age_ms - input_age_ms > 5_000
@@ -690,6 +704,186 @@ struct PTTEvent {
     meta_key: bool,
 }
 
+// ── 语音输入键设成「Ctrl + Win」（只有 Windows） ──
+//
+// 它没有主键，RegisterHotKey 注册不了，只能在钩子里认。和单键的区别：
+//   · Ctrl 和 Win 一律放行、绝不吞：吞掉一个，别的程序就会以为它还按着；
+//   · 按着的时候又按了别的键，多半是系统快捷键（Ctrl+Win+方向键 切桌面），要告诉前端，
+//     由前端决定丢掉刚开始的录音、还是当这次没按过；
+//   · 松开 Win 会弹开始菜单，触发时补发一个没有定义的键压住（见 mask_start_menu）。
+// 纯修饰键组合只放开这一种，取舍见 .kiro/decisions.md「语音键支持 Ctrl+Win」。
+
+/// 前端 lib/shortcutKeys.ts 的 CTRL_WIN_SHORTCUT 与此一致。左右两侧的键都算。
+const CTRL_WIN_SETTING: &str = "ControlLeft+MetaLeft";
+
+/// 语音输入键是不是「Ctrl + Win」。它由钩子处理，不能再拿去注册系统快捷键。
+pub fn is_ctrl_win_setting(setting: &str) -> bool {
+    cfg!(windows) && setting == CTRL_WIN_SETTING
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Debug, PartialEq, Eq)]
+enum ChordEvent {
+    /// 两个键刚好都按下
+    Down,
+    /// 按着的时候又按了别的键，每次按下最多报一次
+    Interrupted { held_ms: i64 },
+    /// 松开了其中一个
+    Up { held_ms: i64 },
+}
+
+/// 这次事件发生前，各修饰键的物理状态。
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Clone, Copy, Default)]
+struct HeldModifiers {
+    ctrl: bool,
+    win: bool,
+    /// Shift 或 Alt
+    other: bool,
+}
+
+/// 只记「这一次按下从什么时候开始」，两个键各自按没按着每次都现问系统：它们从不被吞，
+/// 系统的状态是可靠的；自己记账的话，锁屏、UAC 弹窗期间漏掉的 up 会让它一直以为 Win 还按着。
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Default)]
+struct CtrlWinChord {
+    active_since: Option<i64>,
+    interrupted: bool,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+impl CtrlWinChord {
+    fn on_key(&mut self, vk: u32, is_down: bool, now: i64, held: HeldModifiers) -> Option<ChordEvent> {
+        let is_ctrl = matches!(vk, 0xA2 | 0xA3);
+        let is_win = matches!(vk, 0x5B | 0x5C);
+
+        if !is_ctrl && !is_win {
+            let since = self.active_since?;
+            if !is_down || self.interrupted {
+                return None;
+            }
+            self.interrupted = true;
+            return Some(ChordEvent::Interrupted { held_ms: (now - since).max(0) });
+        }
+
+        if !is_down {
+            let since = self.active_since.take()?;
+            return Some(ChordEvent::Up { held_ms: (now - since).max(0) });
+        }
+
+        if !((is_ctrl || held.ctrl) && (is_win || held.win)) {
+            // 只按着一个，却还记着上一次没松开：那次的 up 漏了，清掉，别挡住接下来这次
+            self.active_since = None;
+            return None;
+        }
+        // 已经触发过（按住产生的 repeat），或者 Shift / Alt 也按着（那是别的组合）
+        if self.active_since.is_some() || held.other {
+            return None;
+        }
+        self.active_since = Some(now);
+        self.interrupted = false;
+        Some(ChordEvent::Down)
+    }
+}
+
+#[cfg(windows)]
+unsafe fn held_modifiers() -> HeldModifiers {
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+    let any = |vks: &[i32]| vks.iter().any(|vk| GetAsyncKeyState(*vk) < 0);
+    HeldModifiers {
+        ctrl: any(&[0xA2, 0xA3]),
+        win: any(&[0x5B, 0x5C]),
+        other: any(&[0xA0, 0xA1, 0xA4, 0xA5]),
+    }
+}
+
+/// 压住开始菜单：Windows 只在「按下 Win 到松开之间没有别的键」时弹它，所以补一个键。
+///
+/// 0xE8 在虚拟键表里没有定义，程序收到也不会有反应。不能用别处拿来凑数的 F24：
+/// 它可以被设成录音键，而且不会被幻影过滤挡掉（is_injection_exempt_vk）。
+/// 只在 dispatcher 线程调用，钩子回调里不能做这种事。
+#[cfg(windows)]
+fn mask_start_menu() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    const VK_UNASSIGNED: u16 = 0xE8;
+    let key = |flags: KEYBD_EVENT_FLAGS| unsafe {
+        let mut input = INPUT { r#type: INPUT_KEYBOARD, ..std::mem::zeroed() };
+        input.Anonymous.ki = KEYBDINPUT {
+            wVk: VIRTUAL_KEY(VK_UNASSIGNED),
+            dwFlags: flags,
+            ..std::mem::zeroed()
+        };
+        input
+    };
+    let inputs = [key(KEYBD_EVENT_FLAGS(0)), key(KEYEVENTF_KEYUP)];
+    let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+    if sent != inputs.len() as u32 {
+        crate::commands::system::write_log_line(&format!(
+            "[RUST] [hf] could not mask the Start menu (sent={sent}); it may open when Win is released"
+        ));
+    }
+}
+
+#[cfg(not(windows))]
+fn mask_start_menu() {}
+
+#[cfg(test)]
+mod ctrl_win_tests {
+    use super::{ChordEvent, CtrlWinChord, HeldModifiers};
+
+    const CTRL: u32 = 0xA2;
+    const WIN: u32 = 0x5B;
+    const RIGHT_ARROW: u32 = 0x27;
+
+    fn held(ctrl: bool, win: bool) -> HeldModifiers {
+        HeldModifiers { ctrl, win, other: false }
+    }
+
+    #[test]
+    fn fires_once_when_both_are_down_in_either_order() {
+        for (first, second, before) in [(CTRL, WIN, held(true, false)), (WIN, CTRL, held(false, true))] {
+            let mut chord = CtrlWinChord::default();
+            assert_eq!(chord.on_key(first, true, 0, held(false, false)), None);
+            assert_eq!(chord.on_key(second, true, 50, before), Some(ChordEvent::Down));
+            // 按住产生的 repeat 不重复触发
+            assert_eq!(chord.on_key(second, true, 600, held(true, true)), None);
+            assert_eq!(chord.on_key(second, false, 1050, held(true, true)), Some(ChordEvent::Up { held_ms: 1000 }));
+            // 另一个键随后松开，不能再报一次
+            assert_eq!(chord.on_key(first, false, 1080, before), None);
+        }
+    }
+
+    #[test]
+    fn a_third_key_is_reported_once_and_release_still_comes() {
+        let mut chord = CtrlWinChord::default();
+        chord.on_key(CTRL, true, 0, held(false, false));
+        chord.on_key(WIN, true, 0, held(true, false));
+        assert_eq!(chord.on_key(RIGHT_ARROW, true, 200, held(true, true)), Some(ChordEvent::Interrupted { held_ms: 200 }));
+        assert_eq!(chord.on_key(RIGHT_ARROW, false, 250, held(true, true)), None);
+        assert_eq!(chord.on_key(RIGHT_ARROW, true, 400, held(true, true)), None);
+        assert_eq!(chord.on_key(WIN, false, 500, held(true, true)), Some(ChordEvent::Up { held_ms: 500 }));
+        // 只按着 Ctrl 打别的键（Ctrl+C）和它无关
+        assert_eq!(chord.on_key(0x43, true, 600, held(true, false)), None);
+    }
+
+    #[test]
+    fn does_not_fire_with_shift_or_alt_held() {
+        let mut chord = CtrlWinChord::default();
+        let with_shift = HeldModifiers { ctrl: true, win: false, other: true };
+        assert_eq!(chord.on_key(WIN, true, 0, with_shift), None);
+    }
+
+    /// 锁屏、UAC 弹窗会吃掉 up。下一次按必须照常触发，不能「按了没反应」。
+    #[test]
+    fn recovers_after_a_missed_release() {
+        let mut chord = CtrlWinChord::default();
+        chord.on_key(CTRL, true, 0, held(false, false));
+        assert_eq!(chord.on_key(WIN, true, 10, held(true, false)), Some(ChordEvent::Down));
+        assert_eq!(chord.on_key(CTRL, true, 60_000, held(false, false)), None);
+        assert_eq!(chord.on_key(WIN, true, 60_040, held(true, false)), Some(ChordEvent::Down));
+    }
+}
+
 /// Shared state between the hook callback and the main thread
 struct HookSharedState {
     ptt_vk_codes: Vec<u32>,
@@ -724,6 +918,9 @@ struct HookSharedState {
     hf_press_started_ms: AtomicI64,
     /// VK codes for hands-free toggle key (empty = not using hook for hands-free)
     hf_vk_codes: Vec<u32>,
+    /// 语音输入键设成「Ctrl + Win」时的状态；没设成它就是 None。
+    #[cfg_attr(not(windows), allow(dead_code))]
+    hf_chord: Option<Mutex<CtrlWinChord>>,
     hf_setting: String,
     /// AI 整理开关支持单键与鼠标按键；组合键仍由 global_shortcut 处理。
     ai_toggle_key_down: AtomicBool,
@@ -862,6 +1059,15 @@ enum HookAction {
     HfToggle { vk: u32 },
     /// 免提键松开（与触发 toggle 的那次按下配对）。只有底层钩子路径有；系统快捷键注册的组合键没有。
     HfRelease { vk: u32, held_ms: i64 },
+    /// 语音输入键是「Ctrl + Win」，两个键都按下了。松开仍走 HfRelease。
+    #[cfg_attr(not(windows), allow(dead_code))]
+    HfChordDown { vk: u32 },
+    /// 「Ctrl + Win」按着时又按了别的键。
+    #[cfg_attr(not(windows), allow(dead_code))]
+    HfChordInterrupted { vk: u32, held_ms: i64 },
+    /// 录制快捷键时按下了 Ctrl + Win：只压住开始菜单，不触发录音。
+    #[cfg_attr(not(windows), allow(dead_code))]
+    MaskStartMenu,
     AiToggle { vk: u32 },
     Escape { mode: u32, token: u64 },
     /// 悬浮窗卡片上的临时组合键（目前只有 Ctrl+C = 复制结果文本）。
@@ -1502,10 +1708,14 @@ pub fn spawn_health_watchdog() {
             #[cfg_attr(not(windows), allow(unused_mut, unused_variables))]
             let mut last_refresh_ms: i64 = 0;
             let mut refresh_logged_at_ms: i64 = 0;
+            #[cfg_attr(not(windows), allow(unused_mut, unused_variables))]
+            let mut last_check_ms = now_ms();
             loop {
-                // 15 秒查一次：钩子被摘后最多一刻钟内（有输入的前提下）就能装回来。
                 // 采样本身只是几次原子读和一次 GetLastInputInfo。
-                thread::sleep(std::time::Duration::from_secs(15));
+                thread::sleep(std::time::Duration::from_millis(HOOK_CHECK_INTERVAL_MS as u64));
+                #[cfg_attr(not(windows), allow(unused_variables))]
+                let woke_up = just_woke_up(now_ms() - last_check_ms);
+                last_check_ms = now_ms();
 
                 // macOS 不会静默摘钩子，但会在回调超时 / 用户输入保护时把 tap 停用
                 // （回调里收到 kCGEventTapDisabledBy* 时会立刻重开，这里是兜底）。
@@ -1522,21 +1732,22 @@ pub fn spawn_health_watchdog() {
                 }
 
                 #[cfg(windows)]
-                if HOOK_RUNNING.load(Ordering::SeqCst) && now_ms() - last_refresh_ms >= 60_000 {
+                if HOOK_RUNNING.load(Ordering::SeqCst) && now_ms() - last_refresh_ms >= HOOK_REFRESH_COOLDOWN_MS {
                     let last_cb = LAST_CALLBACK_MS.load(Ordering::SeqCst);
                     let callback_age = if last_cb == 0 { -1 } else { now_ms() - last_cb };
                     let tid = HOOK_THREAD_ID.load(Ordering::SeqCst);
                     if let Some(input_age) = last_input_age_ms() {
-                        if tid != 0 && hook_looks_removed(callback_age, input_age) {
+                        if tid != 0 && (woke_up || hook_looks_removed(callback_age, input_age)) {
                             last_refresh_ms = now_ms();
                             unsafe {
                                 let _ = PostThreadMessageW(tid, WM_SAYIT_REFRESH_HOOKS, WPARAM(0), LPARAM(0));
                             }
-                            // 只动鼠标时每分钟都会走到这里，日志半小时最多一行。
-                            if now_ms() - refresh_logged_at_ms >= 30 * 60_000 {
+                            // 只动鼠标时每次都会走到这里，日志半小时最多一行。唤醒后的那次一定记。
+                            if woke_up || now_ms() - refresh_logged_at_ms >= 30 * 60_000 {
                                 refresh_logged_at_ms = now_ms();
                                 crate::commands::system::write_log_line(&format!(
-                                    "[ptt-watchdog] input without hook callback (callback_age_ms={} input_age_ms={}); reinstalling hooks, total refreshes={}",
+                                    "[ptt-watchdog] {} (callback_age_ms={} input_age_ms={}); reinstalling hooks, total refreshes={}",
+                                    if woke_up { "resumed from sleep" } else { "input without hook callback" },
                                     callback_age, input_age, HOOK_REFRESH_COUNT.load(Ordering::SeqCst),
                                 ));
                             }
@@ -1637,6 +1848,27 @@ fn spawn_dispatcher(
                             "heldMs": held_ms,
                         }));
                     }
+                    HookAction::HfChordDown { vk } => {
+                        mask_start_menu();
+                        crate::commands::system::write_log_line(
+                            &format!("[RUST] [hf] chord down vk={} setting={}", vk, dispatch_state.hf_setting)
+                        );
+                        // chord=true：前端据此把「录音中再按」改成松开才停，给第三个键留出判断的机会
+                        let _ = dispatch_state.app_handle.emit("toggle-hands-free", serde_json::json!({
+                            "source": "rust_hook",
+                            "vk": vk,
+                            "chord": true,
+                        }));
+                    }
+                    HookAction::HfChordInterrupted { vk, held_ms } => {
+                        crate::commands::system::write_log_line(
+                            &format!("[RUST] [hf] chord interrupted by vk={} heldMs={}", vk, held_ms)
+                        );
+                        let _ = dispatch_state.app_handle.emit("hands-free-interrupted", serde_json::json!({
+                            "heldMs": held_ms,
+                        }));
+                    }
+                    HookAction::MaskStartMenu => mask_start_menu(),
                     HookAction::AiToggle { vk } => {
                         crate::commands::system::write_log_line(
                             &format!("[RUST] [ai-toggle] vk={} setting={}", vk, dispatch_state.ai_toggle_setting)
@@ -1806,6 +2038,7 @@ impl KeyboardHookManager {
             hf_last_down_ms: AtomicI64::new(0),
             hf_press_started_ms: AtomicI64::new(0),
             hf_vk_codes,
+            hf_chord: is_ctrl_win_setting(hf_setting).then(|| Mutex::new(CtrlWinChord::default())),
             hf_setting: hf_setting.to_string(),
             ai_toggle_key_down: AtomicBool::new(false),
             ai_toggle_last_down_ms: AtomicI64::new(0),
@@ -1968,6 +2201,10 @@ impl KeyboardHookManager {
         });
 
         unsafe {
+            // 钩子会被反复重装（见 hook_looks_removed，只动鼠标时十秒一次），只有第一次装上才写日志。
+            // 重装多少次看 [ptt-watchdog] 心跳里的 hook_refreshes。
+            let keyboard_hook_logged = std::cell::Cell::new(false);
+            let mouse_hook_logged = std::cell::Cell::new(false);
             let install_hook = || -> Option<windows::Win32::UI::WindowsAndMessaging::HHOOK> {
                 match SetWindowsHookExW(
                     WH_KEYBOARD_LL,
@@ -1976,7 +2213,9 @@ impl KeyboardHookManager {
                     0,
                 ) {
                     Ok(h) => {
-                        log::info!("SetWindowsHookExW succeeded: {:?}", h.0);
+                        if !keyboard_hook_logged.replace(true) {
+                            log::info!("SetWindowsHookExW succeeded: {:?}", h.0);
+                        }
                         Some(h)
                     }
                     Err(e) => {
@@ -2009,10 +2248,12 @@ impl KeyboardHookManager {
             let install_mouse_hook = || -> Option<windows::Win32::UI::WindowsAndMessaging::HHOOK> {
                 match SetWindowsHookExW(WH_MOUSE_LL, Some(low_level_mouse_proc), None, 0) {
                     Ok(h) => {
-                        log::info!("SetWindowsHookExW(WH_MOUSE_LL) succeeded: {:?}", h.0);
-                        crate::commands::system::write_log_line(
-                            "[ptt-lifecycle] mouse hook installed (side-button support active)",
-                        );
+                        if !mouse_hook_logged.replace(true) {
+                            log::info!("SetWindowsHookExW(WH_MOUSE_LL) succeeded: {:?}", h.0);
+                            crate::commands::system::write_log_line(
+                                "[ptt-lifecycle] mouse hook installed (side-button support active)",
+                            );
+                        }
                         Some(h)
                     }
                     Err(e) => {
@@ -2407,8 +2648,25 @@ unsafe extern "system" fn low_level_keyboard_proc(
                     for key in &state.voice_keys {
                         key.key_down.store(false, Ordering::SeqCst);
                     }
+                    if let Some(chord) = &state.hf_chord {
+                        *chord.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = CtrlWinChord::default();
+                    }
                 }
             });
+
+            // 录制框里按 Ctrl + Win 时别让开始菜单弹出来：它会抢走焦点，录制跟着被取消。
+            let is_ctrl_or_win = matches!(vk, 0xA2 | 0xA3 | 0x5B | 0x5C);
+            if is_kdown && is_ctrl_or_win {
+                let held = held_modifiers();
+                let is_win = vk == 0x5B || vk == 0x5C;
+                if (is_win && held.ctrl && !held.win) || (!is_win && held.win && !held.ctrl) {
+                    HOOK_ACTION_TX.with(|tx| {
+                        if let Some(sender) = tx.borrow().as_ref() {
+                            let _ = sender.send(HookAction::MaskStartMenu);
+                        }
+                    });
+                }
+            }
 
             // 浏览器后退/前进键 → 作为侧键绑定，并吞掉避免 webview 后退/前进导航。
             if vk == 0xA6 || vk == 0xA7 {
@@ -2563,6 +2821,28 @@ unsafe extern "system" fn low_level_keyboard_proc(
 
         HOOK_STATE.with(|s| {
             if let Some(state) = s.borrow().as_ref() {
+                // 「Ctrl + Win」：只看不吞，下面别的热键照常判断
+                if let Some(chord) = &state.hf_chord {
+                    let event = chord
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .on_key(vk, is_kdown, now_ms(), held_modifiers());
+                    let action = event.map(|event| match event {
+                        ChordEvent::Down => HookAction::HfChordDown { vk },
+                        ChordEvent::Interrupted { held_ms } => HookAction::HfChordInterrupted { vk, held_ms },
+                        ChordEvent::Up { held_ms } => HookAction::HfRelease { vk, held_ms },
+                    });
+                    if let Some(action) = action {
+                        HOOK_ACTION_TX.with(|tx| {
+                            if let Some(sender) = tx.borrow().as_ref() {
+                                if sender.send(action).is_err() {
+                                    TRY_SEND_FAIL_COUNT.fetch_add(1, Ordering::Relaxed);
+                                }
+                            }
+                        });
+                    }
+                }
+
                 let ptt_member = ptt_member_index(&state.ptt_vk_codes, vk);
                 let is_ptt_key = ptt_member.is_some();
                 let is_hf_key = !state.hf_vk_codes.is_empty()
@@ -3137,6 +3417,14 @@ mod tests {
         assert!(!hook_looks_removed(8_000, 4_000));
         // 还没收到过任何回调（-1）时不判
         assert!(!hook_looks_removed(-1, 0));
+    }
+
+    #[test]
+    fn a_long_gap_between_checks_means_the_computer_slept() {
+        assert!(!super::just_woke_up(super::HOOK_CHECK_INTERVAL_MS));
+        // 系统卡顿十来秒不算
+        assert!(!super::just_woke_up(13_000));
+        assert!(super::just_woke_up(30 * 60_000));
     }
 
     #[test]

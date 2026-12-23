@@ -8,6 +8,7 @@ export {
   displayAccelerator,
   eventToAccelerator,
   getSingleKeyDisplay,
+  isCtrlWinShortcut,
   keyEventToShortcutCandidate,
   resolveSingleKeyShortcut,
 } from '@/lib/shortcutKeys'

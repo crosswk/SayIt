@@ -9,6 +9,7 @@ import * as bridge from '@/services/bridge'
 import {
   displayShortcut,
   getSingleKeyDisplay,
+  isCtrlWinShortcut,
   isSingleKeySetting,
   keyEventToShortcutCandidate,
   pttShortcutConflictsWithAccelerator,
@@ -16,6 +17,7 @@ import {
 import {
   ComboShortcutInput,
   checkShortcutBeforeCommit,
+  CtrlWinNote,
 } from '@/features/settings/ShortcutInputs'
 import { refreshPTTSetting, setShortcutCaptureActive } from '@/services/webviewKeyboardFallback'
 import appIcon from '@/assets/icon-128.png'
@@ -193,8 +195,8 @@ export default function WelcomeGuide({ onComplete }: WelcomeGuideProps) {
    * 组合键的主键（D）本来就不在图上，把图补成整块键盘会把这一步的卡片撑爆。
    * 已经会按组合键的用户也不需要这张图。按下过程中保持显示，避免中途闪一下。
    */
-  const showKeyboardHint = isPressing || isSingleKeySetting(shownKey)
-  const hintActiveKeys = isPressing ? pressedCodes : [shownKey]
+  const showKeyboardHint = isPressing || isSingleKeySetting(shownKey) || isCtrlWinShortcut(shownKey)
+  const hintActiveKeys = isPressing ? pressedCodes : shownKey.split('+')
 
   useEffect(() => {
     getSetting('shortcutHandsFree', DEFAULT_HANDS_FREE).then((k) => {
@@ -262,7 +264,7 @@ export default function WelcomeGuide({ onComplete }: WelcomeGuideProps) {
     // 所以右 Alt 这类平时被吞掉的键在这一步也走这条路。
     const onDown = (event: KeyboardEvent) => {
       if (event.repeat) return
-      const candidate = keyEventToShortcutCandidate(event)
+      const candidate = keyEventToShortcutCandidate(event, { allowCtrlWin: true })
       // **录不成快捷键的键一律放行，不要 preventDefault。**
       // 裸 Tab、裸 Enter 都不是合法的免提键（candidate 为 null），拦下来只会把
       // 键盘用户困在这一步：Tab 移不了焦点，Enter 点不了「下一步」。
@@ -273,7 +275,8 @@ export default function WelcomeGuide({ onComplete }: WelcomeGuideProps) {
       syncPressed()
       // candidate 为 null（单按 Ctrl）时保留上一个候选，别覆盖成空 ——
       // 否则 Ctrl+D 里任何一个不成型的中间事件都会把已经录到的组合键抹掉。
-      if (candidate) {
+      // 空串 = 按住了两个修饰键、还没有主键：先前那个单键候选要丢掉，否则会存成单独的「左 Ctrl」。
+      if (candidate !== null) {
         session.candidate = candidate
         setCapturing(candidate)
         setCaptureError('')
@@ -364,7 +367,7 @@ export default function WelcomeGuide({ onComplete }: WelcomeGuideProps) {
         return (
           <div className="flex flex-col items-center text-center">
             <img src={appIcon} alt="SayIt" className="mb-6 h-20 w-20 rounded-2xl" />
-            <h1 className="text-3xl font-bold tracking-tight" style={{ fontFamily: "'Nunito', sans-serif", fontWeight: 800 }}>{t('welcome.title')}</h1>
+            <h1 className="text-3xl font-bold tracking-tight">{t('welcome.title')}</h1>
             <p className="mt-3 text-base text-muted-foreground">{t('welcome.tagline')}</p>
             <p className="mt-1.5 text-sm text-muted-foreground">{t('welcome.subtitle')}</p>
           </div>
@@ -452,6 +455,9 @@ export default function WelcomeGuide({ onComplete }: WelcomeGuideProps) {
                 {t(IS_MAC ? 'welcome.supportedKeysMac' : 'welcome.supportedKeys')}
               </p>
             )}
+            {keyConfirmed && !captureError && isCtrlWinShortcut(hfKey) && (
+              <div className="mt-4"><CtrlWinNote /></div>
+            )}
             {keyConfirmed && !captureError && (
               <p className="mt-4 text-xs text-muted-foreground">
                 {t('welcome.changeHint')}
@@ -485,6 +491,7 @@ export default function WelcomeGuide({ onComplete }: WelcomeGuideProps) {
                   label={t('welcome.handsFreeShortcut')}
                   description={t('welcome.clickToChange')}
                   allowClear={false}
+                  allowCtrlWin
                   validate={validateHandsFreeAgainstPTT}
                 />
               </CardContent>

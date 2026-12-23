@@ -70,6 +70,10 @@ def _desktop_user_content(text: str, context: dict[str, str] | None = None) -> s
     )
 
 
+class IncompleteOutput(Exception):
+    """模型没给出完整的结果：输出到上限被截断，或者选区编辑时什么都没返回。"""
+
+
 class LLMEngine:
     def __init__(self, profile: LLMProfile) -> None:
         self._cfg = profile
@@ -124,7 +128,12 @@ class LLMEngine:
                 raw, usage = await self._call_ollama(messages)
             ms = int((time.monotonic() - t) * 1000)
 
-            result = self._strip_thinking(raw) or text
+            result = self._strip_thinking(raw)
+            if not result:
+                # 选区编辑时 text 是「翻译成英文」这类指令，拿它顶上会让客户端用指令盖掉原文
+                if text_context and text_context.get("selected_text"):
+                    raise IncompleteOutput("empty output for a selection edit")
+                result = text
             if self._cfg.debug_llm:
                 logger.info("LLM %s %dms: %s", provider, ms, result[:200])
             if provider == "openai":
@@ -210,6 +219,15 @@ class LLMEngine:
         return ""
 
     @staticmethod
+    def _check_complete(data: Any) -> None:
+        """输出撞到长度上限就报错，由 polish() 退回原文。半截结果当成整理好的插进去，后半段就没了。"""
+        choices = data.get("choices") if isinstance(data, dict) else None
+        first = choices[0] if isinstance(choices, list) and choices else None
+        reason = first.get("finish_reason") if isinstance(first, dict) else None
+        if reason == "length":
+            raise IncompleteOutput("output cut off at the token limit")
+
+    @staticmethod
     def _extract_usage(data: Any) -> dict | None:
         """OpenAI 兼容接口报回的 token 用量；没有就返回 None，由调用方按字数估。
 
@@ -252,6 +270,7 @@ class LLMEngine:
         )
         resp.raise_for_status()
         data = resp.json()
+        self._check_complete(data)
         return self._extract_text(data), self._extract_usage(data)
 
     @staticmethod
@@ -300,6 +319,7 @@ class LLMEngine:
         )
         self._raise_for_status(resp)
         data = resp.json()
+        self._check_complete(data)
         return self._extract_text(data), self._extract_usage(data)
 
     async def _call_groq(self, messages: list[dict]) -> tuple[str, dict | None]:
@@ -313,6 +333,7 @@ class LLMEngine:
         )
         resp.raise_for_status()
         data = resp.json()
+        self._check_complete(data)
         return self._extract_text(data), self._extract_usage(data)
 
     async def _call_ollama(self, messages: list[dict]) -> tuple[str, dict | None]:
@@ -323,6 +344,8 @@ class LLMEngine:
         )
         resp.raise_for_status()
         data = resp.json()
+        if isinstance(data, dict) and data.get("done_reason") == "length":
+            raise IncompleteOutput("output cut off at the token limit")
         usage = None
         try:
             inp, out = int(data.get("prompt_eval_count") or 0), int(data.get("eval_count") or 0)

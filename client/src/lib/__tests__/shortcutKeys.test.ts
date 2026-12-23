@@ -6,6 +6,9 @@ import {
   getPTTShortcutWarning,
   getPTTShortcutValidationError,
   isValidPTTShortcut,
+  CTRL_WIN_SHORTCUT,
+  displayShortcut,
+  shortcutsCollide,
   keyEventToShortcutCandidate,
   parsePTTShortcut,
   PTT_CODE_TO_VK,
@@ -179,5 +182,36 @@ describe('按键事件 → 候选快捷键', () => {
     expect(
       keyEventToShortcutCandidate(keyEvent({ code: 'KeyD', key: 'd', ctrl: true, shift: true }), { comboOnly: true }),
     ).toBe('CommandOrControl+Shift+D')
+  })
+})
+
+describe('语音输入键设成 Ctrl + Win', () => {
+  const event = (code: string, key: string, mods: Partial<Record<'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey', boolean>>) =>
+    ({ code, key, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...mods }) as KeyboardEvent
+  const ctrlThenWin = event('MetaLeft', 'Meta', { ctrlKey: true, metaKey: true })
+
+  it('允许时录成 Ctrl + Win，不允许时丢掉候选，绝不能留下单独的左 Ctrl', () => {
+    expect(keyEventToShortcutCandidate(ctrlThenWin, { allowCtrlWin: true })).toBe(CTRL_WIN_SHORTCUT)
+    expect(keyEventToShortcutCandidate(ctrlThenWin)).toBe('')
+    expect(keyEventToShortcutCandidate(event('ShiftLeft', 'Shift', { ctrlKey: true, shiftKey: true }), { allowCtrlWin: true })).toBe('')
+  })
+
+  it('AltGr 键盘按右 Alt 会带一个左 Ctrl，录到的仍是右 Alt', () => {
+    expect(keyEventToShortcutCandidate(event('AltRight', 'AltGraph', { ctrlKey: true, altKey: true }))).toBe('AltRight')
+    expect(keyEventToShortcutCandidate(event('AltRight', 'Alt', { ctrlKey: true, altKey: true }))).toBe('AltRight')
+  })
+
+  it('Win + 字母不能存成 Ctrl + 字母，保存时要报错', () => {
+    const candidate = keyEventToShortcutCandidate(event('KeyK', 'k', { metaKey: true }))
+    expect(candidate).toBe('Super+K')
+    expect(getAcceleratorShortcutValidationError(candidate!)).not.toBeNull()
+    expect(getAcceleratorShortcutValidationError(CTRL_WIN_SHORTCUT)).toBeNull()
+  })
+
+  it('显示成 Ctrl、Win，并且和单独的 Ctrl 算冲突', () => {
+    expect(displayShortcut(CTRL_WIN_SHORTCUT)).toEqual(['Ctrl', 'Win'])
+    expect(shortcutsCollide(CTRL_WIN_SHORTCUT, 'ControlRight')).toBe(true)
+    expect(shortcutsCollide(CTRL_WIN_SHORTCUT, 'AltRight')).toBe(false)
+    expect(shortcutsCollide('', '')).toBe(false)
   })
 })

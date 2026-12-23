@@ -65,7 +65,8 @@ pub fn register_all_global_shortcuts(app: &AppHandle, storage: &Storage) {
     // 免提组合键
     let hf_val = storage.get("shortcutHandsFree", None);
     let hf_key = hf_val.as_str().unwrap_or(crate::defaults::SHORTCUT_HANDS_FREE).to_string();
-    let hf_is_combo = !hf_key.is_empty() && hf_key.contains('+');
+    // Ctrl + Win 没有主键，系统快捷键注册不了，由底层钩子处理
+    let hf_is_combo = hf_key.contains('+') && !crate::keyboard::is_ctrl_win_setting(&hf_key);
     #[cfg(target_os = "macos")]
     let via_tap = hf_is_combo
         && route_to_event_tap(&mut tap_combos, &hf_key, crate::keyboard::TapComboAction::HandsFree);

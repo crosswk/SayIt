@@ -2,7 +2,7 @@ import * as bridge from '../services/bridge'
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { AlertCircle, Copy, MicVocal, Sparkles, X } from 'lucide-react'
 import { SuccessCheck } from '@/components/ui/success-check'
-import { isLocale, setLocale } from '@/i18n'
+import { isLocale, setLocale, type TranslationKey } from '@/i18n'
 import { useT } from '@/i18n/useT'
 import { addRuntimeEvent } from '../services/debugLog'
 import { formatRecordingTimer } from '../services/recorder/types'
@@ -107,6 +107,13 @@ interface OverlayPayload {
 const DEFAULT_BAR_COUNT = 24
 const IDLE_BARS = Array(DEFAULT_BAR_COUNT).fill(3)
 
+
+const SELECTION_HINTS: Record<string, TranslationKey> = {
+  selection_failed: 'overlay.selectionFailedHint',
+  selection_unreadable: 'overlay.selectionUnreadableHint',
+  selection_moved: 'overlay.selectionMovedHint',
+  selection_has_objects: 'overlay.selectionHasObjectsHint',
+}
 
 export default function Overlay() {
   const t = useT()
@@ -661,6 +668,9 @@ export default function Overlay() {
                         ? t('overlay.translateNoAiHint')
                         : fallbackReason === 'translate_failed'
                           ? t('overlay.translateFailedHint')
+                          // 选中文字后的指令没有直接替换（RecorderOrchestrator.selectionHoldReason）：说清原文没动、为什么
+                          : SELECTION_HINTS[fallbackReason]
+                          ? t(SELECTION_HINTS[fallbackReason], { key: IS_MAC ? '⌘C' : 'Ctrl + C' })
                           // 其余（含 target_elevated：目标是管理员进程、按键被丢了）用通用说法。
                           // 不在卡片上提「以管理员身份运行 SayIt」：SayIt 本身不需要管理员权限，
                           // 这句话会把用户引去提权（用户 2026-12 定）。
@@ -711,7 +721,7 @@ export default function Overlay() {
             </div>
           </div>
           <div className="mt-4 flex-1 overflow-hidden rounded-lg px-3 py-3" style={{ background: 'var(--overlay-surface)' }}>
-            <p className="max-h-[108px] overflow-auto pr-1 text-sm leading-6 select-text">
+            <p className="max-h-24 overflow-auto pr-1 text-sm leading-6 select-text">
               {fallbackText || t('overlay.noText')}
             </p>
           </div>

@@ -65,6 +65,7 @@ vi.mock('../../bridge', () => {
     onPTTToggle: h.on('ptt-toggle'),
     onToggleHandsFree: h.on('hands-free'),
     onHandsFreeUp: h.on('hands-free-up'),
+    onHandsFreeInterrupted: h.on('hands-free-interrupted'),
     onToggleTranslate: h.on('translate'),
     onToggleAsk: h.on('ask'),
     onVoiceActionUp: h.on('voice-action-up'),
@@ -154,7 +155,7 @@ vi.mock('../../textInsertion', () => ({
   insertTextIntoCapturedOrActiveElement: vi.fn(() => ({ ok: false })),
 }))
 vi.mock('../../personalization/store', async () => ({
-  getAppPromptRules: vi.fn(async () => []),
+  getActiveAppPromptRules: vi.fn(async () => []),
   getUserStats: vi.fn(async () => (await import('../../personalization/defaults')).createDefaultUserStats()),
   recordSessionStats: vi.fn(async () => (await import('../../personalization/defaults')).createDefaultUserStats()),
 }))
@@ -808,6 +809,126 @@ describe('RecorderOrchestrator 免提与中途断线', () => {
       await flush()
       expect(orch.getState()).toBe('processing')
       expect(provider.start).toHaveBeenCalledTimes(1)
+      expect(provider.stop).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  describe('选中文字后说指令', () => {
+    const selection = (selectedText: string, more: object = {}) => ({
+      appContext: {
+        processName: 'notepad.exe', windowTitle: 'Untitled', reason: 'test', hwnd: '100',
+        textContext: { source: 'uia', textBefore: '', selectedText, textAfter: '', selectionTruncated: false, ...more },
+      },
+      probe: h.state.probe,
+    }) as never
+    const edit = async (start: unknown, result: object, atPaste?: unknown) => {
+      h.state.settings = { ...h.state.settings, contextAwareWritingEnabled: true, aiEnabled: true, aiMinDurationSec: 5 }
+      vi.mocked(bridge.getRecordingContext).mockResolvedValueOnce(start as never)
+      await startedOrchestrator()
+      emit('ptt-down')
+      await flush()
+      expect(orch.getState()).toBe('recording')
+      feedAudio(1)
+      emit('ptt-up')
+      await flush()
+      if (atPaste) vi.mocked(bridge.getRecordingContext).mockResolvedValueOnce(atPaste as never)
+      provider.callbacks!.onFinal({ ...finalResult('翻译成英文'), llmText: 'Hello', contextApplied: true, ...result })
+      await flush(80)
+    }
+    const pasted = () => vi.mocked(bridge.pasteText).mock.calls.map((c) => c[0])
+    const cardReason = () => vi.mocked(bridge.presentOverlay).mock.calls
+      .map((c) => c[0] as Record<string, unknown>).filter((p) => p.fallbackReason).pop()?.fallbackReason
+
+    it('选区没变就替换，保留末尾的换行；一秒的指令不受短语音门槛影响', async () => {
+      await edit(selection('你好\n'), {}, selection('你好\n'))
+      expect(pasted()).toEqual(['Hello\n'])
+      expect(vi.mocked(provider.start).mock.calls[0][0]).toMatchObject({ aiMinDurationSec: 0 })
+    })
+
+    it('说话时点到了别处：不替换，结果放到卡片上', async () => {
+      await edit(selection('你好'), {}, selection('别的字'))
+      expect(pasted()).toEqual([])
+      expect(cardReason()).toBe('selection_moved')
+    })
+
+    it('AI 没改成：不动原文，也不把指令写进去', async () => {
+      await edit(selection('你好'), { llmText: '你好', contextApplied: false })
+      expect(pasted()).toEqual([])
+      expect(cardReason()).toBe('selection_failed')
+    })
+
+    it('选区太长没读全：指令不能盖掉整段原文', async () => {
+      await edit(selection('你好', { selectionTruncated: true }), { llmText: '翻译成英文。', contextApplied: undefined })
+      expect(pasted()).toEqual([])
+      expect(cardReason()).toBe('selection_unreadable')
+    })
+
+    it('选区里有图片：不替换', async () => {
+      await edit(selection('你好\uFFFC'), {}, selection('你好\uFFFC'))
+      expect(pasted()).toEqual([])
+      expect(cardReason()).toBe('selection_has_objects')
+    })
+  })
+
+  describe('语音输入键设成 Ctrl + Win', () => {
+    const fakeTimers = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+    const startByTap = async () => {
+      fakeTimers()
+      await startedOrchestrator()
+      emit('hands-free', { chord: true })
+      await flush()
+      expect(orch.getState()).toBe('recording')
+      feedAudio(2)
+      emit('hands-free-up', { heldMs: 120 })
+      await vi.advanceTimersByTimeAsync(600) // 过 500ms 冷却
+    }
+
+    it('短按开始；再按一次，松开时才停', async () => {
+      await startByTap()
+      emit('hands-free', { chord: true })
+      await flush()
+      expect(orch.getState()).toBe('recording')
+      emit('hands-free-up', { heldMs: 120 })
+      await flush()
+      expect(orch.getState()).toBe('processing')
+      expect(provider.stop).toHaveBeenCalledTimes(1)
+    })
+
+    it('录音中用 Ctrl+Win+方向键 切桌面，录音继续', async () => {
+      await startByTap()
+      emit('hands-free', { chord: true })
+      emit('hands-free-interrupted', { heldMs: 2500 })
+      emit('hands-free-up', { heldMs: 2600 })
+      await flush()
+      expect(orch.getState()).toBe('recording')
+      expect(provider.stop).not.toHaveBeenCalled()
+    })
+
+    it('没录音时切桌面：刚开始的录音直接丢掉，不识别、不留历史', async () => {
+      await startedOrchestrator()
+      emit('hands-free', { chord: true })
+      await flush()
+      feedAudio(1)
+      emit('hands-free-interrupted', { heldMs: 200 })
+      emit('hands-free-up', { heldMs: 700 })
+      await flush(60)
+      expect(orch.getState()).toBe('idle')
+      expect(provider.stop).not.toHaveBeenCalled()
+      expect(provider.cancel).toHaveBeenCalled()
+      expect(store.history).toHaveLength(0)
+    })
+
+    it('按住说了一阵才碰到别的键：不丢，松开照常出字', async () => {
+      await startedOrchestrator()
+      emit('hands-free', { chord: true })
+      await flush()
+      feedAudio(3)
+      emit('hands-free-interrupted', { heldMs: 3000 })
+      await flush()
+      expect(orch.getState()).toBe('recording')
+      emit('hands-free-up', { heldMs: 3200 })
+      await flush()
+      expect(orch.getState()).toBe('processing')
       expect(provider.stop).toHaveBeenCalledTimes(1)
     })
   })
