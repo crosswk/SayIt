@@ -40,5 +40,5 @@ export async function checkVoiceActionShortcut(value: string, self: VoiceActionK
   if (shortcutsCollide(handsFree, value)) return t('settings.shortcuts.conflictHandsFree')
   if (aiToggle && aiToggle === value) return t('settings.shortcuts.conflictAiToggle')
   if (Object.values(presetShortcuts).includes(value)) return t('settings.shortcuts.conflictPreset')
-  return voiceActionShortcutConflict((existing) => existing === value, self)
+  return voiceActionShortcutConflict((existing) => shortcutsCollide(existing, value), self)
 }

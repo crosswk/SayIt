@@ -299,7 +299,7 @@ export function displayAccelerator(accelerator: string): string[] {
 }
 
 /**
- * 语音输入键可以设成「Ctrl + Win」（只有 Windows，左右两侧的键都算）。
+ * 语音输入、语音翻译、随便问可以设成「Ctrl + Win」（只有 Windows，左右两侧的键都算），同时只能给一个用。
  *
  * 它没有主键，系统快捷键注册不了，由 Rust 底层钩子处理（keyboard/mod.rs 的 CtrlWinChord）。
  * 纯修饰键组合只放开这一种：Ctrl+Shift、Alt+Shift 是切输入法，Ctrl+Alt 在欧洲键盘上就是 AltGr，

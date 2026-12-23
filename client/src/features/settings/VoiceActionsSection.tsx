@@ -433,11 +433,12 @@ export default function VoiceActionsSection() {
       {/* ── 语音翻译 ──
           和上面两行同一个形态（左边名称和说明，右边快捷键），右边对齐。没有单独的开关：
           设了快捷键就是开启，下面出现折叠着的设置；清空快捷键就关闭、整块消失。
-          按法和语音输入一样：单键 / 鼠标键可以短按开关、也可以按住说；组合键只能短按（没有松开事件）。 */}
+          按法和语音输入一样：单键 / 鼠标键 / Ctrl + Win 可以短按开关、也可以按住说；别的组合键只能短按（没有松开事件）。 */}
       <ComboShortcutInput
         layout="row"
         value={settings.translateShortcut}
         validate={(value) => checkVoiceActionShortcut(value, 'translate')}
+        allowCtrlWin
         onChange={(value) => {
           update({ translateShortcut: value })
           void persist(k.translateShortcut, value, { shortcuts: true })
@@ -493,11 +494,12 @@ export default function VoiceActionsSection() {
       {/* ── 随便问 ──
           和上面两行同一个形态（左边名称和说明，右边快捷键），右边对齐。没有单独的开关：
           设了快捷键就是开启，下面出现折叠着的设置；清空快捷键就关闭、整块消失。
-          按法和语音输入一样：单键 / 鼠标键可以短按开关、也可以按住说；组合键只能短按（没有松开事件）。 */}
+          按法和语音输入一样：单键 / 鼠标键 / Ctrl + Win 可以短按开关、也可以按住说；别的组合键只能短按（没有松开事件）。 */}
       <ComboShortcutInput
         layout="row"
         value={settings.askShortcut}
         validate={(value) => checkVoiceActionShortcut(value, 'ask')}
+        allowCtrlWin
         onChange={(value) => {
           update({ askShortcut: value })
           void persist(k.askShortcut, value, { shortcuts: true })

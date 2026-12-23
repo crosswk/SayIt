@@ -491,7 +491,7 @@ export default function WelcomeGuide({ onComplete }: WelcomeGuideProps) {
                   label={t('welcome.handsFreeShortcut')}
                   description={t('welcome.clickToChange')}
                   allowClear={false}
-                  allowCtrlWin
+                  allowCtrlWin="recommend"
                   validate={validateHandsFreeAgainstPTT}
                 />
               </CardContent>

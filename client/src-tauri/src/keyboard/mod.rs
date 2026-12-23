@@ -704,7 +704,7 @@ struct PTTEvent {
     meta_key: bool,
 }
 
-// ── 语音输入键设成「Ctrl + Win」（只有 Windows） ──
+// ── 语音输入 / 语音翻译 / 随便问设成「Ctrl + Win」（只有 Windows） ──
 //
 // 它没有主键，RegisterHotKey 注册不了，只能在钩子里认。和单键的区别：
 //   · Ctrl 和 Win 一律放行、绝不吞：吞掉一个，别的程序就会以为它还按着；
@@ -716,7 +716,7 @@ struct PTTEvent {
 /// 前端 lib/shortcutKeys.ts 的 CTRL_WIN_SHORTCUT 与此一致。左右两侧的键都算。
 const CTRL_WIN_SETTING: &str = "ControlLeft+MetaLeft";
 
-/// 语音输入键是不是「Ctrl + Win」。它由钩子处理，不能再拿去注册系统快捷键。
+/// 这个快捷键是不是「Ctrl + Win」。它由钩子处理，不能再拿去注册系统快捷键。
 pub fn is_ctrl_win_setting(setting: &str) -> bool {
     cfg!(windows) && setting == CTRL_WIN_SETTING
 }
@@ -749,6 +749,27 @@ struct HeldModifiers {
 struct CtrlWinChord {
     active_since: Option<i64>,
     interrupted: bool,
+}
+
+/// 「Ctrl + Win」归哪个功能用。
+#[cfg_attr(not(windows), allow(dead_code))]
+struct ChordBinding {
+    /// 前端事件名：toggle-hands-free / toggle-translate / toggle-ask
+    event: &'static str,
+    keys: Mutex<CtrlWinChord>,
+}
+
+const HANDS_FREE_EVENT: &str = "toggle-hands-free";
+
+/// 三个功能里谁设成了「Ctrl + Win」。设置页不让设重；导入的旧配置可能重，语音输入优先。
+fn chord_owner(hf_setting: &str, voice_actions: &[(&'static str, String)]) -> Option<&'static str> {
+    if is_ctrl_win_setting(hf_setting) {
+        return Some(HANDS_FREE_EVENT);
+    }
+    voice_actions
+        .iter()
+        .find(|(_, setting)| is_ctrl_win_setting(setting))
+        .map(|(event, _)| *event)
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -829,7 +850,7 @@ fn mask_start_menu() {}
 
 #[cfg(test)]
 mod ctrl_win_tests {
-    use super::{ChordEvent, CtrlWinChord, HeldModifiers};
+    use super::{chord_owner, ChordEvent, CtrlWinChord, HeldModifiers, CTRL_WIN_SETTING, HANDS_FREE_EVENT};
 
     const CTRL: u32 = 0xA2;
     const WIN: u32 = 0x5B;
@@ -871,6 +892,18 @@ mod ctrl_win_tests {
         let mut chord = CtrlWinChord::default();
         let with_shift = HeldModifiers { ctrl: true, win: false, other: true };
         assert_eq!(chord.on_key(WIN, true, 0, with_shift), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn goes_to_whichever_feature_is_set_to_it_and_voice_input_wins() {
+        let actions = |translate: &str, ask: &str| {
+            [("toggle-translate", translate.to_string()), ("toggle-ask", ask.to_string())]
+        };
+        assert_eq!(chord_owner("AltRight", &actions("", "")), None);
+        assert_eq!(chord_owner("AltRight", &actions(CTRL_WIN_SETTING, "F8")), Some("toggle-translate"));
+        assert_eq!(chord_owner("AltRight", &actions("F8", CTRL_WIN_SETTING)), Some("toggle-ask"));
+        assert_eq!(chord_owner(CTRL_WIN_SETTING, &actions(CTRL_WIN_SETTING, "")), Some(HANDS_FREE_EVENT));
     }
 
     /// 锁屏、UAC 弹窗会吃掉 up。下一次按必须照常触发，不能「按了没反应」。
@@ -918,9 +951,9 @@ struct HookSharedState {
     hf_press_started_ms: AtomicI64,
     /// VK codes for hands-free toggle key (empty = not using hook for hands-free)
     hf_vk_codes: Vec<u32>,
-    /// 语音输入键设成「Ctrl + Win」时的状态；没设成它就是 None。
+    /// 哪个功能设成了「Ctrl + Win」；都没设就是 None。
     #[cfg_attr(not(windows), allow(dead_code))]
-    hf_chord: Option<Mutex<CtrlWinChord>>,
+    chord: Option<ChordBinding>,
     hf_setting: String,
     /// AI 整理开关支持单键与鼠标按键；组合键仍由 global_shortcut 处理。
     ai_toggle_key_down: AtomicBool,
@@ -1022,15 +1055,21 @@ mod voice_key_tests {
     }
 }
 
-/// 从设置里读语音翻译 / 随便问的单键。组合键和空值不进钩子。
-fn voice_keys_from_storage(app: &AppHandle) -> Vec<VoiceKey> {
+/// 语音翻译 / 随便问当前设的快捷键：(前端事件名, 快捷键)，没设的是空串。
+fn voice_action_settings(app: &AppHandle) -> Vec<(&'static str, String)> {
     use tauri::Manager;
     let Some(storage) = app.try_state::<crate::storage::Storage>() else { return Vec::new() };
     crate::commands::shortcuts::VOICE_ACTION_SHORTCUTS
         .iter()
-        .filter_map(|&(setting_key, event)| {
-            let value = storage.get(setting_key, None);
-            let setting = value.as_str().unwrap_or("").to_string();
+        .map(|&(setting_key, event)| (event, storage.get(setting_key, None).as_str().unwrap_or("").to_string()))
+        .collect()
+}
+
+/// 语音翻译 / 随便问设成的单键。组合键和空值不进钩子（「Ctrl + Win」另走 chord_owner）。
+fn voice_keys_from_storage(app: &AppHandle) -> Vec<VoiceKey> {
+    voice_action_settings(app)
+        .into_iter()
+        .filter_map(|(event, setting)| {
             if setting.is_empty() || !is_single_key_setting(&setting) {
                 return None;
             }
@@ -1059,12 +1098,12 @@ enum HookAction {
     HfToggle { vk: u32 },
     /// 免提键松开（与触发 toggle 的那次按下配对）。只有底层钩子路径有；系统快捷键注册的组合键没有。
     HfRelease { vk: u32, held_ms: i64 },
-    /// 语音输入键是「Ctrl + Win」，两个键都按下了。松开仍走 HfRelease。
+    /// 「Ctrl + Win」两个键都按下了。松开走 HfRelease 或 VoiceRelease。
     #[cfg_attr(not(windows), allow(dead_code))]
-    HfChordDown { vk: u32 },
+    ChordDown { event: &'static str, vk: u32 },
     /// 「Ctrl + Win」按着时又按了别的键。
     #[cfg_attr(not(windows), allow(dead_code))]
-    HfChordInterrupted { vk: u32, held_ms: i64 },
+    ChordInterrupted { vk: u32, held_ms: i64 },
     /// 录制快捷键时按下了 Ctrl + Win：只压住开始菜单，不触发录音。
     #[cfg_attr(not(windows), allow(dead_code))]
     MaskStartMenu,
@@ -1848,19 +1887,19 @@ fn spawn_dispatcher(
                             "heldMs": held_ms,
                         }));
                     }
-                    HookAction::HfChordDown { vk } => {
+                    HookAction::ChordDown { event, vk } => {
                         mask_start_menu();
                         crate::commands::system::write_log_line(
-                            &format!("[RUST] [hf] chord down vk={} setting={}", vk, dispatch_state.hf_setting)
+                            &format!("[RUST] [hf] chord down vk={} event={}", vk, event)
                         );
                         // chord=true：前端据此把「录音中再按」改成松开才停，给第三个键留出判断的机会
-                        let _ = dispatch_state.app_handle.emit("toggle-hands-free", serde_json::json!({
+                        let _ = dispatch_state.app_handle.emit(event, serde_json::json!({
                             "source": "rust_hook",
                             "vk": vk,
                             "chord": true,
                         }));
                     }
-                    HookAction::HfChordInterrupted { vk, held_ms } => {
+                    HookAction::ChordInterrupted { vk, held_ms } => {
                         crate::commands::system::write_log_line(
                             &format!("[RUST] [hf] chord interrupted by vk={} heldMs={}", vk, held_ms)
                         );
@@ -2038,7 +2077,8 @@ impl KeyboardHookManager {
             hf_last_down_ms: AtomicI64::new(0),
             hf_press_started_ms: AtomicI64::new(0),
             hf_vk_codes,
-            hf_chord: is_ctrl_win_setting(hf_setting).then(|| Mutex::new(CtrlWinChord::default())),
+            chord: chord_owner(hf_setting, &voice_action_settings(app))
+                .map(|event| ChordBinding { event, keys: Mutex::new(CtrlWinChord::default()) }),
             hf_setting: hf_setting.to_string(),
             ai_toggle_key_down: AtomicBool::new(false),
             ai_toggle_last_down_ms: AtomicI64::new(0),
@@ -2648,8 +2688,8 @@ unsafe extern "system" fn low_level_keyboard_proc(
                     for key in &state.voice_keys {
                         key.key_down.store(false, Ordering::SeqCst);
                     }
-                    if let Some(chord) = &state.hf_chord {
-                        *chord.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = CtrlWinChord::default();
+                    if let Some(chord) = &state.chord {
+                        *chord.keys.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = CtrlWinChord::default();
                     }
                 }
             });
@@ -2822,15 +2862,17 @@ unsafe extern "system" fn low_level_keyboard_proc(
         HOOK_STATE.with(|s| {
             if let Some(state) = s.borrow().as_ref() {
                 // 「Ctrl + Win」：只看不吞，下面别的热键照常判断
-                if let Some(chord) = &state.hf_chord {
+                if let Some(chord) = &state.chord {
                     let event = chord
+                        .keys
                         .lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner())
                         .on_key(vk, is_kdown, now_ms(), held_modifiers());
                     let action = event.map(|event| match event {
-                        ChordEvent::Down => HookAction::HfChordDown { vk },
-                        ChordEvent::Interrupted { held_ms } => HookAction::HfChordInterrupted { vk, held_ms },
-                        ChordEvent::Up { held_ms } => HookAction::HfRelease { vk, held_ms },
+                        ChordEvent::Down => HookAction::ChordDown { event: chord.event, vk },
+                        ChordEvent::Interrupted { held_ms } => HookAction::ChordInterrupted { vk, held_ms },
+                        ChordEvent::Up { held_ms } if chord.event == HANDS_FREE_EVENT => HookAction::HfRelease { vk, held_ms },
+                        ChordEvent::Up { held_ms } => HookAction::VoiceRelease { event: chord.event, vk, held_ms },
                     });
                     if let Some(action) = action {
                         HOOK_ACTION_TX.with(|tx| {

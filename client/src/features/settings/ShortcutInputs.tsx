@@ -381,10 +381,15 @@ export async function checkShortcutBeforeCommit(
 }
 
 /** 设成 Ctrl + Win 后的提醒：能用，但推荐右 Alt（用户 2026-12-23 定：不拦，提醒加推荐就行）。 */
-export function CtrlWinNote({ onUseRightAlt }: { onUseRightAlt?: () => void }) {
+export function CtrlWinNote({ onUseRightAlt, recommendRightAlt = true }: {
+  onUseRightAlt?: () => void
+  /** 只有语音输入推荐右 Alt；翻译和随便问不推荐，那个键通常已经给语音输入用了 */
+  recommendRightAlt?: boolean
+}) {
   return (
     <p className="text-xs leading-relaxed text-muted-foreground">
       {t('shortcutInput.ctrlWinNote')}
+      {recommendRightAlt && ` ${t('shortcutInput.ctrlWinPreferRightAlt')}`}
       {onUseRightAlt && (
         <Button type="button" variant="link" size="xs" className="ml-1 h-auto p-0 underline" onClick={onUseRightAlt}>
           {t('shortcutInput.useRightAlt')}
@@ -415,8 +420,8 @@ export function ComboShortcutInput({
   comboOnly?: boolean
   /** 组合键为主的设置也可额外允许鼠标侧键/中键（AI 整理开关）。 */
   allowMouseShortcut?: boolean
-  /** 允许设成 Ctrl + Win（只有语音输入键）。设好后下面会出现提醒和「改用右 Alt」。 */
-  allowCtrlWin?: boolean
+  /** 允许设成 Ctrl + Win，设好后下面会出现提醒。`recommend` 再加上推荐右 Alt 和「改用右 Alt」（语音输入键用）。 */
+  allowCtrlWin?: boolean | 'recommend'
   /**
    * 是否给出「清空」按钮。
    *
@@ -456,7 +461,7 @@ export function ComboShortcutInput({
     // null = 这次按键还没凑成东西（单按 Ctrl、或 comboOnly 下的单键），
     // 此时**保留上一个候选**：提交发生在 keyup，中途覆盖成空会把已录到的组合键抹掉。
     // 空串 = 按住了两个修饰键、还没有主键，先前那个单键候选要丢掉（原因见该函数的说明）。
-    const candidate = keyEventToShortcutCandidate(event, { comboOnly, allowCtrlWin })
+    const candidate = keyEventToShortcutCandidate(event, { comboOnly, allowCtrlWin: Boolean(allowCtrlWin) })
     if (candidate === null) return
     modifiersOnlyRef.current = candidate === ''
     setTempValue(candidate)
@@ -555,7 +560,7 @@ export function ComboShortcutInput({
       className={layout === 'row' ? 'w-full' : 'min-w-[10rem]'}
     />
   )
-  const showCtrlWinNote = allowCtrlWin && isCtrlWinShortcut(value)
+  const showCtrlWinNote = Boolean(allowCtrlWin) && isCtrlWinShortcut(value)
   const useRightAlt = () => {
     void (async () => {
       const error = await checkShortcutBeforeCommit('AltRight', validate)
@@ -569,7 +574,9 @@ export function ComboShortcutInput({
       {showMiddleHint && value === 'MButton' && (
         <p className="text-xs text-warning-strong">{t('shortcutInput.middleMouseWarning')}</p>
       )}
-      {showCtrlWinNote && <CtrlWinNote onUseRightAlt={useRightAlt} />}
+      {showCtrlWinNote && (allowCtrlWin === 'recommend'
+        ? <CtrlWinNote onUseRightAlt={useRightAlt} />
+        : <CtrlWinNote recommendRightAlt={false} />)}
     </>
   ) : null
 

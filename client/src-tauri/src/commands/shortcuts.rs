@@ -116,7 +116,8 @@ pub fn register_all_global_shortcuts(app: &AppHandle, storage: &Storage) {
     // 语音翻译 / 随便问：设了组合键就是开启，没设就是关闭，没有单独的开关。
     for (shortcut_key, event) in VOICE_ACTION_SHORTCUTS {
         let accel = match storage.get(shortcut_key, None).as_str() {
-            Some(s) if !s.is_empty() && s.contains('+') => s.to_string(),
+            // Ctrl + Win 由底层钩子处理（keyboard::chord_owner）
+            Some(s) if s.contains('+') && !crate::keyboard::is_ctrl_win_setting(s) => s.to_string(),
             _ => continue,
         };
         #[cfg(target_os = "macos")]

@@ -242,7 +242,7 @@ export class RecorderOrchestrator {
    */
   private handsFreeHoldCandidate = false
   /**
-   * 语音输入键是 Ctrl + Win、录音中又按下了它：等松开才停。按着的时候又按了别的键
+   * 快捷键是 Ctrl + Win、录音中又按下了它：等松开才停。按着的时候又按了别的键
    * （Ctrl+Win+方向键 切桌面）就不停。单键没有这个问题，照旧按下就停。
    */
   private chordStopPending = false
@@ -677,12 +677,7 @@ export class RecorderOrchestrator {
         return
       }
       addRuntimeEvent('info', 'ptt', 'event:hands_free accepted', this.getPTTEventContext(payload))
-      const isChord = (payload as { chord?: boolean } | undefined)?.chord === true
-      this.chordStopPending = isChord && (this.state === 'recording' || this.startRecordingLock)
-      if (this.chordStopPending) {
-        this.handsFreeHoldCandidate = false
-        return
-      }
+      if (this.deferChordStop(payload)) return
       const wasIdle = this.state === 'idle'
       this.pttToggle(true)
       // pttToggle 在真正开始录音时同步把 handsFreeMode 置为 true；被冷却挡掉或状态不对时不会
@@ -706,6 +701,7 @@ export class RecorderOrchestrator {
         return
       }
       addRuntimeEvent('info', 'ptt', `event:${intent} accepted`, this.getPTTEventContext(payload))
+      if (this.deferChordStop(payload)) return
       const wasIdle = this.state === 'idle'
       this.pttToggle(true, intent)
       this.handsFreeHoldCandidate = wasIdle && this.handsFreeMode
@@ -2542,6 +2538,14 @@ export class RecorderOrchestrator {
       return
     }
     addRuntimeEvent('info', 'ptt', 'hands_free hold release ignored', { heldMs, ignoreReason: 'state_not_recording', recorderState: this.state })
+  }
+
+  /** 用 Ctrl + Win 触发、而录音正在进行：等松开再停（见 chordStopPending）。返回 true 表示这一下先不处理。 */
+  private deferChordStop(payload: unknown): boolean {
+    const isChord = (payload as { chord?: boolean } | undefined)?.chord === true
+    this.chordStopPending = isChord && (this.state === 'recording' || this.startRecordingLock)
+    if (this.chordStopPending) this.handsFreeHoldCandidate = false
+    return this.chordStopPending
   }
 
   /** Ctrl + Win 按着时又按了别的键。Rust 每次按下最多报一次，松开事件照常会来。 */

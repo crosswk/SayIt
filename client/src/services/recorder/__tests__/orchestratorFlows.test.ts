@@ -904,6 +904,43 @@ describe('RecorderOrchestrator 免提与中途断线', () => {
       expect(provider.stop).not.toHaveBeenCalled()
     })
 
+    it('语音翻译设成它也一样：切桌面不停，再按一次松开才停', async () => {
+      h.state.settings = { ...h.state.settings, shortcutTranslate: 'ControlLeft+MetaLeft' }
+      fakeTimers()
+      await startedOrchestrator()
+      emit('translate', { chord: true })
+      await flush()
+      expect(orch.getState()).toBe('recording')
+      feedAudio(2)
+      emit('voice-action-up', { event: 'toggle-translate', heldMs: 120 })
+      await vi.advanceTimersByTimeAsync(600)
+
+      emit('translate', { chord: true })
+      emit('hands-free-interrupted', { heldMs: 300 })
+      emit('voice-action-up', { event: 'toggle-translate', heldMs: 500 })
+      await flush()
+      expect(orch.getState()).toBe('recording')
+
+      emit('translate', { chord: true })
+      await flush()
+      expect(orch.getState()).toBe('recording')
+      emit('voice-action-up', { event: 'toggle-translate', heldMs: 100 })
+      await flush()
+      expect(orch.getState()).toBe('processing')
+    })
+
+    it('随便问设成它：按住说，松开就停', async () => {
+      h.state.settings = { ...h.state.settings, shortcutAsk: 'ControlLeft+MetaLeft' }
+      await startedOrchestrator()
+      emit('ask', { chord: true })
+      await flush()
+      expect(orch.getState()).toBe('recording')
+      feedAudio(2)
+      emit('voice-action-up', { event: 'toggle-ask', heldMs: 1500 })
+      await flush()
+      expect(orch.getState()).toBe('processing')
+    })
+
     it('没录音时切桌面：刚开始的录音直接丢掉，不识别、不留历史', async () => {
       await startedOrchestrator()
       emit('hands-free', { chord: true })

@@ -252,7 +252,7 @@ export default function GeneralSettingsPage() {
           value={handsFreeKey}
           onChange={handleHandsFreeChange}
           validate={validateHandsFree}
-          allowCtrlWin
+          allowCtrlWin="recommend"
           label={<ShortcutLabel label={t('settings.shortcuts.handsFree')} help={t(IS_MAC ? 'settings.shortcuts.handsFreeHelpMac' : 'settings.shortcuts.handsFreeHelp')} />}
           description={t('settings.shortcuts.handsFreeDesc')}
         />
