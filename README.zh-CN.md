@@ -281,7 +281,7 @@ cd backend && uvicorn app.main:app --port 8000
 ## 常见问题
 
 **免费吗？**
-客户端免费开源，不用注册。默认的服务器模式连接公共试用服务器做语音识别，也是免费的。公共服务器不提供 AI 整理，想要的话在「AI 服务」里添加自己的模型（DeepSeek、千问、豆包等，或本地 Ollama），添加后会自动改用它。不加也能用，插入的是识别原文。
+客户端免费开源，不用注册。默认的服务器模式连接公共试用服务器做语音识别，也是免费的。AI 整理用你自己的 API Key，在「AI 服务」里添加模型（DeepSeek、千问、豆包等，或本地 Ollama），添加后会自动改用它。不加也能用，插入的是识别原文。
 
 **要换掉现在的输入法吗？**
 不用。SayIt 靠全局快捷键工作，和你现在用的键盘、输入法同时存在。默认按一次右 Alt（Mac 是右 ⌘）开始说话，再按一次结束；也可以按住它说，松开就停。
@@ -300,22 +300,31 @@ Windows 10、11（x64），以及 macOS 14 及以上的 Apple 芯片 Mac。暂�
 
 ## 交流反馈
 
-关注微信公众号获取更新动态，或扫码加入用户反馈微信群一起交流：
+关注作者「自刘地」，看 SayIt 的更新动态和使用视频：
 
 <div align="center">
 
 <table>
 <tr>
-<td align="center"><img src="docs/images/readme/wechat-official-account.jpg" width="220" alt="SayIt 微信公众号"><br>微信公众号</td>
-<td align="center"><img src="docs/images/readme/wechat-group.jpg" width="220" alt="SayIt 用户反馈微信群"><br>用户反馈群</td>
+<td align="center"><img src="docs/images/readme/qr-wechat.png" width="160" alt="微信公众号「自刘地」二维码"><br><img src="docs/images/readme/brand-wechat.svg" height="18" align="absmiddle" alt=""> 公众号</td>
+<td align="center"><a href="https://space.bilibili.com/408773931"><img src="docs/images/readme/qr-bilibili.png" width="160" alt="B 站「自刘地」二维码"></a><br><img src="docs/images/readme/brand-bilibili.svg" height="18" align="absmiddle" alt=""> B 站</td>
+<td align="center"><a href="http://xhslink.com/m/AKvGPMtRLPZ"><img src="docs/images/readme/qr-xiaohongshu.png" width="160" alt="小红书「自刘地」二维码"></a><br><img src="docs/images/readme/brand-xiaohongshu.svg" height="16" align="absmiddle" alt=""> 小红书</td>
 </tr>
 </table>
 
 </div>
 
+扫码加入微信用户反馈群，一起交流：
+
+<div align="center">
+
+<img src="docs/images/readme/wechat-group.jpg" width="220" alt="SayIt 用户反馈微信群二维码">
+
+</div>
+
 ## 贡献
 
-欢迎提交 Bug 报告和功能建议！请阅读 [贡献指南](./CONTRIBUTING.md)。
+欢迎反馈 Bug、提功能建议，也欢迎提 PR。每个 PR 作者都会认真看，但不保证合并，详见 [贡献指南](./CONTRIBUTING.md)。
 
 ## Contributors
 

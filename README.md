@@ -208,16 +208,25 @@ Yes. Deploy the backend with Docker Compose on an NVIDIA GPU (16 GB+ VRAM recomm
 
 ## Community
 
-Follow the WeChat official account for release announcements, or scan the group code to talk things over with other users. Both are Chinese-language channels — for English, open a [GitHub issue](https://github.com/crosswk/SayIt/issues).
+Follow the author for SayIt news and videos. These are Chinese-language channels — for English, open a [GitHub issue](https://github.com/crosswk/SayIt/issues).
 
 <div align="center">
 
 <table>
 <tr>
-<td align="center"><img src="docs/images/readme/wechat-official-account.jpg" width="220" alt="SayIt WeChat official account QR code"><br>Official account</td>
-<td align="center"><img src="docs/images/readme/wechat-group.jpg" width="220" alt="QR code for the SayIt user feedback group on WeChat"><br>User group</td>
+<td align="center"><img src="docs/images/readme/qr-wechat.png" width="160" alt="QR code for the WeChat official account"><br><img src="docs/images/readme/brand-wechat.svg" height="18" align="absmiddle" alt=""> WeChat</td>
+<td align="center"><a href="https://space.bilibili.com/408773931"><img src="docs/images/readme/qr-bilibili.png" width="160" alt="QR code for the Bilibili channel"></a><br><img src="docs/images/readme/brand-bilibili.svg" height="18" align="absmiddle" alt=""> Bilibili</td>
+<td align="center"><a href="http://xhslink.com/m/AKvGPMtRLPZ"><img src="docs/images/readme/qr-xiaohongshu.png" width="160" alt="QR code for the Xiaohongshu (RedNote) account"></a><br><img src="docs/images/readme/brand-xiaohongshu.svg" height="16" align="absmiddle" alt=""> Xiaohongshu</td>
 </tr>
 </table>
+
+</div>
+
+Scan to join the user group on WeChat (also in Chinese):
+
+<div align="center">
+
+<img src="docs/images/readme/wechat-group.jpg" width="220" alt="QR code for the SayIt user group on WeChat">
 
 </div>
 

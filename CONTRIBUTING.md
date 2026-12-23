@@ -4,9 +4,21 @@
 
 ## 关于 PR
 
-**本项目暂不接受 Pull Request。**
+**欢迎提 PR。每一个我都会认真看，但不保证合并。**
 
-整个项目都是使用 AI（Claude Opus 4.6）开发的，PR 现在大概率也是 AI 写的，这种场景很难 review。
+现在很多 PR 是用 AI 写的，SayIt 自己也是用 AI 开发的，所以用 AI 写没有问题。我更看重你想解决的问题和思路，代码会另外仔细审核。看完之后，一般有三种结果：
+
+- **直接合并**：改动清楚，和项目现有的写法一致。
+- **采纳想法，由我重新实现**：方向是对的，但实现有问题，或者和现有代码不统一。这时我会关掉 PR，换成项目统一的方式来做，并注明想法来自你。
+- **不采纳**：比如会让软件变复杂，或者偏离了语音输入这件事。我会说明原因。
+
+想让 PR 更容易合并，可以这样做：
+
+- 改动比较大的，先开一个 Issue 聊聊，免得白写。
+- 一个 PR 只做一件事，不要顺手改无关的代码。
+- 写清楚解决什么问题、怎么复现、你怎么测试的。用 AI 写的，提交前请自己跑一遍。
+
+> **In English:** Pull requests are welcome, including ones written with AI. I read every one, but I can't promise to merge it. If the idea is good and the implementation doesn't fit the project, I may close the PR, implement it my own way and credit you. For larger changes, please open an issue first.
 
 ## 欢迎提交 Issue
 
