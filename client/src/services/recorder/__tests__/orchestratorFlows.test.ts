@@ -764,6 +764,79 @@ describe('RecorderOrchestrator 免提与中途断线', () => {
       expect(provider.stop).not.toHaveBeenCalled()
     })
 
+    it('冷却期内其他语音键的短按松开，不取消原来的长按候选', async () => {
+      h.state.settings = { shortcutTranslate: 'F8', shortcutAsk: 'F9' }
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+      await startedOrchestrator()
+      emit('translate', { source: 'rust_hook', vk: 0x77 })
+      await flush()
+      expect(orch.getState()).toBe('recording')
+      feedAudio(2)
+      await vi.advanceTimersByTimeAsync(100)
+      emit('ask', { source: 'rust_hook', vk: 0x78 })
+      await vi.advanceTimersByTimeAsync(100)
+      emit('voice-action-up', { source: 'rust_hook', event: 'toggle-ask', vk: 0x78, heldMs: 100 })
+      expect(orch.getState()).toBe('recording')
+      await vi.advanceTimersByTimeAsync(800)
+      emit('voice-action-up', { source: 'rust_hook', event: 'toggle-translate', vk: 0x77, heldMs: 1000 })
+      await flush()
+      expect(orch.getState()).toBe('processing')
+      expect(provider.stop).toHaveBeenCalledTimes(1)
+    })
+
+    it('被忽略的其他键长按松开，不能提前停止原来的录音', async () => {
+      h.state.settings = { shortcutTranslate: 'F8' }
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+      await startedOrchestrator()
+      emit('hands-free', { source: 'rust_hook', vk: 0xA5 })
+      await flush()
+      feedAudio(2)
+      await vi.advanceTimersByTimeAsync(100)
+      emit('translate', { source: 'rust_hook', vk: 0x77 })
+      await vi.advanceTimersByTimeAsync(400)
+      emit('voice-action-up', { source: 'rust_hook', event: 'toggle-translate', vk: 0x77, heldMs: 400 })
+      await flush()
+      expect(orch.getState()).toBe('recording')
+      expect(provider.stop).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(500)
+      emit('hands-free-up', { source: 'rust_hook', vk: 0xA5, heldMs: 1000 })
+      await flush()
+      expect(orch.getState()).toBe('processing')
+    })
+
+    it('同一动作但不同物理键的松开不能消耗候选', async () => {
+      h.state.settings = { shortcutTranslate: 'F8' }
+      await startedOrchestrator()
+      emit('translate', { source: 'rust_hook', vk: 0x77 })
+      await flush()
+      feedAudio(2)
+      emit('voice-action-up', { source: 'rust_hook', event: 'toggle-translate', vk: 0x78, heldMs: 1200 })
+      await flush()
+      expect(orch.getState()).toBe('recording')
+      emit('voice-action-up', { source: 'rust_hook', event: 'toggle-translate', vk: 0x77, heldMs: 1200 })
+      await flush()
+      expect(orch.getState()).toBe('processing')
+    })
+
+    it('等待 Ctrl + Win 松开停止时，仅接受相应动作的松开（任一组合成员）', async () => {
+      h.state.settings = { shortcutAsk: 'ControlLeft+MetaLeft' }
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+      await startedOrchestrator()
+      emit('hands-free', { source: 'rust_hook', vk: 0xA5 })
+      await flush()
+      feedAudio(2)
+      emit('hands-free-up', { source: 'rust_hook', vk: 0xA5, heldMs: 100 })
+      await vi.advanceTimersByTimeAsync(600)
+      emit('ask', { source: 'rust_hook', chord: true, vk: 0x5B })
+      emit('hands-free-up', { source: 'rust_hook', vk: 0xA5, heldMs: 1000 })
+      await flush()
+      expect(orch.getState()).toBe('recording')
+      emit('voice-action-up', { source: 'rust_hook', event: 'toggle-ask', vk: 0xA2, heldMs: 1000 })
+      await flush()
+      expect(orch.getState()).toBe('processing')
+      expect(provider.stop).toHaveBeenCalledTimes(1)
+    })
+
     it('语音翻译按住超过阈值再松开 = 松开即停', async () => {
       h.state.settings = { shortcutTranslate: 'F8' }
       await startedOrchestrator()
