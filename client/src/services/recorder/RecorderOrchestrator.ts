@@ -97,6 +97,15 @@ import {
   withContextAwareInstructions,
 } from '../contextAware'
 
+/** 松开事件只能处理同一次已接受的按下；Ctrl + Win 的两个成员可以先后松开。 */
+type PendingHandsFreeRelease = {
+  intent: VoiceIntent
+  vk?: number
+  source?: string
+  chord: boolean
+  action: 'hold' | 'stop'
+}
+
 type StateTransition =
   | ['idle', 'recording']
   | ['recording', 'processing']
@@ -238,15 +247,10 @@ export class RecorderOrchestrator {
 
   private handsFreeMode = false
   /**
-   * 这一次免提按下是不是「开始录音」的那一下。只有它松开时才可能是「按住说话」：
-   * 录音中按下去是停止，那一下松开不能再做任何事。每次松开都清掉。
+   * 当前等待松开的快捷键及其用途：开始录音（长按松开即停），或 Ctrl + Win
+   * 在录音中按下（等松开再停）。其他按键的松开不能清掉它或提前停止录音。
    */
-  private handsFreeHoldCandidate = false
-  /**
-   * 快捷键是 Ctrl + Win、录音中又按下了它：等松开才停。按着的时候又按了别的键
-   * （Ctrl+Win+方向键 切桌面）就不停。单键没有这个问题，照旧按下就停。
-   */
-  private chordStopPending = false
+  private pendingHandsFreeRelease: PendingHandsFreeRelease | null = null
   /** 还在启动时被判成误触：建好后直接丢掉，而不是停下来识别 */
   private discardAfterStart = false
   /**
@@ -678,14 +682,10 @@ export class RecorderOrchestrator {
         return
       }
       addRuntimeEvent('info', 'ptt', 'event:hands_free accepted', this.getPTTEventContext(payload))
-      if (this.deferChordStop(payload)) return
-      const wasIdle = this.state === 'idle'
-      this.pttToggle(true)
-      // pttToggle 在真正开始录音时同步把 handsFreeMode 置为 true；被冷却挡掉或状态不对时不会
-      this.handsFreeHoldCandidate = wasIdle && this.handsFreeMode
+      this.handleHandsFreeDown('dictate', payload)
     })
 
-    bridge.onHandsFreeUp((payload) => this.handleHandsFreeUp(payload))
+    bridge.onHandsFreeUp((payload) => this.handleHandsFreeUp('dictate', payload))
     bridge.onHandsFreeInterrupted((payload) => this.handleHandsFreeInterrupted(payload))
 
     // 语音翻译 / 随便问：和免提一样，短按开始、再短按结束；设成单键时还能按住说、松开就停
@@ -702,14 +702,14 @@ export class RecorderOrchestrator {
         return
       }
       addRuntimeEvent('info', 'ptt', `event:${intent} accepted`, this.getPTTEventContext(payload))
-      if (this.deferChordStop(payload)) return
-      const wasIdle = this.state === 'idle'
-      this.pttToggle(true, intent)
-      this.handsFreeHoldCandidate = wasIdle && this.handsFreeMode
+      this.handleHandsFreeDown(intent, payload)
     }
     bridge.onToggleTranslate((payload) => onVoiceAction('translate', payload))
     bridge.onToggleAsk((payload) => onVoiceAction('ask', payload))
-    bridge.onVoiceActionUp((payload) => this.handleHandsFreeUp(payload))
+    bridge.onVoiceActionUp((payload) => {
+      if (payload.event === 'toggle-translate') this.handleHandsFreeUp('translate', payload)
+      else if (payload.event === 'toggle-ask') this.handleHandsFreeUp('ask', payload)
+    })
 
     // 答案卡上的来源链接。只放行 http(s)：链接来自模型的回答，不能把任意协议交给系统打开。
     bridge.onOverlayOpenLink(({ url }) => {
@@ -1057,6 +1057,7 @@ export class RecorderOrchestrator {
     this.startRecordingLock = false
     this.run.pendingStopWhileStarting = false
     this.handsFreeMode = false
+    this.pendingHandsFreeRelease = null
     this.run.finalHandledInCurrentRun = false
     this.textInsertionInFlight = false
     this.run.processingCancelable = false
@@ -2455,7 +2456,7 @@ export class RecorderOrchestrator {
    * @param intent 只在**开始**录音时有意义。录音中按任何一个切换键都是结束这一次 ——
    *   用户按翻译键开的头、按免提键收的尾，这一次仍然是翻译，不会半路变成口述。
    */
-  private pttToggle(isHandsFree = false, intent: VoiceIntent = 'dictate') {
+  private pttToggle(isHandsFree = false, intent: VoiceIntent = 'dictate'): 'started' | 'stopped' | undefined {
     const now = Date.now()
     if (now - this.lastToggleTime < 500) {
       addRuntimeEvent('info', 'ptt', 'Ignored toggle request', {
@@ -2475,6 +2476,7 @@ export class RecorderOrchestrator {
         this.handsFreeMode = false
         this.run.pendingStopWhileStarting = true
         addRuntimeEvent('info', 'ptt', 'toggle -> stop deferred — startRecording in progress', { isHandsFree, intent })
+        return 'stopped'
       }
       return
     }
@@ -2491,7 +2493,7 @@ export class RecorderOrchestrator {
         recorderState: this.state,
       })
       void this.startRecording(intent)
-      return
+      return this.startRecordingLock ? 'started' : undefined
     }
 
     if (this.state === 'recording') {
@@ -2502,6 +2504,7 @@ export class RecorderOrchestrator {
           recorderState: this.state,
         })
         void this.stopRecording()
+        return 'stopped'
       }
       return
     }
@@ -2512,6 +2515,28 @@ export class RecorderOrchestrator {
       recorderState: this.state,
       handsFreeMode: this.handsFreeMode,
     })
+    return undefined
+  }
+
+  /** 仅在按下真正被接受时记录归属；冷却、禁用等被忽略的按下不会覆盖原来的候选。 */
+  private handleHandsFreeDown(intent: VoiceIntent, payload: unknown) {
+    const p = payload && typeof payload === 'object'
+      ? payload as { vk?: number; source?: string; chord?: boolean }
+      : {}
+    const press = { intent, vk: p.vk, source: p.source, chord: p.chord === true }
+
+    // Ctrl + Win 在录音期间按下时留出判断第三键的机会，等对应的组合键松开再停。
+    if (press.chord && (this.state === 'recording' || this.startRecordingLock)) {
+      this.pendingHandsFreeRelease = { ...press, action: 'stop' }
+      return
+    }
+
+    const result = this.pttToggle(true, intent)
+    if (result === 'started' && this.handsFreeMode) {
+      this.pendingHandsFreeRelease = { ...press, action: 'hold' }
+    } else if (result === 'stopped') {
+      this.pendingHandsFreeRelease = null
+    }
   }
 
   /**
@@ -2522,16 +2547,19 @@ export class RecorderOrchestrator {
    * 停止的写法照抄按住说话的 ptt-up：录音中直接停；还在初始化就记一笔，建好后立刻停。
    * 松开事件漏了（钩子被摘，见 pitfalls 35）也不出事：录音照旧继续，像短按一样再按一下就停。
    */
-  private handleHandsFreeUp(payload: { heldMs?: number; vk?: number; source?: string }) {
-    if (this.chordStopPending) {
-      this.chordStopPending = false
+  private handleHandsFreeUp(intent: VoiceIntent, payload: { heldMs?: number; vk?: number; source?: string }) {
+    const pending = this.pendingHandsFreeRelease
+    if (!pending || pending.intent !== intent) return
+    if (pending.source !== undefined && payload.source !== undefined && pending.source !== payload.source) return
+    // 单键/鼠标键应匹配 VK；Ctrl + Win 可能先松开任意一个成员，不能要求 VK 相同。
+    if (!pending.chord && pending.vk !== undefined && payload.vk !== undefined && pending.vk !== payload.vk) return
+
+    this.pendingHandsFreeRelease = null
+    if (pending.action === 'stop') {
       // 按着的时候录音可能已经自己结束了，这时再切换会变成重新开始
       if (this.state === 'recording' || this.startRecordingLock) this.pttToggle(true)
       return
     }
-    const candidate = this.handsFreeHoldCandidate
-    this.handsFreeHoldCandidate = false
-    if (!candidate) return
     if (!this.holdTipShown) this.holdTipPending = true
     const heldMs = typeof payload.heldMs === 'number' ? payload.heldMs : 0
     if (heldMs < HANDS_FREE_HOLD_MS) {
@@ -2558,24 +2586,18 @@ export class RecorderOrchestrator {
     addRuntimeEvent('info', 'ptt', 'hands_free hold release ignored', { heldMs, ignoreReason: 'state_not_recording', recorderState: this.state })
   }
 
-  /** 用 Ctrl + Win 触发、而录音正在进行：等松开再停（见 chordStopPending）。返回 true 表示这一下先不处理。 */
-  private deferChordStop(payload: unknown): boolean {
-    const isChord = (payload as { chord?: boolean } | undefined)?.chord === true
-    this.chordStopPending = isChord && (this.state === 'recording' || this.startRecordingLock)
-    if (this.chordStopPending) this.handsFreeHoldCandidate = false
-    return this.chordStopPending
-  }
-
   /** Ctrl + Win 按着时又按了别的键。Rust 每次按下最多报一次，松开事件照常会来。 */
   private handleHandsFreeInterrupted(payload: { heldMs?: number }) {
+    const pending = this.pendingHandsFreeRelease
+    if (!pending?.chord) return
     const heldMs = typeof payload.heldMs === 'number' ? payload.heldMs : 0
-    if (this.chordStopPending) {
-      this.chordStopPending = false
+    if (pending.action === 'stop') {
+      this.pendingHandsFreeRelease = null
       addRuntimeEvent('info', 'ptt', 'hands_free chord used by a system shortcut; keep recording', { heldMs })
       return
     }
-    if (!this.handsFreeHoldCandidate || !this.handsFreeMode || heldMs > CHORD_MISTOUCH_MS) return
-    this.handsFreeHoldCandidate = false
+    if (!this.handsFreeMode || heldMs > CHORD_MISTOUCH_MS) return
+    this.pendingHandsFreeRelease = null
     this.handsFreeMode = false
     addRuntimeEvent('info', 'ptt', 'hands_free chord used by a system shortcut; discard recording', { heldMs, recorderState: this.state })
     if (this.state === 'recording') {
