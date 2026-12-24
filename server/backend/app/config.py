@@ -331,6 +331,22 @@ def _env_bool(name: str, default: bool) -> bool:
     return value.lower() in ("1", "true", "yes", "on")
 
 
+def _privacy_bool(raw: dict[str, Any], key: str, default: bool) -> bool:
+    """Collection switch from YAML. bool("false") is True, so a quoted "false" used to keep
+    collection on. Accept common spellings; anything unrecognized means off, never on."""
+    if key not in raw:
+        return default
+    value = raw[key]
+    if isinstance(value, bool):
+        return value
+    text = "" if value is None else str(value).strip().lower()
+    if text in ("1", "true", "yes", "on"):
+        return True
+    if text not in ("0", "false", "no", "off", ""):
+        logging.getLogger("sayit.config").warning("config telemetry.%s=%r is not true/false; treating as false", key, value)
+    return False
+
+
 def _env_list(name: str, default: list[str]) -> list[str]:
     value = os.getenv(name)
     if value in (None, ""):
@@ -913,8 +929,8 @@ def load_config(config_path: str | None = None, env_path: str | None = None) -> 
                 telemetry_raw.get("db_path"),
                 _PROJECT_ROOT / "runtime" / "telemetry" / "sayit.sqlite3",
             ),
-            collect_window_title=bool(telemetry_raw.get("collect_window_title", defaults.telemetry.collect_window_title)),
-            collect_exe_path=bool(telemetry_raw.get("collect_exe_path", defaults.telemetry.collect_exe_path)),
+            collect_window_title=_privacy_bool(telemetry_raw, "collect_window_title", defaults.telemetry.collect_window_title),
+            collect_exe_path=_privacy_bool(telemetry_raw, "collect_exe_path", defaults.telemetry.collect_exe_path),
             node_id=str(telemetry_raw.get("node_id") or defaults.telemetry.node_id),
             deployment_mode=str(telemetry_raw.get("deployment_mode") or defaults.telemetry.deployment_mode),
         ),

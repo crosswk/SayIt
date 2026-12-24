@@ -139,6 +139,15 @@ class TelemetryQueryTests(unittest.TestCase):
 
 class DiagnosticsTests(unittest.TestCase):
     def setUp(self) -> None:
+        # Uploads go to a temp dir, never into the deployment's runtime/diagnostics_reports.
+        from unittest.mock import patch
+        from backend.app import diagnostics
+
+        tmp = tempfile.mkdtemp(prefix="sayit-diag-test-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        p = patch.object(diagnostics, "DIAGNOSTICS_DIR", Path(tmp))
+        p.start()
+        self.addCleanup(p.stop)
         self.app = FastAPI()
         self.app.include_router(diagnostics_router)
         self.client = TestClient(self.app)

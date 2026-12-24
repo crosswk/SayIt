@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import logging
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -32,6 +33,20 @@ def _load_hotwords(path: str) -> list[str]:
         return [w.strip() for w in lines if w.strip() and not w.startswith("#")]
     except Exception:
         return []
+
+
+@functools.lru_cache(maxsize=1)
+def _supported_languages() -> dict[str, str]:
+    """lower-case name -> canonical name from qwen_asr; empty when unavailable (e.g. FireRed).
+
+    qwen_asr raises ValueError for any name outside this list, and that error fails every job
+    batched with the request, so unknown names must never reach the model.
+    """
+    try:
+        from qwen_asr.inference.utils import SUPPORTED_LANGUAGES
+    except Exception:
+        return {}
+    return {name.lower(): name for name in SUPPORTED_LANGUAGES}
 
 
 class ASREngine:
@@ -117,7 +132,15 @@ class ASREngine:
         if low in ("auto", ""):
             return None  # Qwen3-ASR auto-detect
         lang_map = {"zh": "Chinese", "en": "English", "中文": "Chinese", "英文": "English"}
-        return lang_map.get(low, language)
+        resolved = lang_map.get(low, language.strip())
+        supported = _supported_languages()
+        if not supported:
+            return resolved
+        canonical = supported.get(resolved.lower())
+        if canonical is None:
+            logger.warning("ignoring unsupported ASR language %r, using default", resolved[:32])
+            return self._language
+        return canonical
 
     def get_hotwords(self) -> list[str]:
         return _load_hotwords(str(self._hotwords_path))
@@ -176,8 +199,8 @@ class ASREngine:
                 batch.append(nxt)
 
             batch_exec_start = time.monotonic()
+            loop = asyncio.get_running_loop()
             try:
-                loop = asyncio.get_running_loop()
                 inputs = [(j.audio, j.context, j.language) for j in batch]
                 outputs = await loop.run_in_executor(self._executor, self._transcribe_batch_sync, inputs)
                 if len(outputs) != len(batch):
@@ -193,10 +216,21 @@ class ASREngine:
                         timings["batch_size"] = len(batch)
                         job.future.set_result((text, debug))
             except Exception as e:
-                logger.exception("ASR batch worker failed")
+                # One bad request must not fail everyone batched with it: retry each job alone so
+                # only the job that actually errors gets the exception.
+                logger.exception("ASR batch worker failed, retrying %d job(s) one by one", len(batch))
                 for job in batch:
-                    if not job.future.done():
-                        job.future.set_exception(e)
+                    if job.future.done():
+                        continue
+                    try:
+                        (item,) = await loop.run_in_executor(
+                            self._executor, self._transcribe_batch_sync, [(job.audio, job.context, job.language)]
+                        )
+                        if not job.future.done():
+                            job.future.set_result(item)
+                    except Exception as job_error:
+                        if not job.future.done():
+                            job.future.set_exception(job_error if len(batch) > 1 else e)
             finally:
                 for _ in batch:
                     self._queue.task_done()

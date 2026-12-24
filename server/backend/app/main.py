@@ -332,6 +332,45 @@ def _normalize_app_context(payload: object) -> dict[str, str]:
     }
 
 
+# hotwords / language from the start frame go straight into a shared ASR batch, where one invalid
+# value fails every request batched with it. Hotwords are also capped: the joined context must stay
+# well inside the model's max length, and a single frame may otherwise carry megabytes of them.
+_MAX_HOTWORDS = 200
+_MAX_HOTWORD_LEN = 64
+_MAX_HOTWORDS_CHARS = 2000
+_LANGUAGE_RE = re.compile(r"^[A-Za-z\u4e00-\u9fff]{1,24}$")
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _normalize_hotwords(value: object) -> list[str] | None:
+    """None = not sent (use server default hotwords); a list (possibly empty) = override."""
+    if not isinstance(value, list):
+        return None
+    out: list[str] = []
+    total = 0
+    for item in value[: _MAX_HOTWORDS * 2]:
+        if not isinstance(item, str):
+            continue
+        word = _CONTROL_CHARS_RE.sub("", item).strip()[:_MAX_HOTWORD_LEN]
+        if not word:
+            continue
+        if len(out) >= _MAX_HOTWORDS or total + len(word) + 1 > _MAX_HOTWORDS_CHARS:
+            break
+        out.append(word)
+        total += len(word) + 1
+    return out
+
+
+def _normalize_language(value: object) -> str | None:
+    """None = server default. "" / "auto" stay as-is (model auto-detect); junk becomes None."""
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if not value or _LANGUAGE_RE.match(value):
+        return value
+    return None
+
+
 def _normalize_text_context(payload: object) -> dict[str, str] | None:
     """Validate and cap ephemeral editor text at the server boundary.
 
@@ -1082,10 +1121,10 @@ async def ws_transcribe(ws: WebSocket):
                 disable_ai = bool(payload.get("disable_ai")) or (
                     is_web_demo and (not cfg.web_demo.llm.enabled or _selected_llm_engine(True) is None)
                 )
-                hw = payload.get("hotwords")
-                ctx_override = " ".join(hw) if isinstance(hw, list) else None
+                hw = _normalize_hotwords(payload.get("hotwords"))
+                ctx_override = " ".join(hw) if hw is not None else None
                 sys_prompt = None if is_web_demo else payload.get("system_prompt")
-                lang_override = payload.get("language")  # per-session language override
+                lang_override = _normalize_language(payload.get("language"))  # per-session language override
                 source = str(payload.get("source") or "live").strip()
                 client_meta = _normalize_client_meta(payload.get("client_meta"))
                 app_context = _normalize_app_context(payload.get("app_context"))
@@ -1117,7 +1156,7 @@ async def ws_transcribe(ws: WebSocket):
                     "web_demo" if is_web_demo else "desktop",
                     source,
                     compare,
-                    len(hw) if isinstance(hw, list) else "default",
+                    len(hw) if hw is not None else "default",
                     _prompt_len(sys_prompt),
                     disable_ai,
                     client_meta.get("user_id") or client_meta.get("user_name") or "-",
