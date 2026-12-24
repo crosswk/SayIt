@@ -705,6 +705,23 @@ unsafe fn do_inject(target: HWND, focus: HWND, text: &str, restore_clipboard: bo
         attach_and_set_focus(target, focus);
     }
 
+    // 粘贴前读一次焦点控件的文字，粘贴后再比（见 context::FocusTextProbe）。
+    // 放在切焦点之后：切焦点本身可能换掉焦点控件，早读会把那次变化误当成粘上了。
+    let text_probe = context::FocusTextProbe::new();
+    let text_before = text_probe.as_ref().and_then(|probe| probe.fingerprint());
+    // 粘贴那一刻焦点在哪。和 `Recording started` 里的 controlType 对不上，就是中途焦点跑了。
+    // 读不到文字的程序（MobaXterm 这类）核实不了，有这一条至少能看出焦点是不是还在原处。
+    let paste_focus = text_probe
+        .as_ref()
+        .map(|probe| probe.describe_focus())
+        .unwrap_or_else(|| "uia_unavailable".to_string());
+    crate::commands::system::write_log_line(&format!(
+        "[RUST] [inject] SendInput focus pasteId={} pasteFocus={} textReadable={}",
+        paste_id,
+        paste_focus,
+        text_before.is_some()
+    ));
+
     // SendInput Ctrl+V
     let vk_ctrl = VIRTUAL_KEY(0x11);
     let vk_v = VIRTUAL_KEY(0x56);
@@ -730,18 +747,56 @@ unsafe fn do_inject(target: HWND, focus: HWND, text: &str, restore_clipboard: bo
 
     if sent >= 4 {
         // SendInput 返回 4 不代表插进去了（pitfalls 28）：目标以管理员运行、SayIt 没有时，
-        // UIPI 会静默丢掉按键，返回值和 GetLastError 都照常。这是唯一能提前看出来的情况，
+        // UIPI 会静默丢掉按键，返回值和 GetLastError 都照常。这种情况不用读文字就能看出来，
         // 标成 uncertain，前端会在插入之后再弹复制卡片，文字不会就这么丢了。
         // 只认「确定是管理员」(Some(true))：令牌打不开（None）也可能是系统进程、受保护进程，
         // 把它也算上的话，那些程序里每次插字都会多弹一张卡片。
         let (self_elevated, target_elevated) = elevation_state(target);
         let likely_uipi = self_elevated == Some(false) && target_elevated == Some(true);
+
+        // 其余情况能核实的就核实：粘贴前后都读得到、文字却一点没变，就当没粘上，交给复制卡片。
+        // 读不到（终端、自绘界面、密码框）不下结论，照旧报成功。
+        let effect = match (&text_probe, text_before) {
+            (Some(probe), Some(before)) if !likely_uipi => {
+                let (effect, after, polls, waited_ms) = wait_for_text_change(
+                    before,
+                    std::time::Duration::from_millis(PASTE_VERIFY_DEADLINE_MS),
+                    std::time::Duration::from_millis(PASTE_VERIFY_INTERVAL_MS),
+                    || probe.fingerprint(),
+                );
+                crate::commands::system::write_log_line(&format!(
+                    "[RUST] [inject] SendInput verify pasteId={} result={} waitedMs={} polls={} charsBefore={} charsAfter={} focusAfter={}",
+                    paste_id,
+                    effect.as_str(),
+                    waited_ms,
+                    polls,
+                    before.chars,
+                    after.map_or(-1, |fp| fp.chars as i64),
+                    probe.describe_focus()
+                ));
+                Some(effect)
+            }
+            _ => None,
+        };
+        let no_effect = effect == Some(PasteEffect::Unchanged);
+        let reason = if likely_uipi {
+            Some("target_elevated".to_string())
+        } else if no_effect {
+            Some("no_visible_change".to_string())
+        } else {
+            None
+        };
         return InjectResult {
             ok: true,
             strategy: Some("send_input".to_string()),
-            reason: likely_uipi.then(|| "target_elevated".to_string()),
-            detail: Some(detail),
-            uncertain: likely_uipi,
+            reason,
+            detail: Some(format!(
+                "{} verify={} pasteFocus={}",
+                detail,
+                effect.map_or("skipped", PasteEffect::as_str),
+                paste_focus
+            )),
+            uncertain: likely_uipi || no_effect,
         };
     }
 
@@ -805,6 +860,68 @@ unsafe fn do_inject(target: HWND, focus: HWND, text: &str, restore_clipboard: bo
         detail: Some(format!("{} inputGuards={}", detail, guards)),
         uncertain: false,
     }
+}
+
+// ─── 模拟粘贴之后的核实 ───
+
+/// 最多等多久。Chrome、Electron 粘贴后通常一两帧内就能从 UIA 读到新文字；
+/// 等不到才会用满，这时本来就要弹卡片，多等的这一会儿不影响成功的那些次。
+#[cfg_attr(not(windows), allow(dead_code))]
+const PASTE_VERIFY_DEADLINE_MS: u64 = 800;
+#[cfg_attr(not(windows), allow(dead_code))]
+const PASTE_VERIFY_INTERVAL_MS: u64 = 40;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
+enum PasteEffect {
+    Changed,
+    /// 前后都读得到，文字一点没变
+    Unchanged,
+    /// 粘贴后一次都没读到（焦点没了、控件不响应），说明不了什么
+    Unreadable,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+impl PasteEffect {
+    /// 写进日志的稳定标识
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Changed => "changed",
+            Self::Unchanged => "unchanged",
+            Self::Unreadable => "unreadable",
+        }
+    }
+}
+
+/// 反复读到变了为止，或到时间。返回 (结论, 最后一次读到的指纹, 读了几次, 等了多少毫秒)。
+///
+/// 焦点换了个控件也算「变了」：比如搜索框粘贴后弹出下拉列表、焦点进了列表。
+/// 宁可这时报成功（和原来一样），也不要在粘上了的情况下多弹一张卡片。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn wait_for_text_change(
+    before: context::FocusTextFingerprint,
+    deadline: std::time::Duration,
+    interval: std::time::Duration,
+    mut read: impl FnMut() -> Option<context::FocusTextFingerprint>,
+) -> (PasteEffect, Option<context::FocusTextFingerprint>, u32, u128) {
+    let started = std::time::Instant::now();
+    let mut last = None;
+    let mut polls = 0u32;
+    loop {
+        std::thread::sleep(interval);
+        polls += 1;
+        if let Some(now) = read() {
+            if now != before {
+                return (PasteEffect::Changed, Some(now), polls, started.elapsed().as_millis());
+            }
+            last = Some(now);
+        }
+        if started.elapsed() >= deadline {
+            break;
+        }
+    }
+    let effect = if last.is_some() { PasteEffect::Unchanged } else { PasteEffect::Unreadable };
+    (effect, last, polls, started.elapsed().as_millis())
 }
 
 // ─── Verified WM_PASTE ───
@@ -1786,6 +1903,40 @@ mod tests {
         assert!(!selection_len_matches(Some((5, 5)), 100, 3));
         assert!(!selection_len_matches(Some((2, 4)), 100, 3));
         assert!(!selection_len_matches(None, 100, 3));
+    }
+
+    fn fp(value: &str) -> crate::context::FocusTextFingerprint {
+        crate::context::fingerprint_of(Some(value), None).unwrap()
+    }
+
+    /// 模拟粘贴后的核实：读到变化就立刻返回，不用等满。
+    #[test]
+    fn paste_verify_returns_as_soon_as_text_changes() {
+        use super::{wait_for_text_change, PasteEffect};
+        let before = fp("");
+        let mut reads = vec![Some(fp("")), None, Some(fp("hello"))].into_iter();
+        let (effect, after, polls, _) = wait_for_text_change(
+            before,
+            std::time::Duration::from_secs(5),
+            std::time::Duration::ZERO,
+            || reads.next().flatten(),
+        );
+        assert_eq!(effect, PasteEffect::Changed);
+        assert_eq!(after, Some(fp("hello")));
+        assert_eq!(polls, 3);
+    }
+
+    /// 前后都读到、内容一样才算没粘上；一次都没读到不下结论（否则终端这类读不到的程序每次都弹卡片）。
+    #[test]
+    fn paste_verify_distinguishes_unchanged_from_unreadable() {
+        use super::{wait_for_text_change, PasteEffect};
+        let deadline = std::time::Duration::from_millis(20);
+        let step = std::time::Duration::from_millis(1);
+        let (effect, _, _, _) = wait_for_text_change(fp("abc"), deadline, step, || Some(fp("abc")));
+        assert_eq!(effect, PasteEffect::Unchanged);
+        let (effect, after, _, _) = wait_for_text_change(fp("abc"), deadline, step, || None);
+        assert_eq!(effect, PasteEffect::Unreadable);
+        assert_eq!(after, None);
     }
 
     #[test]

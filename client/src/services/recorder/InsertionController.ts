@@ -149,13 +149,16 @@ export class InsertionController {
     if (!opts.isCurrent()) return STALE
     const pasteExecMs = Date.now() - pasteStartedAt
 
-    // 目标以管理员运行、SayIt 没有：按键多半被 Windows 静默丢了（pitfalls 28）。
-    // 排在 insertAnyway 前面：这种情况加进「直接写入」名单也没用，卡片要说的是权限。
+    // Rust 侧拿不准有没有插进去：目标以管理员运行、SayIt 没有，按键多半被 Windows 静默丢了
+    // （pitfalls 28）；或者粘贴前后读到的输入框文字一点没变（reason=no_visible_change）。
+    // 排在 insertAnyway 前面：这种情况加进「直接写入」名单也没用。
     if (result.ok && result.uncertain) {
       addRuntimeEvent('warn', 'recorder', 'External text insertion unconfirmed; showing fallback card', {
         strategy: result.strategy,
         reason: result.reason,
         gate: probe.gate,
+        // 和 detail 里的 pasteFocus（粘贴那一刻的焦点）对不上，就是录音期间焦点换了地方
+        startControlType: probe.controlType,
         detail: result.detail,
         pasteExecMs,
       })
@@ -192,6 +195,7 @@ export class InsertionController {
         // （UIPI 拦截是静默的），用户报「显示成功但没插进去」时，这一个字段就能
         // 说明当初是靠哪一层判据放行的，不必再让他复现一次。
         gate: probe.gate,
+        startControlType: probe.controlType,
         detail: result.detail,
         attempts: result.attempts,
         finalToPasteDoneMs: opts.finalReceivedAt > 0 ? Date.now() - opts.finalReceivedAt : undefined,

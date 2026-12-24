@@ -753,6 +753,142 @@ fn tail_chars(value: &str, limit: usize) -> String {
     value.chars().skip(count.saturating_sub(limit)).collect()
 }
 
+/// 焦点控件里文字的指纹，用来判断模拟 Ctrl+V 之后文字变没变。
+///
+/// 只存哈希和字数：正文只在这个进程的内存里停留一瞬，不进日志、不发出去。
+/// 所以它不受「上下文感知」开关管——那个开关管的是把正文交给 AI。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub struct FocusTextFingerprint {
+    hash: u64,
+    /// 参与计算的字数，只给日志用
+    pub chars: usize,
+}
+
+/// 两路都读不到就返回 None：调用方据此跳过核实，按原来的方式报成功。
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn fingerprint_of(value: Option<&str>, context: Option<&TextContext>) -> Option<FocusTextFingerprint> {
+    use std::hash::{Hash, Hasher};
+    if value.is_none() && context.is_none() {
+        return None;
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let mut chars = 0usize;
+    // 带上标记位，免得「只有 value」和「只有正文且内容相同」算出同一个值
+    value.is_some().hash(&mut hasher);
+    if let Some(value) = value {
+        value.hash(&mut hasher);
+        chars += value.chars().count();
+    }
+    context.is_some().hash(&mut hasher);
+    if let Some(ctx) = context {
+        for part in [&ctx.text_before, &ctx.selected_text, &ctx.text_after] {
+            part.hash(&mut hasher);
+            chars += part.chars().count();
+        }
+    }
+    Some(FocusTextFingerprint { hash: hasher.finish(), chars })
+}
+
+/// 插字核实用的 UIA 读取器：一次插字里先读一次、粘贴后再读几次，共用一个 UIA 对象。
+///
+/// 为什么需要：模拟 Ctrl+V 只是把按键塞进队列，SendInput 返回 4 说明不了文字进去了没有
+/// （pitfalls 28）。2026-12-24 在 Chrome 的 Gemini 侧栏里，同一个输入框四次插字有一次
+/// 什么都没进去，日志照样是 `sent=4 err=0`、前端报成功、不弹卡片，用户只能去历史记录里找。
+/// 而那个输入框的文字 UIA 读得到，粘贴前后比一下就知道。
+#[cfg(windows)]
+pub struct FocusTextProbe {
+    /// Option 是为了在 Drop 里先释放它、再 CoUninitialize；反过来会在 COM 已卸载后 Release。
+    uia: Option<windows::Win32::UI::Accessibility::IUIAutomation>,
+    need_co_uninit: bool,
+}
+
+#[cfg(windows)]
+impl FocusTextProbe {
+    pub unsafe fn new() -> Option<Self> {
+        use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+        let need_co_uninit = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        match create_uia() {
+            Ok(uia) => Some(Self { uia: Some(uia), need_co_uninit }),
+            Err(_) => {
+                if need_co_uninit {
+                    CoUninitialize();
+                }
+                None
+            }
+        }
+    }
+
+    /// 读焦点控件的 value 与光标附近的文字（和上下文感知是同一套读法）。
+    /// 密码框、或判断不了是不是密码框时一律不读。
+    pub unsafe fn fingerprint(&self) -> Option<FocusTextFingerprint> {
+        use windows::Win32::UI::Accessibility::{
+            IUIAutomationValuePattern, UIA_IsPasswordPropertyId, UIA_ValuePatternId,
+        };
+        let uia = self.uia.as_ref()?;
+        let focused = uia.GetFocusedElement().ok()?;
+        let is_password = focused
+            .GetCurrentPropertyValue(UIA_IsPasswordPropertyId)
+            .ok()
+            .and_then(|v| bool::try_from(&v).ok());
+        if is_password != Some(false) {
+            return None;
+        }
+        let value = focused
+            .GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+            .ok()
+            .and_then(|pattern| pattern.CurrentValue().ok())
+            .map(|value| value.to_string());
+        let (context, _, _) = capture_uia_text_context(uia, &focused);
+        fingerprint_of(value.as_deref(), context.as_ref())
+    }
+
+    /// 此刻焦点在什么控件上，写成 `控件类型/类名`，只给日志用。
+    ///
+    /// 为什么要记：录音开始时记过一次焦点，但粘贴前那两三秒里用户可能点了别处。
+    /// 2026-12-24 Gemini 侧栏那次没插进去，就因为没记粘贴那一刻的焦点，分不清是焦点跑了
+    /// 还是 Chrome 没接住。不记名称：名称可能是聊天对象、文件名；类名只是控件或网页的样式类。
+    pub unsafe fn describe_focus(&self) -> String {
+        use windows::Win32::UI::Accessibility::{UIA_ClassNamePropertyId, UIA_ControlTypePropertyId};
+        let Some(focused) = self.uia.as_ref().and_then(|uia| uia.GetFocusedElement().ok()) else {
+            return "none".to_string();
+        };
+        let control_type = focused
+            .GetCurrentPropertyValue(UIA_ControlTypePropertyId)
+            .ok()
+            .and_then(|v| i32::try_from(&v).ok())
+            .map(uia_control_type_name)
+            .unwrap_or_else(|| "-".to_string());
+        let class_name = focused
+            .GetCurrentPropertyValue(UIA_ClassNamePropertyId)
+            .ok()
+            .and_then(|v| windows::core::BSTR::try_from(&v).ok())
+            .map(|v| v.to_string())
+            .unwrap_or_default();
+        format!("{}/{}", control_type, compact_class_name(&class_name))
+    }
+}
+
+/// 网页元素的类名是一串 CSS class，空格换成点、截到 48 个字，日志一行里放得下。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn compact_class_name(class_name: &str) -> String {
+    let joined = class_name.split_whitespace().collect::<Vec<_>>().join(".");
+    if joined.is_empty() {
+        return "-".to_string();
+    }
+    joined.chars().take(48).collect()
+}
+
+#[cfg(windows)]
+impl Drop for FocusTextProbe {
+    fn drop(&mut self) {
+        self.uia.take();
+        if self.need_co_uninit {
+            unsafe { windows::Win32::System::Com::CoUninitialize() };
+        }
+    }
+}
+
 /// Map UIA ControlType ID to a human-readable name.
 #[cfg(windows)]
 fn uia_control_type_name(id: i32) -> String {
@@ -920,6 +1056,31 @@ unsafe fn get_process_image_name(handle: windows::Win32::Foundation::HANDLE) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 插字核实靠指纹前后不同。光标前多了字、焦点换到另一类读法，都必须算不同；什么都读不到返回 None。
+    #[test]
+    fn focus_text_fingerprint_tracks_inserted_text() {
+        let ctx = |before: &str| TextContext {
+            source: "text_pattern".to_string(),
+            text_before: before.to_string(),
+            text_after: "尾巴".to_string(),
+            ..Default::default()
+        };
+        let empty = fingerprint_of(Some(""), Some(&ctx("问："))).unwrap();
+        let pasted = fingerprint_of(Some(""), Some(&ctx("问：你好"))).unwrap();
+        assert_ne!(empty, pasted);
+        assert_eq!(empty, fingerprint_of(Some(""), Some(&ctx("问："))).unwrap());
+        assert_eq!(pasted.chars, 6);
+        assert_ne!(fingerprint_of(Some("ab"), None), fingerprint_of(None, Some(&ctx("ab"))));
+        assert_eq!(fingerprint_of(None, None), None);
+    }
+
+    #[test]
+    fn class_name_is_compacted_for_the_log() {
+        assert_eq!(compact_class_name("textarea new-input-ui  placeholder"), "textarea.new-input-ui.placeholder");
+        assert_eq!(compact_class_name("  "), "-");
+        assert_eq!(compact_class_name(&"a".repeat(100)).len(), 48);
+    }
 
     /// 超时设不上时程序照样能用、也不报错，只有前台程序卡死那天才会发现，所以在这里钉住。
     #[cfg(windows)]
