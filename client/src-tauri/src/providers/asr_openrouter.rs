@@ -1,26 +1,29 @@
 // OpenRouter 转写 — 一把 key 通往多家 STT 模型
 //
 // 走 OpenRouter 自己的 `POST /api/v1/audio/transcriptions`：**JSON body + base64 音频**
-// （`input_audio: { data, format }`），不是 multipart。
+// （`input_audio: { data, format }`）。它也接受 OpenAI 风格的 multipart，两种形态参数一样，
+// 留在 JSON 是因为这份实现和它的测试都是按 JSON 写的，换形态没有收益。
 //
-// ⚠️ 别改成复用 asr_groq.rs。OpenRouter 确实**也**接受 OpenAI 风格的 multipart
-// （官方说把 base_url 指过来就能用 OpenAI SDK），但那条路上 `prompt` 字段是
-// **「接受后忽略」**的 —— 而 asr_groq.rs 全靠那个 prompt 给中文短句加标点
-// （见它的 PUNCTUATION_PROMPT，缺了它中文转写一个标点都没有）。
-// 复用等于悄悄丢掉标点，所以这里独立一份，走原生 JSON 形态。
+// ── prompt 与标点（2026-12-24 按官方文档重新核对，issue #120）──
+// 早先这里写着「两种形态都没有 prompt 通道」，那是错的或者已经过时：现在的文档里
+// JSON 和 multipart 都有 `prompt`，写明 OpenAI、Azure OpenAI、Groq、Together、Alibaba、
+// AssemblyAI 会用，其他上游忽略。另有 `keyterms`，但所选模型不支持时**直接 400**。
 //
-// ── 关于标点这件事（这是选模型的关键，不是小事）──
-// OpenRouter 的两种形态都没有 prompt 通道（JSON 的参数表里也没有），所以
-// **Whisper 系模型在这里没法做标点引导**。默认模型因此选 `openai/gpt-transcribe`：
-// 新一代 token 计费的模型自带标点，不依赖「拿带标点的句子做示范」那套。
-// 用户要选 whisper-1 / whisper-large-v3 也可以，只是中文短句可能没有句尾标点。
-// 半角转全角在前端 textPostProcess.ts 的 normalizeChinesePunctuation 里做，
-// 那解决的是宽度不是有无。
+// 所以 prompt 只给 `openai/whisper*` 发（PUNCTUATION_PROMPT，与 asr_groq.rs 同一段）：
+// Whisper 靠「拿带标点的句子做示范」才出标点，别家的模型自带标点用不着它。
+// 不给别家发的另一个原因：Alibaba 也会用 prompt，而千问那条线把上下文回显进结果的
+// 毛病我们在直连时见过（asr_qwen.rs 的 strip_hotword_echo），经 OpenRouter 没验过。
+// 热词暂不发：prompt 给了标点；keyterms 对不支持的模型是 400，得先按模型区分。
+// 半角转全角在前端 textPostProcess.ts 的 normalizeChinesePunctuation 里做。
+//
+// ── 接口地址 ──
+// 设置里填了地址（extra.baseUrl）就用它，规则同 asr_groq.rs::join_transcriptions_url；
+// 前端只在模型标了 supportsCustomUrl 时才会发下来（asrEndpointUrl）。
 //
 // ── 模型 slug 必须带厂商前缀 ──
 // `openai/whisper-1` 而不是 `whisper-1`。写错会得到一个 404 "model not found"。
-// 可用清单在前端目录里（asrProviderCatalog.ts 的 openrouter_transcribe.models），
-// 想拿到当前完整清单跑
+// 推荐清单在前端目录里（asrProviderCatalog.ts 的 OPENROUTER_SLUGS），用户也可以自填，
+// 所以这里不校验模型名。想拿到当前完整清单跑
 // `python dev-scripts/probe_new_asr_providers.py --target openrouter --list-models`
 // （它打的是 /api/v1/models?output_modalities=transcription）。
 //
@@ -99,10 +102,31 @@ fn resolve_language(config: &AsrProviderConfig) -> Option<String> {
     }
 }
 
+/// 本次要打的地址：设置里填了就用填的，否则官方地址。
+fn resolve_url(config: &AsrProviderConfig) -> String {
+    let supplied = config
+        .extra
+        .get("baseUrl")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("");
+    if supplied.is_empty() {
+        API_URL.to_string()
+    } else {
+        super::asr_groq::join_transcriptions_url(supplied)
+    }
+}
+
+/// 要不要带标点示范：只有 Whisper 系需要，理由见文件头「prompt 与标点」。
+fn wants_punctuation_prompt(model: &str) -> bool {
+    model.to_ascii_lowercase().starts_with("openai/whisper")
+}
+
 fn build_body(
     model: &str,
-    wav_b64: String,
+    wav_b64: &str,
     language: Option<&str>,
+    with_prompt: bool,
 ) -> serde_json::Value {
     let mut body = serde_json::json!({
         "model": model,
@@ -116,6 +140,9 @@ fn build_body(
     });
     if let Some(lang) = language {
         body["language"] = serde_json::json!(lang);
+    }
+    if with_prompt {
+        body["prompt"] = serde_json::json!(super::asr_groq::PUNCTUATION_PROMPT);
     }
     body
 }
@@ -165,21 +192,79 @@ fn generation_id(headers: &reqwest::header::HeaderMap) -> String {
         .to_string()
 }
 
+/// 一次请求读完之后的全部信息。识别和测试连接都要先读完 body 才能判断要不要重试。
+struct Reply {
+    status: reqwest::StatusCode,
+    summary: String,
+    gen_id: String,
+    body: String,
+}
+
+/// 发一次请求并读完响应。失败返回（日志步骤名, 说明）。
+async fn post_once(
+    url: &str,
+    api_key: &str,
+    body: &serde_json::Value,
+    timeout_secs: u64,
+) -> Result<Reply, (&'static str, String)> {
+    let resp = super::http_client::shared()
+        .post(url)
+        .header("Authorization", format!("Bearer {}", api_key.trim()))
+        .header("HTTP-Referer", REFERER)
+        .header("X-Title", TITLE)
+        .json(body)
+        .timeout(std::time::Duration::from_secs(timeout_secs))
+        .send()
+        .await
+        .map_err(|e| ("http_send", format!("Request failed: {}", e)))?;
+    let status = resp.status();
+    let summary = diag::http_summary(status, resp.headers());
+    let gen_id = generation_id(resp.headers());
+    let body = resp
+        .text()
+        .await
+        .map_err(|e| ("read_body", format!("Failed to read response: {}", e)))?;
+    Ok(Reply { status, summary, gen_id, body })
+}
+
+/// 发请求；带了 prompt 而上游明确抱怨 prompt 时，去掉它再发一次。
+///
+/// 文档说不支持的上游会忽略 prompt，但 OpenRouter 背后接的上游一直在变，
+/// 万一哪家改成拒绝，结果是那个模型每次都失败。只在响应体确实在说 prompt 时才重试，
+/// 判据与 asr_groq.rs 同一个函数，理由见它的注释。
+async fn post_transcription(
+    url: &str,
+    api_key: &str,
+    model: &str,
+    wav_b64: &str,
+    language: Option<&str>,
+    timeout_secs: u64,
+) -> Result<Reply, (&'static str, String)> {
+    let with_prompt = wants_punctuation_prompt(model);
+    let first = post_once(url, api_key, &build_body(model, wav_b64, language, with_prompt), timeout_secs).await?;
+    if with_prompt
+        && first.status == reqwest::StatusCode::BAD_REQUEST
+        && super::asr_groq::complains_about_prompt(&first.body)
+    {
+        diag::log(SCOPE, "prompt_rejected", &format!("model={} retrying once without prompt", model));
+        return post_once(url, api_key, &build_body(model, wav_b64, language, false), timeout_secs).await;
+    }
+    Ok(first)
+}
+
 pub async fn transcribe(
     audio_pcm_b64: &str,
     sample_rate: u32,
     config: &AsrProviderConfig,
     hotwords: &[String],
 ) -> Result<AsrResult, String> {
-    // OpenRouter 这条路没有任何地方能放热词：原生 JSON 的参数表里没有 prompt，
-    // 它也接受的那套 multipart 里 prompt 是「收下后忽略」（见文件头）。
-    // 所以 capabilities.rs 把它记作 ProtocolHasNoSlot —— 和「我们没接」是两件事。
-    // 留痕理由同 asr_groq.rs。
+    // 协议有位置（prompt / keyterms），但这份实现还没把热词放进去，理由见文件头。
+    // 所以 capabilities.rs 记作 NotWiredUp。留痕理由同 asr_groq.rs。
     if !hotwords.is_empty() {
         diag::log(
             SCOPE,
             "hotwords_ignored",
-            &format!("count={} reason=protocol_has_no_slot", hotwords.len()),
+            &format!("count={} reason=not_wired_up", hotwords.len()),
         );
     }
 
@@ -211,6 +296,7 @@ pub async fn transcribe(
     let audio_sec = pcm.len() as f64 / (sample_rate.max(1) as f64 * 2.0);
     let model = resolve_model(config);
     let language = resolve_language(config);
+    let url = resolve_url(config);
     let wav = pcm_to_wav(&pcm, sample_rate);
     let wav_b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &wav);
 
@@ -218,8 +304,10 @@ pub async fn transcribe(
         SCOPE,
         "start",
         &format!(
-            "model={} wav_bytes={} audio_sec={:.1} rate={} language={}",
+            "model={} url={} prompt={} wav_bytes={} audio_sec={:.1} rate={} language={}",
             model,
+            url,
+            wants_punctuation_prompt(&model),
             wav.len(),
             audio_sec,
             sample_rate,
@@ -227,47 +315,31 @@ pub async fn transcribe(
         ),
     );
 
-    let client = super::http_client::shared();
     let start = Instant::now();
-    let resp = client
-        .post(API_URL)
-        .header(
-            "Authorization",
-            format!("Bearer {}", config.api_key.trim()),
-        )
-        .header("HTTP-Referer", REFERER)
-        .header("X-Title", TITLE)
-        .json(&build_body(&model, wav_b64, language.as_deref()))
-        // 上游对每个请求有 60s 超时，我们留够余量再加上传时间
-        .timeout(std::time::Duration::from_secs(120))
-        .send()
+    // 上游对每个请求有 60s 超时，我们留够余量再加上传时间
+    let reply = post_transcription(&url, &config.api_key, &model, &wav_b64, language.as_deref(), 120)
         .await
-        .map_err(|e| diag::fail(SCOPE, "http_send", format!("Request failed: {}", e)))?;
+        .map_err(|(step, msg)| diag::fail(SCOPE, step, msg))?;
 
     let elapsed_ms = start.elapsed().as_millis() as u64;
-    let http_summary = diag::http_summary(resp.status(), resp.headers());
-    let gen_id = generation_id(resp.headers());
+    let http_summary = reply.summary;
+    let gen_id = reply.gen_id;
 
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let body = resp.text().await.unwrap_or_default();
+    if !reply.status.is_success() {
         return Err(diag::fail(
             SCOPE,
             "http_status",
             format!(
                 "OpenRouter transcription error {} [{}] gen={}: {}",
-                status,
+                reply.status,
                 http_summary,
                 gen_id,
-                diag::truncate(&body, 300)
+                diag::truncate(&reply.body, 300)
             ),
         ));
     }
 
-    let body_text = resp
-        .text()
-        .await
-        .map_err(|e| diag::fail(SCOPE, "read_body", format!("Failed to read response: {}", e)))?;
+    let body_text = reply.body;
     let data: serde_json::Value = serde_json::from_str(&body_text).map_err(|e| {
         diag::fail(
             SCOPE,
@@ -318,54 +390,38 @@ pub async fn test_connection(config: &AsrProviderConfig) -> TestResult {
     let wav = pcm_to_wav(&silence, 16000);
     let wav_b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &wav);
 
-    let client = super::http_client::shared();
+    // 和真实识别走同一个地址、同一套 prompt 规则，否则「测试通过」证明不了口述能用。
+    let url = resolve_url(config);
     let start = Instant::now();
-    let result = client
-        .post(API_URL)
-        .header(
-            "Authorization",
-            format!("Bearer {}", config.api_key.trim()),
-        )
-        .header("HTTP-Referer", REFERER)
-        .header("X-Title", TITLE)
-        .json(&build_body(&model, wav_b64, None))
-        .timeout(std::time::Duration::from_secs(30))
-        .send()
-        .await;
+    let result = post_transcription(&url, &config.api_key, &model, &wav_b64, None, 30).await;
 
     let elapsed_ms = start.elapsed().as_millis() as u64;
     match result {
-        Ok(resp) if resp.status().is_success() => TestResult {
+        Ok(reply) if reply.status.is_success() => TestResult {
             ok: true,
             message: format!("Connection successful ({}ms)", elapsed_ms),
             elapsed_ms,
             detail: format!("model: {}", model),
         },
-        Ok(resp) => {
-            let status = resp.status();
-            let summary = diag::http_summary(status, resp.headers());
-            let gen_id = generation_id(resp.headers());
-            let body = resp.text().await.unwrap_or_default();
-            TestResult {
-                ok: false,
-                message: diag::fail(
-                    SCOPE,
-                    "http_status",
-                    format!(
-                        "API error {} [{}] gen={}: {}",
-                        status,
-                        summary,
-                        gen_id,
-                        diag::truncate(&body, 150)
-                    ),
-                ),
-                elapsed_ms,
-                detail: String::new(),
-            }
-        }
-        Err(e) => TestResult {
+        Ok(reply) => TestResult {
             ok: false,
-            message: diag::fail(SCOPE, "http_send", format!("Connection failed: {}", e)),
+            message: diag::fail(
+                SCOPE,
+                "http_status",
+                format!(
+                    "API error {} [{}] gen={}: {}",
+                    reply.status,
+                    reply.summary,
+                    reply.gen_id,
+                    diag::truncate(&reply.body, 150)
+                ),
+            ),
+            elapsed_ms,
+            detail: String::new(),
+        },
+        Err((step, msg)) => TestResult {
+            ok: false,
+            message: diag::fail(SCOPE, step, format!("Connection failed: {}", msg)),
             elapsed_ms,
             detail: String::new(),
         },
@@ -408,7 +464,7 @@ mod tests {
     /// 不是 OpenAI 那种 multipart 的 file 字段。
     #[test]
     fn body_matches_the_documented_shape() {
-        let body = build_body(DEFAULT_MODEL, "QUJD".to_string(), None);
+        let body = build_body(DEFAULT_MODEL, "QUJD", None, false);
         assert_eq!(body["model"], DEFAULT_MODEL);
         assert_eq!(body["input_audio"]["data"], "QUJD");
         assert_eq!(body["input_audio"]["format"], "wav");
@@ -417,6 +473,35 @@ mod tests {
         assert_eq!(body["response_format"], "json");
         // auto 时绝不能出现 language 字段
         assert!(body.get("language").is_none());
+        assert!(body.get("prompt").is_none());
+    }
+
+    /// 只有 Whisper 系带标点示范；默认模型和别家都不带（理由见文件头）。
+    #[test]
+    fn punctuation_prompt_goes_to_whisper_models_only() {
+        assert!(wants_punctuation_prompt("openai/whisper-1"));
+        assert!(wants_punctuation_prompt("openai/whisper-large-v3-turbo"));
+        assert!(!wants_punctuation_prompt(DEFAULT_MODEL));
+        assert!(!wants_punctuation_prompt("qwen/qwen-audio-3.1-asr-flash"));
+        assert!(!wants_punctuation_prompt("moondream/parakeet-ultra"));
+
+        let body = build_body("openai/whisper-1", "x", None, true);
+        assert_eq!(body["prompt"], super::super::asr_groq::PUNCTUATION_PROMPT);
+    }
+
+    /// issue #120：设置里填的地址以前不生效，一律打官方地址。
+    #[test]
+    fn custom_base_url_is_used_when_supplied() {
+        assert_eq!(resolve_url(&config(serde_json::json!({}))), API_URL);
+        assert_eq!(resolve_url(&config(serde_json::json!({ "baseUrl": "   " }))), API_URL);
+        assert_eq!(
+            resolve_url(&config(serde_json::json!({ "baseUrl": "https://relay.example/api/v1/" }))),
+            "https://relay.example/api/v1/audio/transcriptions"
+        );
+        assert_eq!(
+            resolve_url(&config(serde_json::json!({ "baseUrl": "https://relay.example/api/v1/audio/transcriptions" }))),
+            "https://relay.example/api/v1/audio/transcriptions"
+        );
     }
 
     #[test]
@@ -430,7 +515,7 @@ mod tests {
             resolve_language(&config(serde_json::json!({ "language": "zh" }))),
             Some("zh".to_string())
         );
-        let body = build_body(DEFAULT_MODEL, "x".to_string(), Some("ja"));
+        let body = build_body(DEFAULT_MODEL, "x", Some("ja"), false);
         assert_eq!(body["language"], "ja");
     }
 

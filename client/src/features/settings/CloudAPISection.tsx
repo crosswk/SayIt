@@ -38,6 +38,7 @@ import {
   findAsrProvider,
   gradeAsrLatency,
   groupAsrModelsByVendor,
+  isCustomAsrModel,
   ASR_COMPAT_PROTOCOLS,
   asrCardTitle,
   asrEndpointHost,
@@ -92,6 +93,8 @@ const OMNI_PROMPT_PRESETS = [
 ] as const satisfies readonly { value: string; labelKey: TranslationKey }[]
 
 const inputClass = fieldClass()
+/** 模型下拉里「自定义模型」那一项的值。模型 id 都带 `/` 或是字母数字，撞不上它。 */
+const CUSTOM_MODEL_VALUE = '__custom_model__'
 const linkClass = 'inline-flex items-center gap-1 text-xs text-primary underline underline-offset-2 decoration-primary/40 transition-colors hover:decoration-primary'
 const cardIconButtonClass = iconButtonClass('xs', 'pointer-events-auto')
 const helpIconClass = 'h-3.5 w-3.5 shrink-0 cursor-help text-faint transition-colors hover:text-muted-foreground'
@@ -215,6 +218,9 @@ export default function CloudAPISection() {
   const [draftIsNew, setDraftIsNew] = useState(false)
   const [draftBaseline, setDraftBaseline] = useState('')
   const [saving, setSaving] = useState(false)
+  // 用户在模型下拉里点了「自定义模型」。单靠「模型名不在清单里」判断不够：
+  // 刚点开时输入框里还是原来那个清单内的名字，那一刻也得显示输入框。
+  const [customModelOpen, setCustomModelOpen] = useState(false)
 
   const busy = testingId !== '' || saving || batch !== null
   /** 这张卡正在测吗 —— 单张测试和并发批量测试都要算上 */
@@ -404,6 +410,7 @@ export default function CloudAPISection() {
 
   function openEditor(profile: AsrProfile, isNew: boolean) {
     setDraft(profile)
+    setCustomModelOpen(false)
     setDraftIsNew(isNew)
     setDraftBaseline(JSON.stringify(profile))
     setNotice(null)
@@ -446,6 +453,7 @@ export default function CloudAPISection() {
     // 换卡就回到新卡的默认模型。**显式写入而不是留空** —— 空串会被 parseAsrProfiles
     // 当成存量数据走迁移（见那边的判据说明）。
     const nextModel = asrModelsOf(findAsrProvider(providerId)!)[0].id
+    setCustomModelOpen(false)
     if (nextPlatform === prevPlatform) {
       patchDraft({ provider: providerId, model: nextModel })
       return
@@ -699,6 +707,8 @@ export default function CloudAPISection() {
     const draftModelGroups = groupAsrModelsByVendor(draftModels)
     // 业务空间 ID、System Prompt 这些都是**模型级**条件，要按选中的那个模型算
     const draftModelOption = resolveAsrModelOption(draft)
+    const draftCustomModel = draftEntry?.allowsCustomModel === true
+      && (customModelOpen || isCustomAsrModel(draftEntry, draft.model))
     const keyLabel = draftIsDoubao ? doubaoKeyLabel(draft.console) : 'API Key'
     return (
       <Modal
@@ -824,24 +834,52 @@ export default function CloudAPISection() {
               <label id="asr-model-label" className="mb-1.5 block text-sm text-muted-foreground">{t('asr.model')}</label>
               <Select
                 labelledBy="asr-model-label"
-                value={resolveAsrModel(draft)}
-                onChange={(model) => patchDraft({ model })}
-                options={(draftModelGroups
-                  ? draftModelGroups.flatMap(([vendor, models]) => models.map((option) => ({ option, group: vendor as string | undefined })))
-                  : draftModels.map((option) => ({ option, group: undefined as string | undefined }))
-                ).map(({ option, group }) => ({
-                  value: option.id,
-                  label: option.id === draftModels[0].id ? t('asr.modelDefaultOption', { model: option.id }) : option.id,
-                  group,
-                }))}
+                value={draftCustomModel ? CUSTOM_MODEL_VALUE : resolveAsrModel(draft)}
+                onChange={(model) => {
+                  // 选「自定义」时保留当前模型名当起点：用户能看到 slug 长什么样，改一段就行
+                  if (model === CUSTOM_MODEL_VALUE) { setCustomModelOpen(true); return }
+                  setCustomModelOpen(false)
+                  patchDraft({ model })
+                }}
+                options={[
+                  ...(draftModelGroups
+                    ? draftModelGroups.flatMap(([vendor, models]) => models.map((option) => ({ option, group: vendor as string | undefined })))
+                    : draftModels.map((option) => ({ option, group: undefined as string | undefined }))
+                  ).map(({ option, group }) => ({
+                    value: option.id,
+                    label: option.id === draftModels[0].id ? t('asr.modelDefaultOption', { model: option.id }) : option.id,
+                    group,
+                  })),
+                  // 放在最后、单独一组：不给组名的话，下拉会把它画在最后一家厂商的组里
+                  ...(draftEntry?.allowsCustomModel
+                    ? [{ value: CUSTOM_MODEL_VALUE, label: t('asr.modelCustomOption'), group: draftModelGroups ? t('asr.modelCustomGroup') : undefined }]
+                    : []),
+                ]}
               />
               {/* 选中模型自己的一句定位优先 —— 真正要帮用户做的决定是「在这一家里面
                   选哪个」，而那五个千问模型的差别比千问和豆包的差别还大。
                   模型没写 blurb 时退回讲整张卡的那句话。 */}
-              <p className="mt-1 text-xs text-muted-foreground">
-                {draftModelOption?.blurb
-                  ?? (draftModelGroups ? t('asr.modelHintRouted') : t('asr.modelHint'))}
-              </p>
+              {!draftCustomModel && (
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {draftModelOption?.blurb
+                    ?? (draftModelGroups ? t('asr.modelHintRouted') : t('asr.modelHint'))}
+                </p>
+              )}
+              {draftCustomModel && (
+                <div className="mt-2">
+                  <label htmlFor="asr-model-custom" className="sr-only">{t('asr.modelCustomLabel')}</label>
+                  <input
+                    id="asr-model-custom"
+                    value={draft.model}
+                    onChange={(e) => patchDraft({ model: e.target.value })}
+                    onKeyDown={(e) => { if (e.key === 'Enter') void handleSaveDraft() }}
+                    placeholder="elevenlabs/scribe-v3"
+                    spellCheck={false}
+                    className={inputClass}
+                  />
+                  <p className="mt-1 text-xs text-muted-foreground">{t('asr.modelCustomHint')}</p>
+                </div>
+              )}
             </div>
           )}
 

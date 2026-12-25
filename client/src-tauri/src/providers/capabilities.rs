@@ -215,11 +215,11 @@ fn buffered_delivery(provider: &str, extra: &Value) -> HotwordDelivery {
         // openai_live_transcribe 关掉实时字幕时走 asr_groq 的文件端点（模型换成
         // gpt-transcribe，见 asr_groq.rs 的 OPENAI_FILE_FALLBACK），所以和上面同档。
         "openai_live_transcribe" => HotwordDelivery::NotWiredUp,
-        // asr_openrouter：文件头写明它的两种形态都没有 prompt 通道
-        //（multipart 那条「接受后忽略」，原生 JSON 的参数表里也没有）。
-        // 依据是官方文档 + `build_body` 里确实没有可用字段；**这家整体没有真接口验证过**
+        // asr_openrouter：协议有 `prompt` 和 `keyterms`（2026-12-24 按官方文档核对，
+        // 早先记成「没有通道」是错的），但这份实现还没把热词放进去：prompt 只给
+        // Whisper 带标点示范，keyterms 对不支持的模型直接 400。**这家整体没有真接口验证过**
         // （见 asr_openrouter.rs 文件头「未经真实接口验证」，我们没有 OpenRouter key）。
-        "openrouter_transcribe" => HotwordDelivery::ProtocolHasNoSlot,
+        "openrouter_transcribe" => HotwordDelivery::NotWiredUp,
         // asr_xai::transcribe → 重复的 `keyterm` 表单字段（专门的热词偏置字段）。
         // 和 openrouter 一样**没有真接口验证过**（没有 xAI key）。
         "xai_stt" => HotwordDelivery::Vocabulary,
@@ -447,10 +447,10 @@ mod tests {
     /// 「协议没位置」和「我们没接」不能混：前者回答"将来能不能接"是不能，后者是能。
     #[test]
     fn a_missing_protocol_slot_is_distinct_from_an_unwired_one() {
-        // OpenRouter 两种形态都没有 prompt 通道
+        // OpenRouter 有 prompt / keyterms，只是还没接
         assert_eq!(
             cap("openrouter_transcribe").buffered,
-            HotwordDelivery::ProtocolHasNoSlot,
+            HotwordDelivery::NotWiredUp,
         );
         // DeepSeek 的 ASR 接口只有一个 file 字段
         assert_eq!(

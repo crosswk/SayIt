@@ -181,18 +181,32 @@ export interface AsrProviderEntry {
    * 理由见那边的注释。
    */
   customEndpoint?: boolean
+  /**
+   * 下拉之外还允许自填模型名（下拉末尾多一项「自定义模型」）。
+   *
+   * 只给 OpenRouter：一个端点通往几十个模型，上新比我们发版勤（issue #120）。
+   * 自填的值原样保存、原样发送，不回落到默认 —— 规则与 customEndpoint 那张卡一样，
+   * 见 migrateLegacyProvider 和 resolveAsrModelOption。
+   */
+  allowsCustomModel?: boolean
   /** 「接口地址」输入框的占位示例 */
   urlPlaceholder?: string
 }
 
 /**
- * OpenRouter 上的全部转写模型（拉取自 `/api/v1/models?output_modalities=transcription`，
- * 2026-09-16，共 21 个）。
+ * OpenRouter 上的转写模型（拉取自 `/api/v1/models?output_modalities=transcription`，
+ * 2026-12-24 返回 45 个，这里收 41 个：去掉带 `:batch` 的 4 个异步批处理档位，
+ * 我们的调用是同步的）。
+ *
+ * **这只是推荐清单，不是白名单**（issue #120）。OpenRouter 上新模型比我们发版勤，
+ * 所以这张卡允许自填模型名（`allowsCustomModel`），清单外的 slug 原样保存、原样发送。
+ * 从这里删掉的模型，有同族新版的要进 RETIRED_MODELS，否则存量配置会一直发一个
+ * 已下线的名字（自填放开之后，不认识的名字不再回落到默认）。
  *
  * **这些 slug 是从那个接口原样抄下来的，不是照模型页的展示名推的。**
  * 展示名和 slug 经常不是一回事（"Whisper Large V3 Turbo" 的 slug 是
- * `openai/whisper-large-v3-turbo`，但 "Grok STT 1.0" 是 `x-ai/grok-stt-1.0`、
- * "Qwen3 ASR Flash" 带日期后缀 `qwen/qwen3-asr-flash-2026-02-10`）。
+ * `openai/whisper-large-v3-turbo`，但 "SpaceXSI: Grok STT 2.0" 是 `x-ai/grok-stt-2.0`、
+ * "Voxtral Mini Transcribe 3.1" 是 `mistralai/voxtral-mini-transcribe-3-1`）。
  * 猜错的表现是 404 "model not found" —— 看着像模型下线了，其实是名字写错。
  * 那个接口**不需要密钥**，要更新清单直接跑：
  *   `python dev-scripts/probe_new_asr_providers.py --target openrouter --list-models`
@@ -201,42 +215,61 @@ export interface AsrProviderEntry {
  * 第一项是默认值（resolveAsrModel 在用户没选过时给它），所以第一项必须是
  * 「不知道选什么就用这个」那一个。往后依次是：中文口述、多语种、便宜、其余。
  *
- * ── 有一类要特别说明：Whisper 系在这里可能没有中文标点 ──
- * OpenRouter 的两种请求形态都没有 prompt 通道（它接受 prompt 字段但忽略），
- * 而 Whisper 全靠「拿带标点的句子做示范」才会输出标点。所以 whisper-* 这几个
- * 转写中文短句可能一个标点都没有，排在自带标点的那些后面。
- * 详见 providers/asr_openrouter.rs 的文件头。
+ * ── Whisper 系靠 prompt 才有中文标点 ──
+ * Whisper 全靠「拿带标点的句子做示范」才会输出标点。asr_openrouter.rs 只给
+ * `openai/whisper*` 带上那段示范（OpenRouter 文档写明 OpenAI、Groq 等上游会用
+ * prompt），别家的模型自带标点，不发。所以 whisper 系仍排在自带标点的那些后面。
  */
 const OPENROUTER_SLUGS = [
   // 默认：自带标点、准确率第一档
   'openai/gpt-transcribe',
-  // 中文口述优先：qwen 这几个覆盖 30 语言 + 22 种中文方言，而且便宜
-  'qwen/qwen3-asr-flash-2026-02-10',
+  // 中文口述优先：qwen 覆盖 30 语言 + 22 种中文方言，而且便宜；filetrans 是长录音用的异步档
+  'qwen/qwen-audio-3.1-asr-flash',
   'qwen/qwen3-asr-1.7b',
   'qwen/qwen3-asr-0.6b',
-  // 多语种最强的几个：mai-transcribe-2 是 FLEURS 榜首（60 语言），chirp-3 自带标点
+  'stepfun/stepaudio-3-asr-max',
+  'qwen/qwen-audio-3.1-asr-flash-filetrans',
+  // 多语种最强的几个：mai-transcribe 是 FLEURS 榜首那一系（60 语言）
+  'microsoft/mai-transcribe-2.5',
   'microsoft/mai-transcribe-2',
+  'google/gemini-3.5-transcribe',
   'google/chirp-3',
-  'microsoft/mai-transcribe-1.5',
+  'elevenlabs/scribe-v3',
+  'elevenlabs/scribe-v2',
   // OpenAI 其余几代（token 计费的两个更透明，whisper 系按时长）
   'openai/gpt-4o-transcribe',
   'openai/gpt-4o-mini-transcribe',
   'openai/whisper-large-v3-turbo',
   'openai/whisper-large-v3',
   'openai/whisper-1',
-  // 其余厂商
+  // 其余厂商，同一家新版在前
+  'assemblyai/universal-3-6-pro',
+  'assemblyai/universal-3-5-pro',
+  'cohere/transcribe-2',
+  'cohere/transcribe-2-nano',
   'deepgram/nova-3',
   'meta/muse-voice-transcribe-1.0',
-  'x-ai/grok-stt-1.0',
+  'x-ai/grok-stt-2.0',
+  'mistralai/voxtral-small-transcribe-3-1',
+  'mistralai/voxtral-mini-transcribe-3-1',
+  'mistralai/voxtral-small-transcribe-3-0',
+  'mistralai/voxtral-mini-transcribe-3-0',
   'mistralai/voxtral-mini-transcribe',
   'mistralai/voxtral-small-24b-2507-stt',
   'mistralai/voxtral-mini-3b-2507',
-  'nvidia/parakeet-tdt-0.6b-v3',
+  'nvidia/nemotron-3.5-transcribe',
   'nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b',
+  'nvidia/parakeet-tdt-0.6b-v3',
+  'moondream/parakeet-ultra',
+  'fish-audio/transcribe-2-pro:free',
+  'fish-audio/transcribe-1-pro',
   'fish-audio/transcribe-1',
+  'inworld/inworld-stt-1.5',
+  'microsoft/azure-llm-speech',
+  'elevenlabs/scribe-v2-medical',
 ]
 
-/** 这 21 个都走同一份实现（asr_openrouter.rs），只换 model 字符串。 */
+/** 这些都走同一份实现（asr_openrouter.rs），只换 model 字符串。 */
 const OPENROUTER_MODELS: AsrModelOption[] = OPENROUTER_SLUGS.map((id) => ({
   id,
   provider: 'openrouter_transcribe',
@@ -515,6 +548,7 @@ export const ASR_PROVIDERS: AsrProviderEntry[] = [
     availability: 'global',
     get blurb() { return t('asrProvider.openrouterBlurb') },
     models: OPENROUTER_MODELS,
+    allowsCustomModel: true,
   },
   /**
    * xAI 的 `/v1/stt`（issue #99），实现在 providers/asr_xai.rs。
@@ -574,6 +608,20 @@ export const ASR_PROVIDERS: AsrProviderEntry[] = [
 /** 这张卡有哪些模型（第一个是默认）。 */
 export function asrModelsOf(entry: AsrProviderEntry): AsrModelOption[] {
   return entry.models
+}
+
+/** 这张卡认不认清单之外的模型名（协议卡，或允许自填模型的卡） */
+export function acceptsAnyModelName(entry: AsrProviderEntry): boolean {
+  return entry.customEndpoint === true || entry.allowsCustomModel === true
+}
+
+/**
+ * 编辑器里这份草稿是不是「自定义模型」状态：卡片允许自填，且模型名不在清单里。
+ * 空名不算 —— 空名会回落到默认模型，下拉显示默认那项。
+ */
+export function isCustomAsrModel(entry: AsrProviderEntry, model: string): boolean {
+  const picked = model.trim()
+  return entry.allowsCustomModel === true && picked !== '' && !asrModelsOf(entry).some((m) => m.id === picked)
 }
 
 // 模型的显示名就是它的 id，所以这里没有 asrModelLabel / asrModelShortLabel ——
@@ -645,6 +693,10 @@ const RETIRED_MODELS: Record<string, string> = {
   // 2026-09-23：官网标「即将下线」，且实测实时端点已被缩容（超时 / 容量限流）。
   'qwen3-omni-flash': 'qwen3.5-omni-flash',
   'qwen-omni-turbo': 'qwen3.5-omni-flash',
+  // 2026-12-24：OpenRouter 的模型列表里已经没有这三个，换到同一家的新版（issue #120）。
+  'qwen/qwen3-asr-flash-2026-02-10': 'qwen/qwen-audio-3.1-asr-flash',
+  'microsoft/mai-transcribe-1.5': 'microsoft/mai-transcribe-2.5',
+  'x-ai/grok-stt-1.0': 'x-ai/grok-stt-2.0',
 }
 
 /**
@@ -684,9 +736,9 @@ function migrateLegacyProvider(
   const direct = findAsrProvider(provider)
   // 自定义端点的卡（OpenAI 兼容服务）模型名是用户自己敲的，清单里只有一个示例值。
   // 不认这一条的话，每次读配置都会把用户填的 qwen3-asr 改回 whisper-1（issue #101），
-  // 口径与 resolveAsrModelOption 对自定义端点的豁免一致。
+  // 口径与 resolveAsrModelOption 对自定义端点的豁免一致。允许自填模型的卡同理（issue #120）。
   const belongsTo = (entry: AsrProviderEntry) =>
-    trimmed !== '' && (entry.customEndpoint === true || asrModelsOf(entry).some((m) => m.id === trimmed))
+    trimmed !== '' && (acceptsAnyModelName(entry) || asrModelsOf(entry).some((m) => m.id === trimmed))
 
   if (direct && belongsTo(direct)) return { provider, model: trimmed }
 
@@ -1012,10 +1064,11 @@ export function resolveAsrModelOption(profile: AsrProfile): AsrModelOption | und
   const picked = profile.model.trim()
   const found = models.find((m) => m.id === picked)
   if (found) return found
-  // 自定义端点的卡：模型名是用户敲的，对面挂什么模型我们无从校验，
+  // 自定义端点的卡、允许自填模型的卡：模型名是用户敲的，对面挂什么模型我们无从校验，
   // 不能回落到清单里那个默认值 —— 那等于把用户填的模型悄悄换掉。
-  // 只借用第一项的 provider（分发 key），模型名由 resolveAsrApiModel 用档案里的原值。
-  if (entry.customEndpoint && picked) return { ...models[0], id: picked }
+  // 只借用第一项的 provider（分发 key）和协议属性，模型名由 resolveAsrApiModel 用档案里的原值。
+  // 前提是同一张卡的模型都走同一份实现，OpenRouter 那张卡正是如此。
+  if (acceptsAnyModelName(entry) && picked) return { ...models[0], id: picked }
   return models[0]
 }
 

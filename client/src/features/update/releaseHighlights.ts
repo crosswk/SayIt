@@ -24,20 +24,16 @@ export interface ReleaseHighlights {
 }
 
 export const RELEASE_HIGHLIGHTS: ReleaseHighlights = {
-  version: '0.2.9',
+  version: '0.3.0',
   // getter 防止模块加载时把语言冻结；About 已订阅 locale，重渲染后会重新读取。
   get items() {
     return [
-      t('release.0.2.9.1'),
-      t('release.0.2.9.2'),
-      t('release.0.2.9.3'),
-      t('release.0.2.9.4'),
-      t('release.0.2.9.5'),
-      t('release.0.2.9.6'),
-      t('release.0.2.9.7'),
-      t('release.0.2.9.8'),
-      t('release.0.2.9.9'),
-      t('release.0.2.9.10'),
+      t('release.0.3.0.1'),
+      t('release.0.3.0.2'),
+      t('release.0.3.0.3'),
+      t('release.0.3.0.4'),
+      t('release.0.3.0.5'),
+      t('release.0.3.0.6'),
     ]
   },
 }

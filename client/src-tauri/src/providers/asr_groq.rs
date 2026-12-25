@@ -124,7 +124,7 @@ fn endpoint_for(provider: &str) -> &'static Endpoint {
 ///   · `http://.../v1/audio/transcriptions`  → 已经是完整地址，原样用
 /// 不做第四种猜测（比如自动补 `/v1`）：猜错会打到一个存在但语义不同的路径上，
 /// 那种失败比「404 地址不对」难查得多。
-fn join_transcriptions_url(base: &str) -> String {
+pub(super) fn join_transcriptions_url(base: &str) -> String {
     let trimmed = base.trim().trim_end_matches('/');
     if trimmed.ends_with("/audio/transcriptions") {
         trimmed.to_string()
@@ -196,7 +196,7 @@ fn resolve_model(config: &AsrProviderConfig, endpoint: &Endpoint) -> String {
 /// 半角转全角在前端 textPostProcess.ts 的 normalizeChinesePunctuation 里做。
 ///
 /// 另外验证过静音不会把这段文字当成转写结果吐回来（那会被直接插进用户的文档）。
-const PUNCTUATION_PROMPT: &str = "以下是中文转写，使用全角标点，例如逗号、句号和问号。The following is an English transcript with half-width punctuation, such as commas, periods, and question marks.";
+pub(super) const PUNCTUATION_PROMPT: &str = "以下是中文转写，使用全角标点，例如逗号、句号和问号。The following is an English transcript with half-width punctuation, such as commas, periods, and question marks.";
 
 /// 将 16kHz 单声道 16-bit PCM 封装为 WAV 容器。
 ///
@@ -298,7 +298,7 @@ fn extract_text_or_plain(body: &str) -> String {
 /// 只在这一个判据成立时才去掉 prompt 重试，不做「失败就重试」—— 密钥错、模型不存在
 /// 这类 400 一旦也触发重试，每次转写都要白发两遍（AI 润色那边的降级判定踩过同一个坑，
 /// 见 decisions.md「默认替所有 OpenAI 兼容端点关闭思考」）。
-fn complains_about_prompt(body: &str) -> bool {
+pub(super) fn complains_about_prompt(body: &str) -> bool {
     let lower = body.to_lowercase();
     lower.contains("prompt")
         && (lower.contains("unknown")

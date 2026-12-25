@@ -14,7 +14,7 @@ import {
   findAsrProvider,
   gradeAsrLatency,
   groupAsrModelsByVendor,
-
+  isCustomAsrModel,
   parseAsrProfiles,
   parseAsrProfilesDetailed,
   providersOfPlatform,
@@ -147,9 +147,43 @@ describe('ASR_PROVIDERS 结构性不变量', () => {
     }
     // 清单是从 /api/v1/models 原样抄的，抽查几个「展示名推不出来」的
     expect(slugs).toContain('openai/whisper-large-v3-turbo')
-    expect(slugs).toContain('qwen/qwen3-asr-flash-2026-02-10')
-    expect(slugs).toContain('x-ai/grok-stt-1.0')
+    expect(slugs).toContain('qwen/qwen-audio-3.1-asr-flash')
+    expect(slugs).toContain('x-ai/grok-stt-2.0')
     expect(slugs).toContain('meta/muse-voice-transcribe-1.0')
+    // :batch 是异步批处理档位，我们的调用是同步的
+    expect(slugs.filter((s) => s.endsWith(':batch'))).toEqual([])
+    expect(new Set(slugs).size).toBe(slugs.length)
+  })
+
+  /** issue #120：清单只是推荐，自填的 slug 原样保留、原样发送，不回落到默认 */
+  it('OpenRouter 自填的模型名不被换回默认', () => {
+    const [p] = parseAsrProfiles([
+      { id: 'a', provider: 'openrouter', model: 'someone/brand-new-stt', apiKey: 'k' },
+    ])
+    expect(p.model).toBe('someone/brand-new-stt')
+    expect(resolveAsrApiModel(p)).toBe('someone/brand-new-stt')
+    expect(resolveAsrRuntimeProvider(p)).toBe('openrouter_transcribe')
+    // 地址栏规则跟着清单第一项走：自填模型也能用中转地址
+    expect(resolveAsrModelOption(p)?.supportsCustomUrl).toBe(true)
+    expect(isCustomAsrModel(findAsrProvider('openrouter')!, 'someone/brand-new-stt')).toBe(true)
+    expect(isCustomAsrModel(findAsrProvider('openrouter')!, 'openai/whisper-1')).toBe(false)
+    expect(isCustomAsrModel(findAsrProvider('openrouter')!, '  ')).toBe(false)
+    // 别的内置卡照旧：不认识的名字回落默认
+    expect(isCustomAsrModel(findAsrProvider('groq')!, 'whatever')).toBe(false)
+  })
+
+  /** 下线的三个换到同一家的新版，而不是落到默认的 openai/gpt-transcribe */
+  it('OpenRouter 下线的模型换到同一家的新版', () => {
+    const out = parseAsrProfiles([
+      { id: 'a', provider: 'openrouter', model: 'qwen/qwen3-asr-flash-2026-02-10', apiKey: 'k' },
+      { id: 'b', provider: 'openrouter', model: 'microsoft/mai-transcribe-1.5', apiKey: 'k' },
+      { id: 'c', provider: 'openrouter_transcribe', model: 'x-ai/grok-stt-1.0', apiKey: 'k' },
+    ])
+    expect(out.map((p) => p.model)).toEqual([
+      'qwen/qwen-audio-3.1-asr-flash',
+      'microsoft/mai-transcribe-2.5',
+      'x-ai/grok-stt-2.0',
+    ])
   })
 
   it('用户反馈缺的两个模型都在清单里', () => {
@@ -625,12 +659,15 @@ describe('parseAsrProfiles 容错', () => {
     expect(out.map((p) => p.model)).toEqual(['qwen3-asr-flash'])
   })
 
-  /** 纯卡片 id（不在 LEGACY 表里）配认不出的模型名，才走「回落到卡片默认」 */
+  /**
+   * 纯卡片 id（不在 LEGACY 表里）配认不出的模型名，才走「回落到卡片默认」。
+   * 原来拿 OpenRouter 举例，它从 issue #120 起允许自填模型名，换成 Groq。
+   */
   it('不在迁移表里的卡片 id 才回落到卡片默认', () => {
     const out = parseAsrProfiles([
-      { id: 'a', provider: 'openrouter', model: 'nope/does-not-exist', apiKey: 'k' },
+      { id: 'a', provider: 'groq', model: 'whisper-does-not-exist', apiKey: 'k' },
     ])
-    expect(out.map((p) => p.model)).toEqual(['openai/gpt-transcribe'])
+    expect(out.map((p) => p.model)).toEqual(['whisper-large-v3-turbo'])
   })
 
   /** 真正认不出来的不进列表：provider 既不是卡片 id 也不在迁移表里 */
