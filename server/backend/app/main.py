@@ -17,13 +17,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from .asr import ASREngine
+from .asr import ASRBusyError, ASREngine
 from .asr_corrections import router as asr_corrections_router
 from .config import load_config
 from .db import Database
 from .guard import LLM_SKIPPED_QUOTA, Guard
 from .netutil import legacy_ip_key, request_ip_override, xff_of
-from .diagnostics import create_upload_token, router as diagnostics_router
+from .diagnostics import router as diagnostics_router
 from .llm import LLMEngine
 from .logging_setup import attach_database_log_handler, bind_log_context, configure_logging, reset_log_context
 from .ratelimit import RateLimitMiddleware
@@ -303,32 +303,54 @@ def _pick(payload: dict, *keys: str) -> object | None:
     return None
 
 
+# Client-supplied identity / context strings end up in the database and the logs: cap their
+# length and drop control characters here, at the boundary.
+_META_FIELD_MAX = 128
+_CONTEXT_FIELD_MAX = 512
+
+
+def _clean_field(value: object, limit: int) -> str:
+    if value is None or isinstance(value, (dict, list)):
+        return ""
+    return _CONTROL_CHARS_RE.sub("", str(value)).strip()[:limit]
+
+
 def _normalize_client_meta(payload: object) -> dict[str, str]:
     data = payload if isinstance(payload, dict) else {}
+
+    def _field(*keys: str) -> str:
+        return _clean_field(_pick(data, *keys), _META_FIELD_MAX)
+
     return {
-        "user_id": str(_pick(data, "user_id", "userId") or "").strip(),
-        "user_name": str(_pick(data, "user_name", "userName") or "").strip(),
-        "device_id": str(_pick(data, "device_id", "deviceId") or "").strip(),
-        "hostname": str(_pick(data, "hostname") or "").strip(),
-        "client_version": str(_pick(data, "client_version", "clientVersion") or "").strip(),
-        "platform": str(_pick(data, "platform") or "").strip(),
-        "local_ip": str(_pick(data, "local_ip", "localIp") or "").strip(),
-        "os_version": str(_pick(data, "os_version", "osVersion") or "").strip(),
-        "system_locale": str(_pick(data, "system_locale", "systemLocale") or "").strip(),
-        "cpu_cores": str(_pick(data, "cpu_cores", "cpuCores") or "").strip(),
-        "memory_mb": str(_pick(data, "memory_mb", "memoryMb") or "").strip(),
+        "user_id": _field("user_id", "userId"),
+        "user_name": _field("user_name", "userName"),
+        "device_id": _field("device_id", "deviceId"),
+        "hostname": _field("hostname"),
+        "client_version": _field("client_version", "clientVersion"),
+        "platform": _field("platform"),
+        "local_ip": _field("local_ip", "localIp"),
+        "os_version": _field("os_version", "osVersion"),
+        "system_locale": _field("system_locale", "systemLocale"),
+        "cpu_cores": _field("cpu_cores", "cpuCores"),
+        "memory_mb": _field("memory_mb", "memoryMb"),
     }
 
 
 def _normalize_app_context(payload: object) -> dict[str, str]:
     data = payload if isinstance(payload, dict) else {}
+
+    def _field(limit: int, *keys: str) -> str:
+        return _clean_field(_pick(data, *keys), limit)
+
+    # Window titles and executable paths are dropped here when collection is off, so that they
+    # reach neither the sessions table nor the event payloads.
     return {
-        "process_name": str(_pick(data, "process_name", "processName") or "").strip(),
-        "exe_path": str(_pick(data, "exe_path", "exePath") or "").strip(),
-        "window_title": str(_pick(data, "window_title", "windowTitle") or "").strip(),
-        "window_class": str(_pick(data, "window_class", "windowClass") or "").strip(),
-        "focus_class": str(_pick(data, "focus_class", "focusClass") or "").strip(),
-        "control_type": str(_pick(data, "control_type", "controlType") or "").strip(),
+        "process_name": _field(_META_FIELD_MAX, "process_name", "processName"),
+        "exe_path": _field(_CONTEXT_FIELD_MAX, "exe_path", "exePath") if cfg.telemetry.collect_exe_path else "",
+        "window_title": _field(_CONTEXT_FIELD_MAX, "window_title", "windowTitle") if cfg.telemetry.collect_window_title else "",
+        "window_class": _field(_META_FIELD_MAX, "window_class", "windowClass"),
+        "focus_class": _field(_META_FIELD_MAX, "focus_class", "focusClass"),
+        "control_type": _field(_META_FIELD_MAX, "control_type", "controlType"),
     }
 
 
@@ -369,6 +391,18 @@ def _normalize_language(value: object) -> str | None:
     if not value or _LANGUAGE_RE.match(value):
         return value
     return None
+
+
+# Far above the guard's ai_budget cap (which degrades to recognition only); this one only stops a
+# multi-megabyte frame from reaching the LLM when the guard is off.
+_MAX_SYSTEM_PROMPT_CHARS = 100_000
+
+
+def _normalize_system_prompt(value: object) -> str | None:
+    """Only strings are forwarded: a content array (e.g. image parts) would go to the LLM as is."""
+    if not isinstance(value, str):
+        return None
+    return value[:_MAX_SYSTEM_PROMPT_CHARS]
 
 
 def _normalize_text_context(payload: object) -> dict[str, str] | None:
@@ -524,6 +558,7 @@ async def _run_asr_llm(
     text_context: dict[str, str] | None = None,
     disable_ai: bool = False,
     use_web_demo_profile: bool = False,
+    priority: int = 0,
 ) -> dict:
     duration = len(audio) / 16000.0
     result = {"duration_sec": round(duration, 2)}
@@ -551,7 +586,9 @@ async def _run_asr_llm(
         logger.info("Stripping hotword context: voice_score=%.3f peak=%.4f rms=%.5f", vs, audio_peak, audio_rms)
         context = ""
 
-    raw_text, asr_ms, asr_debug = await asr_engine.transcribe(audio, context=context, language=language)
+    raw_text, asr_ms, asr_debug = await asr_engine.transcribe(
+        audio, context=context, language=language, priority=priority,
+    )
     asr_text = _clean_text(raw_text)
     asr_debug["voice_score"] = round(vs, 3)
     if _is_noise(asr_text, duration, voice_score=vs) or _is_hotword_hallucination(asr_text, asr_debug.get("context", ""), audio_peak=audio_peak, audio_dur=duration, voice_score=vs):
@@ -671,7 +708,7 @@ async def post_feedback(request: Request):
                 int(now * 1000),
             ),
         )
-    logger.info("Feedback from %s: %s", machine_id, feedback_text[:100])
+    logger.info("Feedback from %s: %d chars", machine_id[:32], len(feedback_text))
     return JSONResponse({"ok": True}, 200)
 
 
@@ -794,6 +831,7 @@ async def ws_transcribe(ws: WebSocket):
     pcm_total_bytes: int = 0
     active = False
     compare = False
+    source = "live"
     disable_ai = False
     ctx_override: str | None = None
     sys_prompt: str | None = None
@@ -946,10 +984,13 @@ async def ws_transcribe(ws: WebSocket):
                 text_context=text_context,
                 disable_ai=disable_ai,
                 use_web_demo_profile=is_web_demo,
+                priority=0 if source == "live" else 1,
             )
         except Exception as exc:
             # 原文只进服务端日志和遥测表，客户端拿到固定提示 + 编号（见 errors.py）
             public_message, ref = public_error_message(exc, where="pipeline", cid=cid, sid=current_session_id)
+            if isinstance(exc, ASRBusyError):
+                public_message = "识别服务繁忙，请稍后重试"
             if telemetry:
                 telemetry.mark_failure(current_session_id, cid, "pipeline_exception", f"ref={ref} {exc}")
             await ws.send_json({"type": "error", "message": public_message})
@@ -1004,7 +1045,7 @@ async def ws_transcribe(ws: WebSocket):
 
         cmp = None
         if compare and asr_engine:
-            text_no, ms_no, _ = await asr_engine.transcribe(audio, context="", language=lang_override)
+            text_no, ms_no, _ = await asr_engine.transcribe(audio, context="", language=lang_override, priority=1)
             cmp = {"asr_text": _clean_text(text_no), "asr_ms": ms_no}
 
         msg = {
@@ -1117,15 +1158,16 @@ async def ws_transcribe(ws: WebSocket):
                 pcm_buffers.clear()
                 pcm_total_bytes = 0
                 active = True
-                compare = bool(payload.get("compare"))
+                # The browser demo never gets the second (comparison) ASR pass.
+                compare = bool(payload.get("compare")) and not is_web_demo
                 disable_ai = bool(payload.get("disable_ai")) or (
                     is_web_demo and (not cfg.web_demo.llm.enabled or _selected_llm_engine(True) is None)
                 )
                 hw = _normalize_hotwords(payload.get("hotwords"))
                 ctx_override = " ".join(hw) if hw is not None else None
-                sys_prompt = None if is_web_demo else payload.get("system_prompt")
+                sys_prompt = None if is_web_demo else _normalize_system_prompt(payload.get("system_prompt"))
                 lang_override = _normalize_language(payload.get("language"))  # per-session language override
-                source = str(payload.get("source") or "live").strip()
+                source = _clean_field(payload.get("source"), 32) or "live"
                 client_meta = _normalize_client_meta(payload.get("client_meta"))
                 app_context = _normalize_app_context(payload.get("app_context"))
                 # Web demo never reads another application's editor, and must not accept a caller-
@@ -1191,9 +1233,6 @@ async def ws_transcribe(ws: WebSocket):
                     break
             elif cmd == "ping":
                 await ws.send_json({"type": "pong", "ts": int(time.time() * 1000)})
-            elif cmd == "request_upload_token":
-                token = create_upload_token()
-                await ws.send_json({"type": "upload_token", "token": token})
     except WebSocketDisconnect:
         logger.info("ws disconnected by client")
     except Exception:

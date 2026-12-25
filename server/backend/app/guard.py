@@ -298,6 +298,28 @@ class _NullConnection:
 _NULL_CONNECTION = _NullConnection()
 
 
+class NonLiveBudget:
+    """按 key 的音频时长令牌桶：每过 1 秒回补 1 秒音频，最多攒 burst_ms。只在内存里。"""
+
+    def __init__(self, burst_ms: int = 10 * 60_000, max_keys: int = 50_000) -> None:
+        self.burst_ms = burst_ms
+        self.max_keys = max_keys
+        self._buckets: dict[str, tuple[float, float]] = {}  # key -> (tokens_ms, 上次的单调时钟秒)
+
+    def take(self, key: str, audio_ms: int, now: float) -> int | None:
+        """扣 audio_ms。None = 放行；否则返回还要等多少毫秒。比 burst 还长的单条录音，桶满时放行。"""
+        tokens, last = self._buckets.get(key, (float(self.burst_ms), now))
+        tokens = min(float(self.burst_ms), tokens + (now - last) * 1000.0)
+        need = min(float(audio_ms), float(self.burst_ms))
+        if tokens < need:
+            self._buckets[key] = (tokens, now)
+            return int(need - tokens)
+        if len(self._buckets) >= self.max_keys and key not in self._buckets:
+            self._buckets.clear()
+        self._buckets[key] = (tokens - float(audio_ms), now)
+        return None
+
+
 class GuardConnection:
     """一条 WebSocket 连接上的防护状态。一条连接上的会话是串行的，同一时间只有一个。"""
 
@@ -523,9 +545,11 @@ class GuardConnection:
         return None
 
     def check_stop(self, *, audio_ms: int, ptt_hold_ms: int | None) -> Rejection | None:
-        """stop 时（识别之前）：live 会话有音频就必须带 ptt_hold_ms。"""
+        """stop 时（识别之前）：live 会话有音频就必须带 ptt_hold_ms；非实时会话查总量速度。"""
         s = self.session
         g = self.guard
+        if s is not None and s.lane == LANE_NONLIVE:
+            return self._check_nonlive_rate(audio_ms)
         if s is None or g.admission_mode == MODE_OFF or s.lane != LANE_LIVE or self.whitelisted:
             return None
         if audio_ms <= 0 or ptt_hold_ms is not None:
@@ -535,6 +559,27 @@ class GuardConnection:
             g._event("reject", "admission.ptt", self, mode=g.admission_mode, detail=detail)
             return _generic_rejection(STATUS_REJECTED_ADMISSION, "admission:ptt")
         g._event("violation", "admission.ptt", self, mode=g.admission_mode, detail=detail)
+        return None
+
+    def _check_nonlive_rate(self, audio_ms: int) -> Rejection | None:
+        """历史记录重新识别是整段一次发完的，推流检测管不到它；这里按 IP 限总量。
+
+        每个 IP 一个按实时速度回补的音频时长桶（可一次突发 NonLiveBudget.burst_ms），长期用量
+        不会超过实时。跟着 pace 的开关走；IP 未核对可信时只记录，和其他按 IP 的规则一致。
+        """
+        g = self.guard
+        if g.pace_mode == MODE_OFF or self.whitelisted or audio_ms <= 0:
+            return None
+        wait_ms = g.nonlive_budget.take(self.ip or "-", audio_ms, g._mono())
+        if wait_ms is None:
+            return None
+        detail = f"audio={audio_ms / 1000:.1f}s,retry={_fmt_wait(wait_ms)}"
+        if not g.resolver.active:
+            detail += ",ip_untrusted"
+        if g.pace_mode == MODE_ENFORCE and g.resolver.active:
+            g._event("reject", "pace.nonlive", self, mode=g.pace_mode, detail=detail)
+            return _quota_rejection("pace:nonlive", wait_ms)
+        g._event("violation", "pace.nonlive", self, mode=g.pace_mode, detail=detail)
         return None
 
     def ai_blocked(self, *, prompt_chars: int = 0) -> bool:
@@ -632,6 +677,7 @@ class Guard:
         self.pace_mode = cfg.pace.mode if on else MODE_OFF
         self.pace_ratio = float(cfg.pace.max_ratio)
         self.pace_grace = float(cfg.pace.grace_sec)
+        self.nonlive_budget = NonLiveBudget()  # 非实时会话的总量速度，跟 pace 开关走
         if self.pace_mode != MODE_OFF and self.pace_ratio <= 0:
             # max_ratio 为 0 时 audio > grace 就违规，会把所有正常录音都判成推流
             self.warnings.append("pace.max_ratio 必须大于 0，推流检测本次不生效")

@@ -83,6 +83,17 @@ def reset_log_context(tokens: dict[str, Token[str]]) -> None:
         _CONNECTION_ID.reset(token)
 
 
+class _SingleLineFormatter(logging.Formatter):
+    """Escape CR/LF (and other C0 controls) in the message so a client-supplied string can never
+    start a new, forged log line. Tracebacks are appended by the base class and stay multi-line."""
+
+    _CONTROL = str.maketrans({c: f"\\x{c:02x}" for c in range(32) if c not in (9,)} | {13: "\\r", 10: "\\n"})
+
+    def formatMessage(self, record: logging.LogRecord) -> str:
+        record.message = record.message.translate(self._CONTROL)
+        return super().formatMessage(record)
+
+
 def configure_logging(log_level: str, log_file: str, retention_days: int, node_id: str) -> None:
     root = logging.getLogger()
     root.handlers.clear()
@@ -94,7 +105,7 @@ def configure_logging(log_level: str, log_file: str, retention_days: int, node_i
     log_path = Path(log_file)
     log_path.parent.mkdir(parents=True, exist_ok=True)
 
-    formatter = logging.Formatter(
+    formatter = _SingleLineFormatter(
         "%(asctime)s %(levelname)s node=%(node_id)s sid=%(session_id)s "
         "cid=%(connection_id)s %(name)s %(message)s"
     )
@@ -129,6 +140,6 @@ def attach_database_log_handler(database: Database) -> None:
 
     context_filter = _ContextFilter()
     db_handler = _SQLiteLogHandler(database)
-    db_handler.setFormatter(logging.Formatter("%(message)s"))
+    db_handler.setFormatter(_SingleLineFormatter("%(message)s"))
     db_handler.addFilter(context_filter)
     root.addHandler(db_handler)

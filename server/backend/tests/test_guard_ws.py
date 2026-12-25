@@ -34,7 +34,7 @@ class FakeASR:
     def __init__(self) -> None:
         self.calls = 0
 
-    async def transcribe(self, audio, context=None, language=None):
+    async def transcribe(self, audio, context=None, language=None, priority=0):
         self.calls += 1
         return ASR_TEXT, 5, {"context": ""}
 
@@ -472,15 +472,22 @@ class GuardWebSocketTests(unittest.TestCase):
         self.assertTrue(any("guard degrade dim=ai.prompt" in line and "prompt=5000" in line for line in logs.output))
         self.assertTrue(any("prompt_len=5000" in line for line in logs.output))  # 会话开始就记了长度
 
-    def test_non_string_system_prompt_is_measured_too(self) -> None:
-        llm = FakeLLM()
-        self._use_llm(llm)
+    def test_non_string_system_prompt_is_never_forwarded(self) -> None:
+        # 结构化的 system_prompt（比如带 image_url 的 content 数组）在入口就丢掉：
+        # 到不了上游，也就绕不过长度上限。
+        seen = []
+
+        class CapturingLLM(FakeLLM):
+            async def polish(self, text, system_prompt=None, text_context=None, is_web_demo=False):
+                seen.append(system_prompt)
+                return await super().polish(text, system_prompt, text_context=text_context, is_web_demo=is_web_demo)
+
+        self._use_llm(CapturingLLM())
         self._use_guard(present=True, ai_budget=GuardAiBudgetConfig(mode="enforce", max_system_prompt_chars=1000))
         with self._client().websocket_connect("/ws/transcribe") as ws:
             ws.receive_json()
-            msgs = self._polish_session(ws, system_prompt=[{"type": "text", "text": "提" * 5000}])
-        self.assertEqual(llm.calls, 0)
-        self.assertEqual(next(m for m in msgs if m["type"] == "final")["llm_skipped"], "quota")
+            self._polish_session(ws, system_prompt=[{"type": "text", "text": "提" * 5000}])
+        self.assertEqual(seen, [None])
 
     # ── 网页体验 ──────────────────────────────────────────────────────
 

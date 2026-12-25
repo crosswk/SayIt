@@ -27,7 +27,7 @@ class FakeASR:
     def __init__(self) -> None:
         self.calls = 0
 
-    async def transcribe(self, audio, context=None, language=None):
+    async def transcribe(self, audio, context=None, language=None, priority=0):
         self.calls += 1
         return "识别结果", 5, {"context": ""}
 

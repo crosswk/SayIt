@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import io
 import json
 import re
 import secrets
 import shutil
 import time
 import zipfile
+from collections import OrderedDict
 from pathlib import Path
 
 from fastapi import APIRouter, File, Request, UploadFile
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 from .netutil import request_ip_override
 from .errors import public_error_message
@@ -35,9 +38,14 @@ _UPLOAD_RATE_MAX = 5
 # 原来是 defaultdict(list)，换 IP（XFF 可伪造）就只增不减；KeyedWindowLimiter 带清理和条数上限
 _upload_limiter = KeyedWindowLimiter(window_sec=_UPLOAD_RATE_WINDOW, limit=_UPLOAD_RATE_MAX)
 
-# One-time upload tokens (issued via WebSocket, consumed on upload)
-_upload_tokens: dict[str, float] = {}  # token -> expiry timestamp
+# One-time upload tokens. The WebSocket command that issued them was removed (2026-12-10): no
+# client used it, the token was optional anyway, and an unthrottled issuer could stall the event
+# loop. The store stays bounded and O(1) per call in case a caller is added back.
+_upload_tokens: "OrderedDict[str, float]" = OrderedDict()  # token -> expiry, oldest first
 _UPLOAD_TOKEN_TTL = 300  # 5 minutes
+_MAX_UPLOAD_TOKENS = 1000
+# The JSON files we parse out of a package are small; anything bigger is not parsed.
+_MAX_JSON_BYTES = {"manifest.json": 256 * 1024, "summary.json": 256 * 1024, "timeline.json": 2 * 1024 * 1024}
 
 _TICKET_ID_RE = re.compile(r"^[a-f0-9]{32}$")
 
@@ -69,13 +77,11 @@ def _total_disk_usage() -> int:
 
 def create_upload_token() -> str:
     """Create a one-time upload token. Called from WebSocket handler."""
-    token = secrets.token_hex(16)
-    _upload_tokens[token] = time.time() + _UPLOAD_TOKEN_TTL
-    # Prune expired tokens
     now = time.time()
-    expired = [k for k, v in _upload_tokens.items() if v < now]
-    for k in expired:
-        _upload_tokens.pop(k, None)
+    while _upload_tokens and (next(iter(_upload_tokens.values())) < now or len(_upload_tokens) >= _MAX_UPLOAD_TOKENS):
+        _upload_tokens.popitem(last=False)
+    token = secrets.token_hex(16)
+    _upload_tokens[token] = now + _UPLOAD_TOKEN_TTL
     return token
 
 
@@ -88,18 +94,24 @@ def _consume_token(token: str | None) -> bool:
     return time.time() < expiry
 
 
-def _safe_json_load(path: Path) -> dict:
-    if not path.exists():
-        return {}
+def _safe_json_load(path: Path):
+    """Parse one of the package's small JSON files; missing, oversized or malformed -> {}."""
+    limit = _MAX_JSON_BYTES.get(path.name, 256 * 1024)
     try:
+        if not path.is_file() or path.stat().st_size > limit:
+            return {}
         return json.loads(path.read_text(encoding="utf-8"))
     except Exception:
         return {}
 
 
+def _as_dict(value) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
 def _build_index(ticket_id: str, save_dir: Path, zip_size: int) -> dict:
-    manifest = _safe_json_load(save_dir / "extracted" / "manifest.json")
-    summary = _safe_json_load(save_dir / "extracted" / "summary.json")
+    manifest = _as_dict(_safe_json_load(save_dir / "extracted" / "manifest.json"))
+    summary = _as_dict(_safe_json_load(save_dir / "extracted" / "summary.json"))
     timeline = _safe_json_load(save_dir / "extracted" / "timeline.json")
 
     return {
@@ -107,12 +119,12 @@ def _build_index(ticket_id: str, save_dir: Path, zip_size: int) -> dict:
         "status": "received",
         "received_at": int(time.time()),
         "zip_size": zip_size,
-        "app_version": manifest.get("systemInfo", {}).get("appVersion"),
-        "platform": manifest.get("systemInfo", {}).get("platform"),
+        "app_version": _as_dict(manifest.get("systemInfo")).get("appVersion"),
+        "platform": _as_dict(manifest.get("systemInfo")).get("platform"),
         "issue_window_label": manifest.get("issueWindowLabel"),
         "summary": {
-            "errors": summary.get("summary", {}).get("errors"),
-            "warnings": summary.get("summary", {}).get("warnings"),
+            "errors": _as_dict(summary.get("summary")).get("errors"),
+            "warnings": _as_dict(summary.get("summary")).get("warnings"),
             "files_scanned": summary.get("filesScanned"),
             "timeline_entries": summary.get("totalTimelineEntries"),
         },
@@ -130,9 +142,11 @@ def _extract_zip(zip_path: Path, dest_dir: Path) -> None:
         if total_size > MAX_TOTAL_UNZIPPED_SIZE:
             raise DiagnosticsArchiveError("Diagnostics archive is too large after extraction")
 
+        root = dest_dir.resolve()
         for info in infos:
             extracted_path = (dest_dir / info.filename).resolve()
-            if not str(extracted_path).startswith(str(dest_dir.resolve())):
+            # is_relative_to, not a string prefix: "/x/extracted_evil" starts with "/x/extracted"
+            if not extracted_path.is_relative_to(root):
                 raise DiagnosticsArchiveError("Unsafe file path in diagnostics archive")
 
         archive.extractall(dest_dir)
@@ -158,8 +172,13 @@ async def upload_diagnostics(request: Request, diagnostics: UploadFile = File(..
     if len(content) > MAX_ZIP_SIZE:
         return JSONResponse(status_code=413, content={"error": "Diagnostics package exceeds 50MB"})
 
-    # Disk usage cap
-    if _total_disk_usage() + len(content) > MAX_TOTAL_DISK_USAGE:
+    # Disk usage cap: count what the package will occupy after extraction, not just the zip
+    try:
+        with zipfile.ZipFile(io.BytesIO(content)) as probe:
+            unpacked = sum(i.file_size for i in probe.infolist())
+    except zipfile.BadZipFile:
+        unpacked = 0
+    if _total_disk_usage() + len(content) + min(unpacked, MAX_TOTAL_UNZIPPED_SIZE) > MAX_TOTAL_DISK_USAGE:
         return JSONResponse(status_code=507, content={"error": "Diagnostics storage full"})
 
     ticket_id = secrets.token_hex(16)
@@ -175,8 +194,9 @@ async def upload_diagnostics(request: Request, diagnostics: UploadFile = File(..
     extracted_dir.mkdir(exist_ok=True)
 
     try:
-        _extract_zip(zip_path, extracted_dir)
-        index = _build_index(ticket_id, save_dir, len(content))
+        # extraction and JSON parsing are CPU-bound: keep them off the event loop
+        await run_in_threadpool(_extract_zip, zip_path, extracted_dir)
+        index = await run_in_threadpool(_build_index, ticket_id, save_dir, len(content))
         (save_dir / "index.json").write_text(
             json.dumps(index, ensure_ascii=False, indent=2),
             encoding="utf-8",
@@ -210,6 +230,9 @@ async def upload_diagnostics(request: Request, diagnostics: UploadFile = File(..
         }
         if ref:
             record["ref"] = ref
+        # a rejected package is not kept: only its index.json stays for the status lookup
+        shutil.rmtree(extracted_dir, ignore_errors=True)
+        zip_path.unlink(missing_ok=True)
         (save_dir / "index.json").write_text(
             json.dumps(record, ensure_ascii=False, indent=2),
             encoding="utf-8",

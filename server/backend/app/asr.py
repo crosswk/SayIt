@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import functools
+import itertools
 import logging
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -25,6 +26,19 @@ class _ASRJob:
     language: str | None
     future: asyncio.Future[tuple[str, dict]]
     queued_at: float
+    priority: int = 0  # 0 = live dictation (served first), 1 = non-live / bulk
+
+
+# Queue items are (priority, sequence, job): live dictation is always taken before queued
+# non-live work, FIFO within the same priority.
+_seq = itertools.count()
+
+# Back-pressure: beyond this many queued jobs new requests fail fast instead of waiting minutes.
+_MAX_QUEUED_JOBS = 64
+
+
+class ASRBusyError(RuntimeError):
+    pass
 
 
 def _load_hotwords(path: str) -> list[str]:
@@ -114,7 +128,7 @@ class ASREngine:
         self._batch_max_size = max(1, int(config.asr.batch_max_size))
         self._batch_wait_s = max(0, int(config.asr.batch_wait_ms)) / 1000.0
         self._executor = ThreadPoolExecutor(max_workers=self._max_concurrency)
-        self._queue: asyncio.Queue[_ASRJob] = asyncio.Queue()
+        self._queue: asyncio.PriorityQueue[tuple[int, int, _ASRJob]] = asyncio.PriorityQueue()
         self._worker_task: asyncio.Task[None] | None = None
         self._debug = config.logging.debug_asr
         logger.info(
@@ -185,7 +199,10 @@ class ASREngine:
 
     async def _worker_loop(self) -> None:
         while True:
-            first = await self._queue.get()
+            first = (await self._queue.get())[2]
+            if first.future.done():  # caller disconnected while queued: spend no GPU time on it
+                self._queue.task_done()
+                continue
             batch = [first]
             deadline = time.monotonic() + self._batch_wait_s
             while len(batch) < self._batch_max_size:
@@ -193,9 +210,12 @@ class ASREngine:
                 if timeout <= 0:
                     break
                 try:
-                    nxt = await asyncio.wait_for(self._queue.get(), timeout=timeout)
+                    nxt = (await asyncio.wait_for(self._queue.get(), timeout=timeout))[2]
                 except asyncio.TimeoutError:
                     break
+                if nxt.future.done():
+                    self._queue.task_done()
+                    continue
                 batch.append(nxt)
 
             batch_exec_start = time.monotonic()
@@ -624,7 +644,9 @@ class ASREngine:
         )
         return "".join(r.text for r in results), debug
 
-    async def transcribe(self, audio: np.ndarray, context: str | None = None, language: str | None = None) -> tuple[str, int, dict]:
+    async def transcribe(
+        self, audio: np.ndarray, context: str | None = None, language: str | None = None, priority: int = 0,
+    ) -> tuple[str, int, dict]:
         """Returns (text, elapsed_ms, debug_info). context overrides default hotwords."""
         if audio.size == 0:
             return "", 0, {}
@@ -632,8 +654,12 @@ class ASREngine:
         t = time.monotonic()
         self._ensure_worker()
         loop = asyncio.get_running_loop()
+        if self._queue.qsize() >= _MAX_QUEUED_JOBS:
+            raise ASRBusyError(f"ASR queue full ({_MAX_QUEUED_JOBS} jobs waiting)")
         fut: asyncio.Future[tuple[str, dict[str, Any]]] = loop.create_future()
-        await self._queue.put(_ASRJob(audio=copied, context=context, language=language, future=fut, queued_at=t))
+        job = _ASRJob(audio=copied, context=context, language=language, future=fut, queued_at=t, priority=priority)
+        await self._queue.put((priority, next(_seq), job))
+        # A cancelled caller cancels `fut`, and the worker then skips the job.
         text, debug = await fut
         ms = int((time.monotonic() - t) * 1000)
         if self._debug:
