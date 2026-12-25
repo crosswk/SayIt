@@ -177,12 +177,33 @@ pub fn get_models_dir() -> ModelsDirInfo {
 }
 
 /// 递归复制目录/文件（跨盘 rename 失败时的兜底）。
+///
+/// 目标落在源里面时直接拒绝：边复制边读会读到刚建的目标，一层套一层直到路径超长
+/// （issue #119 就是这样复制出 100 多 GB）。只"先列目录再复制"挡不住，
+/// 下一层的源里又有了新建的目标，照样往下套。
 fn copy_path_recursive(src: &Path, dst: &Path) -> Result<(), String> {
-    if src.is_dir() {
+    let src_real = std::fs::canonicalize(src).unwrap_or_else(|_| src.to_path_buf());
+    let dst_parent_real = dst.parent().and_then(|p| std::fs::canonicalize(p).ok());
+    if dst.starts_with(src) || dst_parent_real.is_some_and(|p| p.starts_with(&src_real)) {
+        return Err(format!("Refusing to copy {} into itself", src.display()));
+    }
+    copy_tree(src, dst)
+}
+
+/// 符号链接/目录联接一律拒绝，免得顺着链接把目录外的东西复制过来。
+fn copy_tree(src: &Path, dst: &Path) -> Result<(), String> {
+    let meta = std::fs::symlink_metadata(src).map_err(|e| format!("Failed to read {}: {}", src.display(), e))?;
+    if meta.file_type().is_symlink() {
+        return Err(format!("Refusing to copy a symbolic link: {}", src.display()));
+    }
+    if meta.is_dir() {
+        let entries: Vec<std::fs::DirEntry> = std::fs::read_dir(src)
+            .map_err(|e| format!("Failed to read directory: {}", e))?
+            .collect::<Result<_, _>>()
+            .map_err(|e| format!("Failed to read directory entry: {}", e))?;
         std::fs::create_dir_all(dst).map_err(|e| format!("Failed to create directory: {}", e))?;
-        for entry in std::fs::read_dir(src).map_err(|e| format!("Failed to read directory: {}", e))? {
-            let entry = entry.map_err(|e| format!("Failed to read directory entry: {}", e))?;
-            copy_path_recursive(&entry.path(), &dst.join(entry.file_name()))?;
+        for entry in entries {
+            copy_tree(&entry.path(), &dst.join(entry.file_name()))?;
         }
     } else {
         std::fs::copy(src, dst).map_err(|e| format!("Failed to copy file: {}", e))?;
@@ -190,28 +211,105 @@ fn copy_path_recursive(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// 把旧模型根目录下的每个条目移动到新根目录。
-/// 优先 rename（同盘瞬时）；跨盘失败则递归复制后删除源。
-/// 目标已存在同名条目则跳过（不覆盖新目录已有内容）。
-fn move_dir_contents(from: &Path, to: &Path) -> Result<(), String> {
-    for entry in std::fs::read_dir(from).map_err(|e| format!("Failed to read old directory: {}", e))? {
-        let entry = entry.map_err(|e| format!("Failed to read directory entry: {}", e))?;
-        let src = entry.path();
-        let dst = to.join(entry.file_name());
+/// 旧根目录里哪些条目是 SayIt 的模型。迁移只动这些。
+///
+/// 用户可以把模型目录设成 Documents 这类普通文件夹，里面的其他东西不归我们管
+/// （issue #119：原实现把整个 Documents 搬进了新目录）。判据：目录名是 catalog 里的 id，
+/// 或者目录里有下载时写的 meta.json 且 id 与目录名一致（覆盖已从 catalog 下架的模型）。
+fn model_entries_to_migrate(root: &Path) -> Vec<String> {
+    let catalog_ids: Vec<String> = catalog::get_available_models().into_iter().map(|m| m.id).collect();
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return vec![];
+    };
+    let mut ids: Vec<String> = entries
+        .flatten()
+        .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
+        .filter_map(|e| e.file_name().to_str().map(str::to_string))
+        .filter(|name| downloader::is_valid_model_id(name))
+        .filter(|name| catalog_ids.contains(name) || downloader::meta_json_id_matches(&root.join(name), name))
+        .collect();
+    ids.sort();
+    ids
+}
+
+enum MovedModel {
+    /// 同盘 rename，回滚就是 rename 回去。
+    Renamed { src: std::path::PathBuf, dst: std::path::PathBuf },
+    /// 跨盘复制，源还在；全部成功后才删源，失败时删掉目标。
+    Copied { src: std::path::PathBuf, dst: std::path::PathBuf },
+}
+
+fn move_one_model(src: &Path, dst: &Path) -> Result<MovedModel, String> {
+    if std::fs::rename(src, dst).is_ok() {
+        return Ok(MovedModel::Renamed { src: src.to_path_buf(), dst: dst.to_path_buf() });
+    }
+    // 先复制到临时名再改名：复制到一半失败时，新目录里不会留下一个"看着像模型"的残缺目录
+    // （下次迁移见到同名目录会跳过，残缺的那份就永远替掉了完整的那份）。
+    let name = dst.file_name().and_then(|n| n.to_str()).unwrap_or("model");
+    let staging = dst.with_file_name(format!("{}.sayit-migrating", name));
+    let _ = std::fs::remove_dir_all(&staging);
+    if let Err(e) = copy_path_recursive(src, &staging) {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(e);
+    }
+    if let Err(e) = std::fs::rename(&staging, dst) {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(format!("Failed to finalize moved model: {}", e));
+    }
+    Ok(MovedModel::Copied { src: src.to_path_buf(), dst: dst.to_path_buf() })
+}
+
+/// 把旧根目录里的模型移到新根目录，只动 `model_entries_to_migrate` 认出来的条目。
+/// 目标已有同名模型则跳过（不覆盖新目录已有内容）。
+/// 任何一个失败就把已经移过去的全部撤回，调用方据此不切换生效路径，用户的模型不会散在两处。
+fn migrate_models(from: &Path, to: &Path) -> Result<(), String> {
+    let from_real = std::fs::canonicalize(from).map_err(|e| format!("Failed to resolve old directory: {}", e))?;
+    let to_real = std::fs::canonicalize(to).map_err(|e| format!("Failed to resolve new directory: {}", e))?;
+    if from_real == to_real {
+        return Ok(());
+    }
+    let ids = model_entries_to_migrate(&from_real);
+    for id in &ids {
+        if to_real.starts_with(from_real.join(id)) {
+            return Err(format!("The new location is inside the model folder {}; choose another folder", id));
+        }
+    }
+
+    let mut moved: Vec<MovedModel> = Vec::new();
+    for id in &ids {
+        let src = from_real.join(id);
+        let dst = to_real.join(id);
         if dst.exists() {
             continue;
         }
-        if std::fs::rename(&src, &dst).is_ok() {
-            continue;
-        }
-        // 跨盘：递归复制后删除源
-        copy_path_recursive(&src, &dst)?;
-        if src.is_dir() {
-            let _ = std::fs::remove_dir_all(&src);
-        } else {
-            let _ = std::fs::remove_file(&src);
+        match move_one_model(&src, &dst) {
+            Ok(m) => moved.push(m),
+            Err(e) => {
+                for m in moved.into_iter().rev() {
+                    match m {
+                        MovedModel::Renamed { src, dst } => {
+                            if let Err(re) = std::fs::rename(&dst, &src) {
+                                log::error!("[models-dir] rollback failed {} -> {}: {}", dst.display(), src.display(), re);
+                            }
+                        }
+                        MovedModel::Copied { dst, .. } => {
+                            let _ = std::fs::remove_dir_all(&dst);
+                        }
+                    }
+                }
+                log::warn!("[models-dir] migration of {} failed, rolled back: {}", id, e);
+                return Err(e);
+            }
         }
     }
+    for m in moved {
+        if let MovedModel::Copied { src, .. } = m {
+            if let Err(e) = std::fs::remove_dir_all(&src) {
+                log::warn!("[models-dir] copied but could not remove old copy {}: {}", src.display(), e);
+            }
+        }
+    }
+    log::info!("[models-dir] migrated {} model(s) {} -> {}", ids.len(), from_real.display(), to_real.display());
     Ok(())
 }
 
@@ -237,6 +335,9 @@ pub async fn set_models_dir(
         Some(d) => std::path::PathBuf::from(d),
         None => downloader::default_models_dir(),
     };
+    if !new_dir.is_absolute() {
+        return Err(format!("Not an absolute path: {}", new_dir.display()));
+    }
 
     // 迁移、切换生效路径和持久化必须作为一个整体与下载/删除互斥。
     let _storage_lease = if new_dir != old_dir {
@@ -258,7 +359,7 @@ pub async fn set_models_dir(
             std::fs::write(&probe, b"ok").map_err(|e| format!("Directory is not writable: {}", e))?;
             let _ = std::fs::remove_file(&probe);
             if move_existing && old_for_task.exists() {
-                move_dir_contents(&old_for_task, &new_for_task)?;
+                migrate_models(&old_for_task, &new_for_task)?;
             }
             Ok(())
         })
@@ -279,6 +380,125 @@ pub async fn set_models_dir(
         .map_err(|e| format!("Failed to save setting: {}", e))?;
 
     Ok(new_dir.to_string_lossy().to_string())
+}
+
+#[cfg(test)]
+mod migrate_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn temp_root(label: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("sayit-migrate-{}-{}", label, uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    fn write(path: &Path, body: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, body).unwrap();
+    }
+
+    /// issue #119：模型目录原来是整个 Documents，改到 Documents\SayIt。
+    /// 只能搬模型；用户的文档留在原处；不能出现 SayIt\SayIt 套娃。
+    #[test]
+    fn moving_into_a_subfolder_only_moves_models() {
+        let docs = temp_root("issue119");
+        write(&docs.join("report.docx"), "doc");
+        write(&docs.join("Bookmarks").join("a.html"), "bm");
+        write(&docs.join("sensevoice-small-gguf").join("m.gguf"), "w");
+        let new_dir = docs.join("SayIt");
+        std::fs::create_dir_all(&new_dir).unwrap();
+
+        migrate_models(&docs, &new_dir).unwrap();
+
+        assert!(docs.join("report.docx").is_file());
+        assert!(docs.join("Bookmarks").join("a.html").is_file());
+        assert!(!new_dir.join("report.docx").exists());
+        assert!(!new_dir.join("Bookmarks").exists());
+        assert!(!new_dir.join("SayIt").exists());
+        assert!(new_dir.join("sensevoice-small-gguf").join("m.gguf").is_file());
+        assert!(!docs.join("sensevoice-small-gguf").exists());
+        let _ = std::fs::remove_dir_all(&docs);
+    }
+
+    /// 反方向（把子目录改回父目录）也要正常。
+    #[test]
+    fn moving_to_the_parent_folder_works() {
+        let root = temp_root("parent");
+        let old = root.join("SayIt");
+        write(&old.join("qwen3-asr-0.6b-gguf").join("m.gguf"), "w");
+        write(&root.join("keep.txt"), "x");
+
+        migrate_models(&old, &root).unwrap();
+
+        assert!(root.join("qwen3-asr-0.6b-gguf").join("m.gguf").is_file());
+        assert!(!old.join("qwen3-asr-0.6b-gguf").exists());
+        assert!(root.join("keep.txt").is_file());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn new_location_inside_a_model_folder_is_rejected_before_touching_anything() {
+        let root = temp_root("inside-model");
+        let model = root.join("sensevoice-small-gguf");
+        write(&model.join("m.gguf"), "w");
+        let new_dir = model.join("nested");
+        std::fs::create_dir_all(&new_dir).unwrap();
+
+        assert!(migrate_models(&root, &new_dir).is_err());
+        assert!(model.join("m.gguf").is_file());
+        assert!(!new_dir.join("sensevoice-small-gguf").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 已从 catalog 下架、但确实是我们下载的模型靠 meta.json 认领；
+    /// 名字像模型 id 的普通文件夹不动。
+    #[test]
+    fn only_catalog_ids_or_matching_meta_json_count_as_models() {
+        let root = temp_root("claim");
+        write(&root.join("retired-model-gguf").join("meta.json"), r#"{"id":"retired-model-gguf"}"#);
+        write(&root.join("photos").join("a.jpg"), "x");
+        write(&root.join("lookalike-gguf").join("meta.json"), r#"{"id":"something-else"}"#);
+        write(&root.join("parakeet-unified-en-0.6b-gguf").join("m.gguf.part"), "partial");
+
+        let ids = model_entries_to_migrate(&root);
+        assert_eq!(ids, vec!["parakeet-unified-en-0.6b-gguf".to_string(), "retired-model-gguf".to_string()]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 跨盘兜底的复制：目标在源里面要当场拒绝（原实现边读边写会无限套娃）。
+    #[test]
+    fn recursive_copy_into_its_own_subfolder_is_refused() {
+        let root = temp_root("copy-self");
+        write(&root.join("a.txt"), "a");
+        write(&root.join("sub").join("b.txt"), "b");
+
+        assert!(copy_path_recursive(&root, &root.join("sub").join("copy")).is_err());
+        assert!(!root.join("sub").join("copy").exists());
+        // 写法不同（带 ..）也要认出来
+        assert!(copy_path_recursive(&root, &root.join("sub").join("..").join("copy2")).is_err());
+        assert!(!root.join("copy2").exists());
+
+        let elsewhere = temp_root("copy-ok");
+        copy_path_recursive(&root, &elsewhere.join("copy")).unwrap();
+        assert!(elsewhere.join("copy").join("sub").join("b.txt").is_file());
+
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&elsewhere);
+    }
+
+    /// 复制失败时新目录里不能留下残缺的同名模型目录（否则下次迁移会跳过它）。
+    #[test]
+    fn failed_copy_leaves_no_partial_model_behind() {
+        let root = temp_root("partial");
+        let dst = root.join("new").join("sensevoice-small-gguf");
+        std::fs::create_dir_all(dst.parent().unwrap()).unwrap();
+
+        assert!(move_one_model(&root.join("missing"), &dst).is_err());
+        assert!(!dst.exists());
+        assert!(!dst.with_file_name("sensevoice-small-gguf.sayit-migrating").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
 
 /// 打开指定模型的存储目录（不存在则创建）

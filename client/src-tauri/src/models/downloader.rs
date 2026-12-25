@@ -252,6 +252,17 @@ pub fn is_valid_model_id(model_id: &str) -> bool {
         && model_id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
+/// 这个目录是不是 SayIt 下载出来的模型：下载完成时会写 meta.json（v0.1.0 起一直如此），
+/// 里面的 id 与目录名一致。模型根目录可能是用户的普通文件夹，迁移/清理前要靠它认领，
+/// 不能看目录名像就动手。
+pub fn meta_json_id_matches(dir: &Path, model_id: &str) -> bool {
+    std::fs::read_to_string(dir.join("meta.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v.get("id").and_then(|id| id.as_str()).map(|id| id == model_id))
+        .unwrap_or(false)
+}
+
 /// 校验过的 model_dir：id 不合规就报错，不碰磁盘。
 pub fn checked_model_dir(model_id: &str) -> Result<PathBuf, String> {
     if is_valid_model_id(model_id) {

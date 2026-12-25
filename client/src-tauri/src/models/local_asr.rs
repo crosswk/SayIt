@@ -11,7 +11,7 @@
 use serde::Serialize;
 use std::time::Instant;
 
-use super::downloader::{model_dir, models_dir};
+use super::downloader::{default_models_dir, meta_json_id_matches, model_dir, models_dir};
 use super::gguf_asr;
 
 /// 采样率固定 16 kHz —— 前端采集就重采样到这个值，引擎也只接受这个值。
@@ -307,10 +307,17 @@ pub fn reclaim_legacy_models() -> u64 {
         return 0;
     }
 
+    // 自定义目录可能是用户的普通文件夹（Documents 之类），里面一个叫 whisper-small、
+    // 装着 .onnx 的目录未必是我们下的。默认目录归 SayIt 独占，其他位置要有 meta.json 认领才删。
+    let is_default_root = root == default_models_dir();
+
     let mut freed = 0u64;
     for id in LEGACY_MODEL_IDS {
         let dir = model_dir(id);
         if !looks_like_legacy_onnx_model(&dir) {
+            continue;
+        }
+        if !is_default_root && !meta_json_id_matches(&dir, id) {
             continue;
         }
         let size = dir_size(&dir);
@@ -328,8 +335,9 @@ pub fn reclaim_legacy_models() -> u64 {
     }
 
     // 旧的外置 ONNX VAD 权重：新实现使用静态内嵌权重，不再需要这个文件。
+    // 这个文件没有 meta.json 可认领，只在默认目录里删。
     let vad = root.join("silero_vad.onnx");
-    if vad.is_file() {
+    if is_default_root && vad.is_file() {
         let size = std::fs::metadata(&vad).map(|m| m.len()).unwrap_or(0);
         if std::fs::remove_file(&vad).is_ok() {
             freed += size;
