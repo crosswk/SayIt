@@ -370,3 +370,7 @@ Windows 10、11（x64），以及 macOS 14 及以上的 Apple 芯片 Mac。暂�
 [GNU Affero General Public License v3.0](./LICENSE)
 
 你可以自由使用、修改和自部署 SayIt。如果你分发修改版本或将其作为网络服务运行，需要以相同许可证公开源代码。
+
+## Star History
+
+[![Star History Chart](https://api.star-history.com/svg?repos=crosswk/SayIt&type=Date)](https://star-history.com/#crosswk/SayIt&Date)

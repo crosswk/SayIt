@@ -275,3 +275,7 @@ Bug reports, focused pull requests, and feature discussions are welcome. Please 
 [GNU Affero General Public License v3.0](./LICENSE)
 
 You may use, modify, and self-host SayIt. If you distribute a modified version or run it as a network service, the corresponding source must remain available under the same license.
+
+## Star History
+
+[![Star History Chart](https://api.star-history.com/svg?repos=crosswk/SayIt&type=Date)](https://star-history.com/#crosswk/SayIt&Date)
