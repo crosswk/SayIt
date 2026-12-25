@@ -232,7 +232,11 @@ function makeCaption(cap, room) {
 const SPRING = 'linear(0, 0.03, 0.106, 0.207, 0.32, 0.434, 0.543, 0.642, 0.728, 0.802, 0.862, 0.91, 0.948, 0.976, 0.996, 1.01, 1.019, 1.023, 1.025, 1.025, 1.024, 1.021, 1.018, 1.015, 1.013, 1.01, 1.008, 1.006, 1.004, 1.003, 1)'
 
 function morphPill(pill, bars, change) {
-  const from = pill.getBoundingClientRect().width
+  // Under CSS zoom, getBoundingClientRect is in zoomed px while an animated width is in CSS px: writing
+  // the measured values back made the pill twice too wide for half a second. That is how the README and
+  // email GIFs are recorded (html { zoom: 2 }), so it showed up there and nowhere else.
+  const zoom = pill.currentCSSZoom || 1
+  const from = pill.getBoundingClientRect().width / zoom
   const ghost = document.createElement('span')
   ghost.className = 'ov-collapse'
   ghost.style.setProperty('--collapse-scale', String(48 / (bars.length * 2.5 + (bars.length - 1) * 2)))
@@ -244,7 +248,7 @@ function morphPill(pill, bars, change) {
   change()
   pill.append(ghost)
   setTimeout(() => ghost.remove(), 400)
-  const to = pill.getBoundingClientRect().width
+  const to = pill.getBoundingClientRect().width / zoom
   const keys = [{ width: `${from}px` }, { width: `${to}px` }]
   try {
     pill.animate(keys, { duration: 500, easing: SPRING })

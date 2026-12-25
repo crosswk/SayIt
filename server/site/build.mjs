@@ -986,8 +986,9 @@ function page(t) {
   <link rel="stylesheet" href="/style.css?v=${v.css}">
   <script type="application/ld+json">${jsonLd(structuredData(t))}</script>
 </head>
-<body class="page-home">
+<body class="page-home has-glow">
 <a class="skip-link" href="#main">${esc(t.skip)}</a>
+<div class="page-glow" style="--art:url(/img/art/hero.webp?v=${fileHash('img/art/hero.webp')})" aria-hidden="true"></div>
 ${header(t)}
 <main id="main">
 ${hero(t)}

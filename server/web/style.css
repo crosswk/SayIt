@@ -3574,3 +3574,10 @@ del {
 .btn-black:hover {
   background: var(--accent-hover);
 }
+
+/* The soft colour behind the headline: the hero art, blurred and faded out, reaching up behind the
+   top bar. */
+.page-glow { position: absolute; top: 0; left: 0; right: 0; height: 620px; overflow: hidden; z-index: -1; pointer-events: none; }
+.page-glow::before { content: ""; position: absolute; left: -80px; right: -80px; top: -60px; height: 600px; background: var(--art) center / cover; filter: blur(70px) saturate(1.25); opacity: 0.3; -webkit-mask-image: linear-gradient(#000 30%, transparent 100%); mask-image: linear-gradient(#000 30%, transparent 100%); }
+.has-glow .hero { background: transparent; }
+.has-glow .topbar:not(.is-past) { background: rgba(245, 245, 245, 0.4); }
