@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { loadAudioAsObjectUrl } from '@/services/audioFileService'
+import { readAudioFileBytes } from '@/services/bridge'
+import { computeWaveformEnvelope } from '@/lib/audioWaveform'
 
 /**
  * 历史录音的播放状态。
@@ -39,6 +40,8 @@ export interface RecordingPlayback {
   playbackRate: number
   /** 0~1 */
   progress: number
+  /** 音量波形，每 2ms 一个 0~1 的点（见 audioWaveform.ts）。第一次播放时在本地算；认不出格式时为 null */
+  waveform: number[] | null
   toggle: () => Promise<void>
   seek: (seconds: number) => void
   changeRate: (rate: number) => void
@@ -59,6 +62,7 @@ export function useRecordingPlayback(audioFilePath?: string, initialDurationSec 
     Number.isFinite(initialDurationSec) && initialDurationSec > 0 ? initialDurationSec : 0,
   )
   const [playbackRate, setPlaybackRate] = useState(1)
+  const [waveform, setWaveform] = useState<number[] | null>(null)
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const audioUrlRef = useRef<string>('')
   const rafRef = useRef<number>(0)
@@ -114,11 +118,16 @@ export function useRecordingPlayback(audioFilePath?: string, initialDurationSec 
 
     setLoading(true)
     try {
-      const dataUrl = await loadAudioAsObjectUrl(audioFilePath)
-      if (!dataUrl) {
+      // 字节读一次，播放和波形共用（Rust 直接回字节，不走 base64：五分钟录音是 13 MB 的字符串）。
+      const bytes = await readAudioFileBytes(audioFilePath)
+      if (!bytes) {
         setLoading(false)
         return
       }
+      // 五分钟录音约 480 万个样本，单测里连同造测试数据一共不到 0.1 秒，放在播放前同步算掉就行。
+      // 算失败只是没有波形，不能挡住播放。
+      try { setWaveform(computeWaveformEnvelope(bytes)) } catch { setWaveform(null) }
+      const dataUrl = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }))
       const audio = new Audio(dataUrl)
       audioRef.current = audio
       audioUrlRef.current = dataUrl
@@ -164,5 +173,5 @@ export function useRecordingPlayback(audioFilePath?: string, initialDurationSec 
 
   const progress = duration > 0 ? Math.min(currentTime / duration, 1) : 0
 
-  return { playing, loading, ready, currentTime, duration, playbackRate, progress, toggle, seek, changeRate }
+  return { playing, loading, ready, currentTime, duration, playbackRate, progress, waveform, toggle, seek, changeRate }
 }

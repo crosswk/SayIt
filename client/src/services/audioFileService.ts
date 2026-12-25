@@ -42,18 +42,6 @@ export async function saveRecordingAudio(
 }
 
 /**
- * 读录音并生成 Blob URL 供 <audio> 播放。调用方用完要 URL.revokeObjectURL。
- *
- * 原来是 base64 data URL：五分钟录音是 13 MB 的字符串，Rust 转一遍、IPC 传一遍、
- * 浏览器再解一遍。现在 Rust 直接回字节。
- */
-export async function loadAudioAsObjectUrl(filePath: string): Promise<string | null> {
-  const bytes = await bridge.readAudioFileBytes(filePath)
-  if (!bytes) return null
-  return URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }))
-}
-
-/**
  * Delete an audio file.
  */
 export async function deleteAudioFileFromRenderer(filePath: string): Promise<boolean> {
