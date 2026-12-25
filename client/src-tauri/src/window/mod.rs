@@ -1,5 +1,5 @@
 use serde_json::{json, Map, Value};
-use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -70,6 +70,11 @@ const OVERLAY_CSS_ZOOM_MAX: f64 = 4.0;
 /// 用户看不出差别 —— blank 连胶囊底色都不画，"提示消失"这件事在发 blank 那一刻就完成了，
 /// 窗口晚 80ms 消失没有任何视觉痕迹。
 const HIDE_AFTER_BLANK_MS: u64 = 80;
+/// 可见期间改几何：内容隐身后等多久再改（够 webview 画出隐身那一帧），改完再等多久才现身
+/// （够 webview 按新尺寸排一次版）。两段加起来，内容消失约 80ms，和 HIDE_AFTER_BLANK_MS 同一个量级。
+/// 失败模式和那边一样：没来得及画，就退回原来的表现，不会更糟。
+const CONCEAL_BEFORE_GEOMETRY_MS: u64 = 50;
+const REVEAL_AFTER_GEOMETRY_MS: u64 = 30;
 const ACK_FIRST_TIMEOUT_MS: u64 = 1_200;
 const ACK_SECOND_TIMEOUT_MS: u64 = 700;
 const RECOVERY_ACK_TIMEOUT_MS: u64 = 2_000;
@@ -154,6 +159,15 @@ pub struct WindowState {
     page_load_started_at_ms: AtomicI64,
     page_load_finished_at_ms: AtomicI64,
     renderer_ready_at_ms: AtomicI64,
+    /// 可见期间改几何时，先让内容隐身（见 apply_layout_concealed_if_visible）。
+    /// 为 true 时发出去的每一帧都带 `_overlayConceal: true`。
+    geometry_concealed: AtomicBool,
+    /// 每开始一轮隐身改几何、或者 hide，就加一。等着改几何的线程据此判断自己是不是过期了。
+    geometry_seq: AtomicU64,
+    /// 可见期间每来一次改几何的请求就加一（包括隐身中途来的）。线程现身前据此判断有没有漏设。
+    geometry_requests: AtomicU64,
+    /// 「请求计数 + 判断是否已在隐身」与「比对计数 + 现身」必须互斥，见 run_concealed_geometry_change。
+    geometry_gate: Mutex<()>,
     /// 进程/状态创建时间，用于日志记录运行时长（配合资源计数排查“长时间运行后悬浮窗失效”）
     created_at: Instant,
 }
@@ -177,6 +191,10 @@ impl WindowState {
             page_load_started_at_ms: AtomicI64::new(0),
             page_load_finished_at_ms: AtomicI64::new(0),
             renderer_ready_at_ms: AtomicI64::new(0),
+            geometry_concealed: AtomicBool::new(false),
+            geometry_seq: AtomicU64::new(0),
+            geometry_requests: AtomicU64::new(0),
+            geometry_gate: Mutex::new(()),
             created_at: Instant::now(),
         }
     }
@@ -286,6 +304,9 @@ impl WindowState {
 
     pub fn hide_overlay(&self, app: &AppHandle) {
         self.active_show_id.store(0, Ordering::SeqCst);
+        // 正在等着改几何的那一轮作废；下次显示从「不隐身」开始
+        self.geometry_seq.fetch_add(1, Ordering::SeqCst);
+        self.geometry_concealed.store(false, Ordering::SeqCst);
         *self.overlay_monitor.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
         // 下次显示需要重新应用几何。
         *self.last_applied_layout.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
@@ -352,7 +373,7 @@ impl WindowState {
                 // 卡片类布局可能是从"已隐藏"直接切过来的（比如处理中报错 → 失败卡），
                 // 这时窗口还没显示，光改几何是看不见的。
                 let is_card = layout.is_interactive();
-                self.apply_native_layout(app, &overlay, &layout);
+                self.apply_layout_concealed_if_visible(app, &overlay, &layout, true, "state_update");
                 set_overlay_interactivity(&overlay, layout.is_interactive());
                 if is_card {
                     let _ = overlay.show();
@@ -408,7 +429,7 @@ impl WindowState {
         if self.note_css_zoom(app, data.get("devicePixelRatio").and_then(Value::as_f64)) {
             let layout = self.overlay_layout.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
             if let Some(overlay) = app.get_webview_window("overlay") {
-                self.apply_native_layout(app, &overlay, &layout);
+                self.apply_layout_concealed_if_visible(app, &overlay, &layout, true, "css_zoom");
             }
         }
         self.warn_if_content_clipped(data, show_id);
@@ -442,6 +463,10 @@ impl WindowState {
     /// 隐藏」，被裁成一半照样是 healthy。2026-09 那次「胶囊顶部被裁」全程 17 次显示都报
     /// `render ack OK`，只能靠用户截图发现——这类问题必须在日志里能自证。
     fn warn_if_content_clipped(&self, data: &Value, show_id: u64) {
+        // 隐身改几何期间，新内容是在旧（小）窗口里排的，量出来必然「被裁」，那不是真的裁切
+        if self.geometry_concealed.load(Ordering::SeqCst) {
+            return;
+        }
         let number = |key: &str| data.get(key).and_then(Value::as_f64).unwrap_or(0.0);
         // 两个判据都要：clippedTop 是渲染端实测的越界量（最直接），shortfall 是拿视口高度
         // 反算的缺口（老版本前端不上报 clippedTop 时的兜底，也能反过来印证前者）。
@@ -626,11 +651,11 @@ impl WindowState {
             show_id, layout, cursor.left, cursor.top, cursor.right, cursor.bottom,
         ));
         *self.overlay_monitor.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(cursor);
+        // 换屏时窗口是看得见的：走隐身那条路，后台线程里设两遍（见 spawn_concealed_geometry_change）。
         // 设两遍：跨到缩放不同的显示器时，第一遍 set_position 会触发 WM_DPICHANGED，
         // 窗口按系统建议的矩形被改过一次尺寸/位置；第二遍在新缩放下把它摆回底部居中。
         // 两遍算出的是同一个矩形，同缩放的屏之间第二遍是空操作。
-        self.apply_native_layout(app, &overlay, &layout);
-        let error = self.apply_native_layout(app, &overlay, &layout);
+        let error = self.apply_layout_concealed_if_visible(app, &overlay, &layout, true, "follow_cursor");
         if let Some(error) = error {
             write_log_line(&format!("[overlay-position] follow cursor FAILED error={}", error));
         }
@@ -662,15 +687,30 @@ impl WindowState {
                 .unwrap_or(false)
         };
         let mic_hint_on = non_empty("micSourceLabel") || non_empty("modeLabel");
+        // waiting 一出现就是这次录音会用到的最大尺寸，录音中不再放大。
+        //
+        // 放大要先 set_position 再 set_size：中间那一帧窗口已经挪到左上方、尺寸还是原来那么大，
+        // 上一帧的胶囊就在那儿闪一下（2026-12 用户反馈「实时字幕左上角黑块一闪」；输入源提示弹出时
+        // 也一样，只是挪得少）。窗口隐藏时改几何没人看得见，所以在 present 之前就定好：
+        // - 输入源提示要等麦克风打开才知道弹不弹，提示那一行一律先留出来；
+        // - 实时字幕由前端按缓存的开关预告（`streamingBounds`）。listening 有没有字幕仍以 `streaming`
+        //   为准，就算这次没开成，keep_expanded_bounds 也会保持这个尺寸。
+        // 多出来的部分透明、点击穿透，看不见也挡不住鼠标。
+        let is_waiting = state == Some("waiting");
+        let reserve_streaming = is_waiting
+            && data.get("streamingBounds").and_then(Value::as_bool).unwrap_or(false);
+        let streaming_layout = (state == Some("listening") && streaming_on) || reserve_streaming;
         let candidate_layout = if state == Some("fallback") {
             OverlayLayout::Fallback
         } else if state == Some("failure") {
             OverlayLayout::Failure
         } else if state == Some("answer") {
             OverlayLayout::Answer
-        } else if state == Some("listening") && streaming_on && mic_hint_on {
+        } else if streaming_layout && (mic_hint_on || is_waiting) {
             OverlayLayout::StreamingWithMicHint
-        } else if state == Some("listening") && streaming_on {
+        } else if is_waiting {
+            OverlayLayout::BaseWithMicHint
+        } else if streaming_layout {
             // 录音中开启了实时显示 → 放大窗口容纳气泡（整段录音保持该尺寸，中途不再缩放）
             OverlayLayout::Streaming
         } else if matches!(state, Some("listening") | Some("thinking")) && mic_hint_on {
@@ -725,6 +765,11 @@ impl WindowState {
         object.insert("_overlayShowId".to_string(), json!(show_id));
         object.insert("_overlayGeneration".to_string(), json!(generation));
         object.insert("_overlayProbe".to_string(), json!(probe));
+        // 每帧都带，渲染端按它整体显隐，不用记「上一次」（见 apply_layout_concealed_if_visible）
+        object.insert(
+            "_overlayConceal".to_string(),
+            json!(self.geometry_concealed.load(Ordering::SeqCst)),
+        );
         Some(payload)
     }
 
@@ -738,6 +783,22 @@ impl WindowState {
                 self.active_generation.load(Ordering::SeqCst),
                 error,
             ));
+        }
+    }
+
+    /// 隐身改完几何后现身。只发显隐标志，不重放整份状态：重放 waiting 会让渲染端把准备动画
+    /// 重来一遍、清掉警告和输入源提示。带 probe，按新尺寸再要一次渲染确认，真被裁了
+    /// warn_if_content_clipped 才量得到（隐身期间那次确认是在旧尺寸里量的，已被跳过）。
+    fn emit_reveal(&self, app: &AppHandle) {
+        let Some(overlay) = app.get_webview_window("overlay") else { return; };
+        let payload = json!({
+            "_overlayShowId": self.active_show_id.load(Ordering::SeqCst),
+            "_overlayGeneration": self.active_generation.load(Ordering::SeqCst),
+            "_overlayProbe": true,
+            "_overlayConceal": false,
+        });
+        if let Err(error) = overlay.emit("overlay-state", payload) {
+            write_log_line(&format!("[overlay-layout] reveal emit FAILED error={:?}", error));
         }
     }
 
@@ -757,7 +818,15 @@ impl WindowState {
             return false;
         };
 
-        let position_error = self.apply_native_layout(app, &overlay, &layout);
+        // 窗口还看得见时换布局（胶囊还在、结果卡或失败卡就 present 上来了）同样会闪，走隐身那条路
+        let geometry_changes = self
+            .last_applied_layout
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+            != Some(&layout);
+        let position_error =
+            self.apply_layout_concealed_if_visible(app, &overlay, &layout, geometry_changes, "present");
         let show_error = show_overlay_window(&overlay).err();
         #[cfg(not(target_os = "macos"))]
         let top_error = overlay.set_always_on_top(true).err().map(|error| format!("{:?}", error));
@@ -849,6 +918,50 @@ impl WindowState {
                 (position, size) => Some(format!("position={:?} size={:?}", position, size)),
             }
         }
+    }
+
+    /// 窗口看得见的时候要改几何，一律走这里，别直接调 apply_native_layout。
+    ///
+    /// 为什么：apply_native_layout 先 set_position 再 set_size，两步之间、以及 webview 跟上新尺寸
+    /// 之前，屏幕上是「新位置 + 上一帧的画面」——窗口往左上长，上一帧的胶囊就在左上方闪一下
+    /// （2026-12 用户反馈的「字幕左上角黑块」）。把改几何合成一次系统调用也只能去掉前一半，
+    /// webview 画面跟上新尺寸要晚一两帧，后一半去不掉。
+    ///
+    /// 所以先让内容隐身（这一帧起每帧都带 `_overlayConceal: true`，渲染端整体 opacity 0），
+    /// 等它画出来再改几何，改完再现身。代价是内容消失约 80ms，只发生在可见期间改尺寸时；
+    /// 常见的情况（输入源提示、实时字幕）已经在 waiting 就留好了尺寸，不会走到这里。
+    ///
+    /// `geometry_changes` 由调用方说明几何是不是真的会变；不变就直接设（是空操作）。
+    fn apply_layout_concealed_if_visible(
+        &self,
+        app: &AppHandle,
+        overlay: &tauri::WebviewWindow,
+        layout: &OverlayLayout,
+        geometry_changes: bool,
+        reason: &str,
+    ) -> Option<String> {
+        let visible = overlay.is_visible().unwrap_or(false);
+        if !visible || !geometry_changes {
+            return self.apply_native_layout(app, overlay, layout);
+        }
+        // 先记下来，免得 update_overlay_state 下一帧（33ms 后）又判成「布局变了」再来一轮
+        *self.last_applied_layout.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(layout.clone());
+        let seq = {
+            let _gate = self.geometry_gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            self.geometry_requests.fetch_add(1, Ordering::SeqCst);
+            // 已经有一轮在等：它现身前会发现计数变了、按最新状态再设一轮，这里什么都不用做
+            if self.geometry_concealed.swap(true, Ordering::SeqCst) {
+                return None;
+            }
+            self.geometry_seq.fetch_add(1, Ordering::SeqCst) + 1
+        };
+        write_log_line(&format!(
+            "[overlay-layout] concealed geometry change reason={} layout={:?} seq={}",
+            reason, layout, seq,
+        ));
+        self.emit_latest(app, false);
+        spawn_concealed_geometry_change(app.clone(), seq);
+        None
     }
 
     fn recover_overlay(&self, app: &AppHandle, show_id: u64) {
@@ -1188,6 +1301,78 @@ fn spawn_topmost_keeper(app: AppHandle, show_id: u64) {
                 reassert_overlay_topmost(&app);
             }
         });
+}
+
+/// apply_layout_concealed_if_visible 的后半段：等隐身那一帧画出来 → 改几何 → 等新尺寸排版 → 现身。
+///
+/// 不在调用方的线程里等：update_overlay_state 等调用方要马上返回（录音中前端每 33ms 发一帧），
+/// 而且 update / present / hide 会在不同线程上并发进来。
+/// 中途 hide 了（geometry_seq 变了）就什么都不做：hide 自己会清空内容、复位标志。
+fn spawn_concealed_geometry_change(app: AppHandle, seq: u64) {
+    let worker_app = app.clone();
+    let spawned = thread::Builder::new()
+        .name("overlay-concealed-geometry".to_string())
+        .spawn(move || run_concealed_geometry_change(&worker_app, seq));
+    if let Err(error) = spawned {
+        // 线程起不来就别隐身了：当场设几何、现身，退回原来的表现，不能让内容一直藏着
+        write_log_line(&format!("[overlay-layout] concealed geometry thread FAILED seq={} error={:?}", seq, error));
+        let state = app.state::<WindowState>();
+        if let Some(overlay) = app.get_webview_window("overlay") {
+            let layout = state.overlay_layout.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+            state.apply_native_layout(&app, &overlay, &layout);
+            set_overlay_interactivity(&overlay, layout.is_interactive());
+        }
+        state.geometry_concealed.store(false, Ordering::SeqCst);
+        state.emit_reveal(&app);
+    }
+}
+
+fn run_concealed_geometry_change(app: &AppHandle, seq: u64) {
+    let state = app.state::<WindowState>();
+    thread::sleep(Duration::from_millis(CONCEAL_BEFORE_GEOMETRY_MS));
+    // 隐身期间又来了改几何的请求（布局、缩放、换屏都算，比如失败卡紧跟着输入源提示），
+    // 就按最新状态再设一轮。那些请求见到已在隐身就直接返回、全靠这里收尾，所以按请求计数比对，
+    // 而且「比对 + 现身」和请求方的「计数 + 判断是否在隐身」要在同一把锁（geometry_gate）里：
+    // 否则夹在中间的请求既没被这一轮设上，也开不了新一轮，窗口就停在错的尺寸上。
+    for round in 0..4 {
+        if state.geometry_seq.load(Ordering::SeqCst) != seq {
+            return;
+        }
+        let Some(overlay) = app.get_webview_window("overlay") else {
+            state.geometry_concealed.store(false, Ordering::SeqCst);
+            return;
+        };
+        let requests = state.geometry_requests.load(Ordering::SeqCst);
+        let layout = state.overlay_layout.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+        // 设两遍的原因见 follow_cursor_monitor：跨到缩放不同的显示器时第一遍会被 WM_DPICHANGED 改掉
+        state.apply_native_layout(app, &overlay, &layout);
+        let error = state.apply_native_layout(app, &overlay, &layout);
+        set_overlay_interactivity(&overlay, layout.is_interactive());
+        if layout.is_interactive() {
+            reassert_overlay_topmost(app);
+        }
+        thread::sleep(Duration::from_millis(REVEAL_AFTER_GEOMETRY_MS));
+        if state.geometry_seq.load(Ordering::SeqCst) != seq {
+            return;
+        }
+        let gate = state.geometry_gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let caught_up = state.geometry_requests.load(Ordering::SeqCst) == requests;
+        if !caught_up && round < 3 {
+            continue;
+        }
+        if !caught_up {
+            // 几轮都没追上（请求一直在来）：先现身，让下一帧状态更新把几何重新设一遍
+            *state.last_applied_layout.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        }
+        state.geometry_concealed.store(false, Ordering::SeqCst);
+        drop(gate);
+        state.emit_reveal(app);
+        write_log_line(&format!(
+            "[overlay-layout] revealed seq={} layout={:?} rounds={} caughtUp={} error={:?}",
+            seq, layout, round + 1, caught_up, error,
+        ));
+        return;
+    }
 }
 
 /// 真正执行 `overlay.hide()`，延后 `HIDE_AFTER_BLANK_MS` 给 webview 一帧时间画成空白。
@@ -1724,15 +1909,64 @@ mod tests {
         );
     }
 
-    /// 兜底不能兜过头：新一轮显示从 waiting 开始，那时必须真的回到基础尺寸，
-    /// 否则上一轮的大窗口会一直留着。
+    /// 兜底不能兜过头：新一轮显示从 waiting 开始，那时必须回到这一轮该有的尺寸，
+    /// 否则上一轮的字幕大窗口会一直留着。没开字幕时就是「胶囊 + 预留的提示行」。
     #[test]
-    fn a_new_waiting_phase_resets_to_the_base_layout() {
+    fn a_new_waiting_phase_drops_the_previous_streaming_bounds() {
         let layouts = layouts_after(&[
             json!({ "state": "listening", "streaming": true }),
             json!({ "state": "waiting", "elapsedSec": 0 }),
         ]);
-        assert_eq!(layouts, vec![OverlayLayout::Streaming, OverlayLayout::Base]);
+        assert_eq!(layouts, vec![OverlayLayout::Streaming, OverlayLayout::BaseWithMicHint]);
+    }
+
+    /// 回归钉（2026-12「启动悬浮窗时字幕左上角黑块一闪」）：录音中窗口不许再放大。
+    /// waiting 就按这次会用到的最大尺寸出现：提示行一律预留，实时字幕按前端预告预留；
+    /// 之后提示弹出、字幕开始、提示消失，几何都不变。
+    #[test]
+    fn waiting_reserves_the_largest_bounds_of_the_recording() {
+        // 没开字幕：胶囊 → 输入源提示弹出 → 提示 3 秒后消失
+        let layouts = layouts_after(&[
+            json!({ "state": "waiting", "elapsedSec": 0 }),
+            json!({ "state": "listening" }),
+            json!({ "state": "listening", "micSourceMode": "auto", "micSourceLabel": "Blackwire 5220" }),
+            json!({ "state": "listening", "micSourceLabel": "" }),
+            json!({ "state": "thinking" }),
+        ]);
+        assert!(layouts.iter().all(|layout| *layout == OverlayLayout::BaseWithMicHint), "{:?}", layouts);
+
+        // 开着字幕：字幕开始、提示弹出，都不改几何
+        let layouts = layouts_after(&[
+            json!({ "state": "waiting", "elapsedSec": 0, "streamingBounds": true }),
+            json!({ "state": "listening", "streaming": true }),
+            json!({ "state": "listening", "streaming": true, "micSourceLabel": "Blackwire 5220" }),
+            json!({ "state": "thinking" }),
+        ]);
+        assert!(layouts.iter().all(|layout| *layout == OverlayLayout::StreamingWithMicHint), "{:?}", layouts);
+
+        // 预告了字幕但这次没开成（云端模型不支持实时）：也不缩回去
+        let layouts = layouts_after(&[
+            json!({ "state": "waiting", "elapsedSec": 0, "streamingBounds": true }),
+            json!({ "state": "listening" }),
+        ]);
+        assert_eq!(layouts, vec![OverlayLayout::StreamingWithMicHint, OverlayLayout::StreamingWithMicHint]);
+
+        // streamingBounds 只对 waiting 生效，别的状态照旧看 streaming
+        assert_eq!(
+            layouts_after(&[json!({ "state": "thinking", "streamingBounds": true })]),
+            vec![OverlayLayout::Base],
+        );
+    }
+
+    /// 渲染端按每帧的 `_overlayConceal` 显隐整块内容，不记上一次；所以每一帧都必须带上它，
+    /// 否则隐身之后漏带一帧，内容会在改几何的半途露出来。
+    #[test]
+    fn every_emitted_frame_says_whether_content_is_concealed() {
+        let state = WindowState::new();
+        *state.latest_overlay_payload.lock().unwrap() = Some(json!({ "state": "listening" }));
+        assert_eq!(state.payload_for_emit(false).unwrap()["_overlayConceal"], json!(false));
+        state.geometry_concealed.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(state.payload_for_emit(true).unwrap()["_overlayConceal"], json!(true));
     }
 
     fn native_window() -> serde_json::Value {

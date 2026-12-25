@@ -312,7 +312,12 @@ export class OverlayService {
     } catch { /* 原生钩子不可用时不影响文本插入 */ }
   }
 
-  showWaiting() {
+  /**
+   * @param reserveStreaming 这次多半会开实时字幕：让原生窗口一出现就是字幕尺寸。
+   *   否则先按胶囊尺寸显示、进 listening 再放大，放大那一帧会在字幕区左上角闪一个黑块
+   *   （见 window/mod.rs 的 reserve_streaming）。只影响窗口尺寸，不会画出字幕气泡。
+   */
+  showWaiting({ reserveStreaming = false }: { reserveStreaming?: boolean } = {}) {
     this.currentState = 'waiting'
     this.clearMicSourceHint()
     this.enterTransientState('off', 0)
@@ -320,6 +325,7 @@ export class OverlayService {
     void bridge.presentOverlay({
       state: 'waiting',
       elapsedSec: 0,
+      ...(reserveStreaming ? { streamingBounds: true } : {}),
       ...this.getMicSourceHintPayload(),
       ...this.getCommonPayload(),
     })

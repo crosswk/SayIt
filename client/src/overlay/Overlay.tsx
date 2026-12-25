@@ -102,6 +102,10 @@ interface OverlayPayload {
   _overlayShowId?: number
   _overlayGeneration?: number
   _overlayProbe?: boolean
+  /** 原生侧要在窗口可见时改尺寸，先让整块内容隐身（window/mod.rs 的 apply_layout_concealed_if_visible） */
+  _overlayConceal?: boolean
+  /** 外观设置里的悬浮窗长度（CSS px），胶囊最宽到这里 */
+  baseWidth?: number
 }
 
 const DEFAULT_BAR_COUNT = 24
@@ -157,6 +161,8 @@ export default function Overlay() {
   const [micSourceMode, setMicSourceMode] = useState<'auto' | 'fixed' | null>(null)
   const [micSourceLabel, setMicSourceLabel] = useState('')
   const [modeLabel, setModeLabel] = useState('')
+  const [concealed, setConcealed] = useState(false)
+  const [baseWidth, setBaseWidth] = useState(0)
   const rootRef = useRef<HTMLDivElement | null>(null)
   const pillRef = useRef<HTMLDivElement | null>(null)
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -224,6 +230,9 @@ export default function Overlay() {
     const handleOverlayState = (data: unknown) => {
       const payload = data as OverlayPayload
       if (typeof payload._overlayShowId === 'number') setPresentationId(payload._overlayShowId)
+      // 原生侧每帧都带这个字段；没带（旧的原生端）就当不隐身
+      setConcealed(payload._overlayConceal === true)
+      if (typeof payload.baseWidth === 'number' && payload.baseWidth > 0) setBaseWidth(payload.baseWidth)
       // 语言先落地再渲染本帧：悬浮窗没有自己的初始化时机，语言只能随 payload 来。
       // setLocale 对同值是空操作，所以每帧都调也不会造成额外重渲染。
       if (isLocale(payload.locale)) setLocale(payload.locale)
@@ -635,6 +644,9 @@ export default function Overlay() {
     <div
       ref={rootRef}
       className="pointer-events-none flex h-full items-end justify-center pb-4"
+      // 隐身用 opacity：子元素改不回来（visibility 会被子元素的 visible 覆盖），也不影响排版和测量。
+      // 用内联样式，不用类名（pitfalls 11：类名要扫源码才产出，旧 CSS 产物里会静默失效）。
+      style={concealed ? { opacity: 0 } : undefined}
     >
       {/* blank：一个子节点都不要（连胶囊底色都不画）。见 OverlayState 上的注释 ——
           它的整个用途就是让"隐藏前留在合成器里的那一帧"是空的。
@@ -933,7 +945,13 @@ export default function Overlay() {
           <div
             ref={pillRef}
             className={`relative flex max-w-[calc(100vw-8px)] items-center overflow-hidden whitespace-nowrap rounded-full px-4 py-2${recordingPhase && recordingVisualPhase === 'preparing' ? ' overlay-pill-recording-waiting' : ''}${recordingPhase && recordingVisualPhase === 'listening' ? ' overlay-pill-recording-listening' : ''}`}
-            style={{ minHeight: '38px' }}
+            style={{
+              minHeight: '38px',
+              // 录音期间窗口会预留得比胶囊宽（输入源提示、实时字幕的位置，见 window/mod.rs 的
+              // apply_payload_layout），胶囊的上限不能再跟着窗口走，否则「悬浮窗长度」选短了也会被撑长。
+              // 只管录音这几态：toast / error 的文案也画在胶囊里、不换行，压到短档位的宽度会被裁掉。
+              ...((recordingPhase || state === 'thinking') && baseWidth > 0 ? { maxWidth: `min(calc(100vw - 8px), ${baseWidth - 8}px)` } : {}),
+            }}
           >
             <span
               key={presentationId}

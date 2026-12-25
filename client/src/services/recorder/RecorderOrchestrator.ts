@@ -1712,7 +1712,11 @@ export class RecorderOrchestrator {
     )
     // 先给用户即时视觉反馈；overlay 不聚焦，因此后续原生上下文捕获仍指向原目标窗口。
     // 首次 WebView 已在启动空闲期预热，正常情况下这里只剩一次轻量 show + emit。
-    this.overlayService.showWaiting()
+    // 字幕到底开不开要等 applyStreamingActive 读完设置，这里不能等，所以按缓存的开关先猜：
+    // 猜对了窗口一出来就是字幕尺寸；猜错（云端模型不支持实时）只是多一块透明、点击穿透的区域。
+    this.overlayService.showWaiting({
+      reserveStreaming: this.settings.streamingDisplay && this.provider.mode !== 'server',
+    })
     // 不等待上下文捕获、Provider 建连或 AudioWorklet 初始化：提前拿到系统静音标志，
     // 好让第一帧 PCM 一到就能立刻裁决（标志本身不足以判定，见 pendingOsMicMuted）。
     void this.micLevel.checkConfiguredMicMuted(runId)
