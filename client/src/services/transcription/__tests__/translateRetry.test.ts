@@ -29,6 +29,16 @@ function sentPrompts(): string[] {
   return mocks.invoke.mock.calls.map((call) => (call[1] as { request: { system_prompt: string } }).request.system_prompt)
 }
 
+describe('没有可整理的内容', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('识别结果只有标点时不调用 AI，原样返回', async () => {
+    const result = await translate('。……')
+    expect(mocks.invoke).not.toHaveBeenCalled()
+    expect(result).toMatchObject({ llmText: '。……', aiAttempted: false, aiReason: 'empty_asr' })
+  })
+})
+
 describe('语音翻译「没翻译」重试', () => {
   beforeEach(() => {
     vi.clearAllMocks()

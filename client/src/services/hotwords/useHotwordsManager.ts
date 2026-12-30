@@ -38,6 +38,9 @@ export function builtinInputKey(setKey: string) {
   return `builtin:${setKey}`
 }
 
+/** 采纳推荐热词时放进的分类。固定 id：用户删掉之后再采纳会重新建一个，不会和别的分类混 */
+export const SUGGESTED_THEME_ID = 'theme_suggested'
+
 export function useHotwordsManager() {
   const [state, dispatch] = useReducer(hotwordsReducer, initialHotwordsState)
   const {
@@ -309,6 +312,49 @@ export function useHotwordsManager() {
   ])
 
   /**
+   * 采纳一个推荐的热词（见 suggest.ts）。放进专门的「推荐添加」分类：混进用户自己的分类，
+   * 以后就分不清哪些是他自己加的；单独一类也方便整类关掉或删掉。分类不在就新建一个放最前面、打开，
+   * 和「新建分类」一样。用户把这一类关了的话不替他打开，词照样加进去。
+   */
+  const addSuggestedWord = useCallback(async (word: string) => {
+    const clean = word.trim()
+    if (!clean) return
+
+    const existing = customThemes.find((theme) => theme.id === SUGGESTED_THEME_ID)
+    if (existing?.words.includes(clean)) return
+    const nextThemes = existing
+      ? customThemes.map((theme) => theme.id === SUGGESTED_THEME_ID ? { ...theme, words: [...theme.words, clean] } : theme)
+      : [{ id: SUGGESTED_THEME_ID, name: t('dict.suggest.themeName'), words: [clean] }, ...customThemes]
+    const nextActiveMap = existing ? customThemeActive : { ...customThemeActive, [SUGGESTED_THEME_ID]: true }
+
+    const currentAllSourceWords = collectAllSourceWords(builtinSetWords, customThemes)
+    const preservedWords = hotwords.filter((w) => !currentAllSourceWords.has(w))
+    const updated = composeHotwords(
+      preservedWords,
+      builtinSetWords,
+      builtinSetActive,
+      nextThemes,
+      nextActiveMap,
+    )
+
+    setSnapshot({ customThemes: nextThemes, customThemeActive: nextActiveMap, hotwords: updated })
+
+    await Promise.all([
+      persistCustomThemeStates(nextThemes, nextActiveMap),
+      syncToBackend(updated),
+    ])
+  }, [
+    builtinSetActive,
+    builtinSetWords,
+    customThemeActive,
+    customThemes,
+    hotwords,
+    persistCustomThemeStates,
+    setSnapshot,
+    syncToBackend,
+  ])
+
+  /**
    * 拖拽调整自定义热词分类的顺序。
    * 顺序不只是好看：合并后的热词表会按顺序截断到 MAX_HOTWORDS，且部分模型只吃前一小段，
    * 所以越靠前的分类越容易真正生效。
@@ -575,6 +621,7 @@ export function useHotwordsManager() {
     addTheme,
     addWordsToTheme,
     addWordsToBuiltinSet,
+    addSuggestedWord,
     removeTheme,
     moveTheme,
     toggleCustomTheme,

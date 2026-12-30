@@ -12,6 +12,10 @@
 // 线程模型：Session 是 Send 但不是 Sync，run 要 &mut self；同一个 Model 同时
 // 只允许一个 run 在飞（库内部用 per-model 锁保证）。所以这里用一个全局
 // Mutex<Option<Loaded>> 常驻，推理时拿 &mut。
+//
+// 进程模型：加载和推理（`ensure_loaded` / `transcribe_with_cache`）只在引擎子进程里跑，
+// 显卡驱动崩了带不走主程序（见 engine_host）。文件末尾「对外接口」那一组函数在主进程里
+// 调用，经调度器转发给子进程。
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -19,11 +23,13 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 use transcribe_cpp::{
-    Backend, CancelToken, DeviceType, Feature, Itn, Model, ModelOptions, Pnc, RunOptions,
-    Session, SessionOptions,
+    Backend, CancelToken, Device, DeviceType, Error as EngineError, Feature, Itn, Model,
+    ModelOptions, Pnc, RunOptions, Session, SessionOptions,
 };
 #[cfg(test)]
 use transcribe_cpp::TimestampKind;
+
+use super::engine_host::{self, protocol::LoadedInfo, supervisor::Spec};
 
 // 生产路径一律走 checked_model_dir（先校验 id 再拼路径），未校验的版本只留给测试。
 #[cfg(test)]
@@ -46,11 +52,8 @@ pub(crate) struct Loaded {
     backend: String,
     /// 实际绑定的设备描述（如 "NVIDIA GeForce RTX 4060"）。
     ///
-    /// 必须如实回报，不能拿"用户选了哪张"顶替：`gpu_device` 索引 0 是上游的
-    /// 自动哨兵，选中 registry 索引 0 那张卡时我们传的是 0，最终由库的探测顺序
-    /// 决定用哪张（独显优先）。绝大多数情况两者一致，但集显排在索引 0、机器
-    /// 又有独显时就会不一致 —— 那时界面必须显示真实结果，否则用户永远查不出
-    /// "我设了却没生效"。
+    /// 必须如实回报，不能拿"用户选了哪张"顶替：选中的卡不在了会回落到自动，
+    /// 那时界面必须显示真实结果，否则用户永远查不出"我设了却没生效"。
     device: Option<String>,
     /// 本 session 能接受的最长音频（毫秒）。0 = 无实际上限。
     max_audio_ms: i64,
@@ -64,6 +67,8 @@ pub(crate) struct Loaded {
     languages: Vec<String>,
     /// 一个标点都没给时要不要重试。只有 Fun-ASR Nano 需要，原因见 `restore_punctuation`。
     punct_retry: bool,
+    /// 识别时怎么带热词；limit 为 0 = 这个模型不带。见 `catalog::hotword_policy`。
+    hotword_policy: super::catalog::HotwordPolicy,
     session: Session,
 }
 
@@ -83,6 +88,8 @@ static STATUS: Mutex<EngineStatus> = Mutex::new(EngineStatus {
     loading_model: None,
     backend: None,
     device: None,
+    engine_pid: None,
+    fallback: None,
 });
 
 struct EngineStatus {
@@ -92,6 +99,19 @@ struct EngineStatus {
     backend: Option<String>,
     /// 实际绑定的设备描述；None = 未加载或库没报。见 `Loaded::device`。
     device: Option<String>,
+    /// 引擎子进程，算内存占用用。
+    engine_pid: Option<u32>,
+    /// 显卡出过错、现在用的是降过档的配置。见 engine_host。
+    fallback: Option<GpuFallback>,
+}
+
+/// 降过档时给界面看的说明。
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct GpuFallback {
+    /// "gpu_compat" 或 "cpu"。
+    pub level: String,
+    pub reason: String,
+    pub at: String,
 }
 
 fn mark_loading(model_id: &str) {
@@ -101,26 +121,41 @@ fn mark_loading(model_id: &str) {
         // 已经不存在的后端。
         status.backend = None;
         status.device = None;
+        status.engine_pid = None;
     }
 }
 
-fn mark_loaded(backend: &str, device: Option<&str>) {
+pub(crate) fn mark_loaded(backend: &str, device: Option<&str>, engine_pid: Option<u32>) {
     if let Ok(mut status) = STATUS.lock() {
         status.backend = Some(backend.to_string());
         status.device = device.map(|d| d.to_string());
+        status.engine_pid = engine_pid;
     }
 }
 
-fn mark_unloaded() {
+pub(crate) fn mark_unloaded() {
     if let Ok(mut status) = STATUS.lock() {
         status.backend = None;
         status.device = None;
+        status.engine_pid = None;
     }
+}
+
+pub(crate) fn set_gpu_fallback(fallback: Option<GpuFallback>) {
+    if let Ok(mut status) = STATUS.lock() {
+        status.fallback = fallback;
+    }
+}
+
+/// 调度器在整个「起进程 + 加载（可能换几档）」期间持有它。
+pub(crate) fn begin_loading(model_id: &str) -> LoadingGuard {
+    mark_loading(model_id);
+    LoadingGuard
 }
 
 /// 离开 `ensure_loaded` 时一定清掉"加载中"标记。中途任何一个 `?` 提前返回
 /// （没下载 / 加载失败 / 建 session 失败）都不能让界面永远停在"正在加载"。
-struct LoadingGuard;
+pub(crate) struct LoadingGuard;
 
 impl Drop for LoadingGuard {
     fn drop(&mut self) {
@@ -143,9 +178,10 @@ static INIT: std::sync::Once = std::sync::Once::new();
 /// 收益为零（0.1.8 前的实际情况，用户反馈"即便使用云 API 模式也持续占用 GPU"）。
 /// 而且上游标注 idempotent 但 NOT retryable，进程内没有反注册路径 —— 注册了就撤不回来。
 ///
-/// 生产调用点只有两个，都在真正需要本地引擎的那一刻：
+/// 生产调用点只有两个，都在引擎子进程里、都在真正需要本地引擎的那一刻：
 /// - `ensure_loaded()` —— 所有模型加载的必经之路（`preload` / `transcribe` 都走它）
-/// - `describe_devices()` —— 本地模式的设置页与用户主动打开的诊断页
+/// - `engine_devices()` —— 本地模式的设置页与用户主动打开的诊断页要设备列表
+/// 主进程不调它，所以显卡驱动不会进主进程。
 ///
 /// 目前只扫 exe 旁边的模块目录（build.rs 会把 transcribe.dll + ggml-*.dll 放那儿）。
 /// 注意 `init_backends(dir)` 只扫**一个**目录，不是"追加一个目录"：所以将来做
@@ -181,7 +217,7 @@ pub fn model_is_downloaded(model_id: &str) -> bool {
 }
 
 /// 一个已注册的计算设备，给前端（诊断页 / 设置页）展示用。
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct GgufDevice {
     /// "cpu" / "vulkan" / …
     pub kind: String,
@@ -194,53 +230,45 @@ pub struct GgufDevice {
     /// `kind:name`。**绝不能存 registry 索引** —— 上游明确说索引会随驱动更新
     /// 或换机器变动，存索引等于让用户的选择在某次驱动更新后静默指向另一张卡。
     pub id: String,
-    /// ggml registry 索引，也就是 `ModelOptions::gpu_device` 的取值空间。
-    /// 带给前端只为排序与调试展示，不作为持久化标识。
+    /// ggml registry 索引。带给前端只为排序与调试展示，不作为持久化标识。
     pub index: usize,
-    /// 是不是 GPU/IGPU（只有这两类能被显式指定）。CPU 与 BLAS 之类的 ACCEL 设备
-    /// 传给 `gpu_device` 会被上游判成 INVALID_ARG，整次加载失败。
+    /// 是不是 GPU/IGPU。设置页只让选这两类。
     pub is_gpu: bool,
     /// 集显。只有集显时「自动」会先实测它和 CPU 谁快，见 `load_fastest_with_igpu`。
     pub integrated: bool,
 }
 
-/// 把设置里存的显卡标识解析成 `ModelOptions::gpu_device`。
+/// 把设置里存的显卡标识解析成 `ModelOptions::device`。None = 交给库自动挑
+/// （独显优先，各档内按注册顺序）。
 ///
-/// 返回值是 ggml registry 索引，0 = 交给库自动挑（独显优先，各档内按注册顺序）。
+/// 指定了设备就只用它，加载不了直接报错、不会悄悄换一张，所以选中的卡有任何
+/// 问题（不在了、不是 GPU、后端设成了 CPU）都在这里回落到自动。
 ///
-/// 三条硬规则，违反任意一条上游都会直接 `TRANSCRIBE_ERR_INVALID_ARG`、
-/// 让整次模型加载失败（不是回落，是报错）：
-/// 1. 请求 CPU 后端时必须是 0 —— 没有 GPU 可选。
-/// 2. 只能指向 GPU/IGPU 设备。
-/// 3. 必须在 `[0, device_count)` 范围内。
-///
-/// 还有一条不是错误但会让结果与用户预期不符：**索引 0 是"自动"哨兵，没办法
-/// 显式选中 registry 索引 0 那张卡**。实际影响很小，因为自动探测本来就是独显
-/// 优先、同档按注册顺序，所以"第一张独显"就是自动的结果；真正落空的只有
-/// "索引 0 是集显、机器还有独显、用户偏要用集显"这一种组合。那种情况下只能
-/// 靠 `GGML_VK_VISIBLE_DEVICES` 在进程启动前限制可见设备。
-///
-/// 所以加载完成后一律用 `Model::device()` 把**实际**绑定的设备回报给界面，
-/// 不拿用户的选择顶替 —— 见 `Loaded::device`。
-fn resolve_gpu_device(selected: &str, accelerator: &str) -> i32 {
+/// 加载完成后一律用 `Model::device()` 把**实际**绑定的设备回报给界面，见 `Loaded::device`。
+fn resolve_gpu_device(selected: &str, accelerator: &str) -> Option<Device> {
     if selected.is_empty() || selected == "auto" {
-        return 0;
+        return None;
     }
-    pick_gpu_device_index(&describe_devices(), selected, accelerator)
+    let index = pick_gpu_device_index(&engine_devices(), selected, accelerator)?;
+    transcribe_cpp::devices()
+        .into_iter()
+        .enumerate()
+        .find(|(i, d)| d.index.unwrap_or(*i) == index)
+        .map(|(_, d)| d)
 }
 
 /// `resolve_gpu_device` 的决策部分，抽出来是为了能不碰真实硬件地测。
 /// 所有的回落分支都在这里，枚举设备那一步留在调用方。
-fn pick_gpu_device_index(devices: &[GgufDevice], selected: &str, accelerator: &str) -> i32 {
+fn pick_gpu_device_index(devices: &[GgufDevice], selected: &str, accelerator: &str) -> Option<usize> {
     if selected.is_empty() || selected == "auto" {
-        return 0;
+        return None;
     }
     if accelerator == "cpu" {
         log::warn!(
             "A specific GPU ({}) is selected but the compute backend is set to CPU; ignoring the GPU selection",
             selected
         );
-        return 0;
+        return None;
     }
     let Some(dev) = devices.iter().find(|d| d.id == selected) else {
         // 换了显卡、拔了外置 GPU、驱动没起来都会走到这里。回落到自动而不是报错：
@@ -249,25 +277,17 @@ fn pick_gpu_device_index(devices: &[GgufDevice], selected: &str, accelerator: &s
             "The selected GPU ({}) is not among the registered compute devices; falling back to automatic selection",
             selected
         );
-        return 0;
+        return None;
     };
     if !dev.is_gpu {
         log::warn!(
             "The selected compute device ({}) is not a GPU; falling back to automatic selection",
             dev.name
         );
-        return 0;
-    }
-    if dev.index == 0 {
-        // 不是失败：0 就是自动，而自动的探测顺序本来就会先挑这一档里的独显。
-        log::info!(
-            "The selected GPU ({}) sits at registry index 0, which is the automatic sentinel; the library will pick it by probe order",
-            dev.name
-        );
-        return 0;
+        return None;
     }
     log::info!("Requesting GPU device {} ({})", dev.index, dev.name);
-    dev.index as i32
+    Some(dev.index)
 }
 
 /// 诊断信息：已注册的计算设备 + 当前绑定的后端。
@@ -283,9 +303,11 @@ pub struct GgufDiagnostics {
     /// 界面这时该说"正在加载"，而不是"模型未加载"。
     pub loading_model: Option<String>,
     pub native_version: String,
-    /// 当前进程的工作集（MB）。核显机器上模型权重也算在这里面，所以这个数
-    /// 就是用户在任务管理器看到的那个数。
+    /// 主进程加引擎进程的工作集（MB）。核显机器上模型权重也算在这里面，所以这个数
+    /// 就是用户在任务管理器看到的那个数（两个 sayit.exe 加起来）。
     pub process_memory_mb: u64,
+    /// 显卡出过错、现在用的是降过档的配置。
+    pub gpu_fallback: Option<GpuFallback>,
 }
 
 /// **必须是 async。** Tauri 把同步命令放在主线程执行，而主线程就是 UI 事件循环；
@@ -300,10 +322,63 @@ pub async fn gguf_asr_diagnostics() -> Result<GgufDiagnostics, String> {
         current_device: current_device(),
         loading_model: loading_model(),
         native_version: transcribe_cpp::version(),
-        process_memory_mb: process_memory_mb(),
+        process_memory_mb: process_memory_mb() + engine_memory_mb(),
+        gpu_fallback: STATUS.lock().ok().and_then(|s| s.fallback.clone()),
     })
     .await
     .map_err(|e| format!("Failed to read local engine state: {}", e))
+}
+
+/// 忘掉记下的显卡故障。前端随后调 `preload_local_model` 重新加载。
+#[tauri::command]
+pub async fn retry_local_gpu() -> Result<(), String> {
+    tokio::task::spawn_blocking(|| engine_host::supervisor::supervisor().retry_gpu())
+        .await
+        .map_err(|e| format!("Failed to reset the GPU state: {}", e))
+}
+
+/// 引擎子进程的工作集，MB；没有引擎进程时是 0。
+fn engine_memory_mb() -> u64 {
+    let Some(pid) = STATUS.lock().ok().and_then(|s| s.engine_pid) else {
+        return 0;
+    };
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::ProcessStatus::{
+            GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+        };
+        use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+        let Ok(handle) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) })
+        else {
+            return 0;
+        };
+        let mut counters = PROCESS_MEMORY_COUNTERS {
+            cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
+            ..Default::default()
+        };
+        let ok = unsafe {
+            GetProcessMemoryInfo(
+                handle,
+                &mut counters,
+                std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
+            )
+        };
+        let _ = unsafe { CloseHandle(handle) };
+        if ok.is_ok() {
+            return (counters.WorkingSetSize / (1024 * 1024)) as u64;
+        }
+        0
+    }
+    #[cfg(target_os = "macos")]
+    {
+        crate::platform::macos::sysinfo::other_process_memory_mb(pid)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = pid;
+        0
+    }
 }
 
 /// 当前进程的工作集，MB。用来回答"这个模型到底吃多少内存"——权重体积不等于
@@ -342,15 +417,18 @@ pub fn process_memory_mb() -> u64 {
     }
 }
 
-/// 列出已注册的计算设备，给诊断页 / 设置页用。
-///
-/// 自己负责注册后端（启动路径上已经不做了），否则拿到的永远是空列表。
+/// 列出计算设备，给诊断页 / 设置页用。由引擎子进程枚举，有缓存。
 ///
 /// 这不会让云 / 服务器模式的用户白付 Vulkan 初始化：本函数只有两个调用点，
 /// `LocalModeSection` 的 GPU 摘要（`VoiceEnginePage` 里由 `workMode === 'local'`
 /// 门住，只在本地模式渲染）和用户主动打开的诊断页。两者都意味着用户正在查看
 /// 本地引擎的硬件信息，这时枚举设备就是他要的结果。
 pub fn describe_devices() -> Vec<GgufDevice> {
+    engine_host::supervisor::list_devices()
+}
+
+/// 引擎进程里枚举已注册的计算设备。自己负责注册后端，否则拿到的永远是空列表。
+pub(crate) fn engine_devices() -> Vec<GgufDevice> {
     init_backends();
     transcribe_cpp::devices()
         .into_iter()
@@ -434,8 +512,8 @@ fn resolve_backend(pref: &str) -> Backend {
 /// 加载模型（若 key 未变则复用）。`accelerator` 取 "auto" | "cpu" | "gpu"，
 /// `gpu_device` 是 `GgufDevice::id`（空 = 自动挑）。
 /// 换加速器或换显卡都要重建：设备是 Model::load_with 时绑定的，之后改不了。
-fn ensure_loaded(model_id: &str, accelerator: &str, gpu_device: &str) -> Result<(), String> {
-    // 后端注册的**唯一生产入口之一**（另一个是 describe_devices）。启动路径上不再注册，
+pub(crate) fn ensure_loaded(model_id: &str, accelerator: &str, gpu_device: &str) -> Result<(), String> {
+    // 后端注册的**唯一生产入口之一**（另一个是 engine_devices）。启动路径上不再注册，
     // 所以这里必须自己保证前置条件：dynamic-backends 构建下不先注册就 Model::load_with
     // 会直接报 TRANSCRIBE_ERR_BACKEND，而下面 resolve_backend 里的 backend_available()
     // 也要靠它才能看到 GPU。
@@ -472,7 +550,7 @@ fn ensure_loaded(model_id: &str, accelerator: &str, gpu_device: &str) -> Result<
     // 「自动」+ 只有集显：集显不一定比 CPU 快（Vulkan 在不少集显上反而更慢），
     // 实测一次再定，见 load_fastest_with_igpu。有独显、或用户明确选了 GPU/CPU/某张卡时照旧。
     let auto_igpu = if accelerator == "auto" && (gpu_device.is_empty() || gpu_device == "auto") {
-        only_integrated_gpu(&describe_devices()).map(|d| d.id.clone())
+        only_integrated_gpu(&engine_devices()).map(|d| d.id.clone())
     } else {
         None
     };
@@ -480,22 +558,18 @@ fn ensure_loaded(model_id: &str, accelerator: &str, gpu_device: &str) -> Result<
     let (entry, arch, load_ms, warmup_ms) = match auto_igpu {
         Some(igpu_id) => load_fastest_with_igpu(model_id, &path, accelerator, gpu_device, &igpu_id)?,
         None => {
-            let options = ModelOptions {
-                backend: resolve_backend(accelerator),
-                // 0 = 自动/首个匹配；非 0 = 指定的 ggml registry 索引。见 resolve_gpu_device。
-                gpu_device: resolve_gpu_device(gpu_device, accelerator),
-            };
+            let options = model_options(resolve_backend(accelerator), resolve_gpu_device(gpu_device, accelerator));
             let (mut entry, arch) = load_entry(model_id, &path, accelerator, gpu_device, &options)?;
             let load_ms = start.elapsed().as_millis();
             // 预热：见 warmup() 的说明。必须在放进缓存之前做完，否则并发的第一次转写会
             // 抢在预热之前跑，白付一次 pipeline 编译。
-            let warmup_ms = warmup(&mut entry);
+            let warmup_ms = warmup(&mut entry)?;
             (entry, arch, load_ms, warmup_ms)
         }
     };
 
     log::info!(
-        "GGUF ASR ready in {}ms (load {}ms + warmup {}ms): {} arch={} backend={} device={} langs={} max_audio_ms={} itn={} pnc={}",
+        "GGUF ASR ready in {}ms (load {}ms + warmup {}ms): {} arch={} backend={} device={} langs={} max_audio_ms={} itn={} pnc={} hotword_limit={} hotword_ascii_only={}",
         start.elapsed().as_millis(),
         load_ms,
         warmup_ms,
@@ -506,10 +580,12 @@ fn ensure_loaded(model_id: &str, accelerator: &str, gpu_device: &str) -> Result<
         entry.languages.len(),
         entry.max_audio_ms,
         entry.supports_itn,
-        entry.supports_pnc
+        entry.supports_pnc,
+        entry.hotword_policy.limit,
+        entry.hotword_policy.ascii_only
     );
 
-    mark_loaded(&entry.backend, entry.device.as_deref());
+    mark_loaded(&entry.backend, entry.device.as_deref(), None);
     *cache = Some(entry);
     // 必须在释放 CACHE 锁之前刷新；否则空闲守护线程可能在这里插入并卸载
     // 刚加载完成、马上要用于推理的模型。
@@ -545,11 +621,18 @@ fn load_entry(
             None
         }
     };
-    let caps = model.capabilities();
+    let caps = model
+        .capabilities()
+        .map_err(|e| format!("Failed to load model ({}): {}", model_id, e))?;
     let arch = model.arch();
     let languages = caps.languages.clone();
     let supports_itn = model.supports(Feature::Itn);
     let supports_pnc = model.supports(Feature::Pnc);
+    let hotword_policy = if model.supports(Feature::Vocabulary) {
+        super::catalog::hotword_policy(model_id)
+    } else {
+        super::catalog::HotwordPolicy::default()
+    };
     let session = model
         .session_with(&session_options())
         .map_err(|e| format!("Failed to create session ({}): {}", model_id, e))?;
@@ -570,9 +653,23 @@ fn load_entry(
         supports_pnc,
         languages,
         punct_retry: arch == "funasr_nano",
+        hotword_policy,
         session,
     };
     Ok((entry, arch))
+}
+
+/// 加载参数。
+///
+/// `no_mmap`：库默认把权重文件映射进内存，Windows 上被映射的文件删不掉、挪不走，
+/// 而设置页可以删模型、搬模型目录。整个读进内存，和升级引擎之前一样。
+fn model_options(backend: Backend, device: Option<Device>) -> ModelOptions {
+    ModelOptions {
+        backend,
+        device,
+        no_mmap: true,
+        ..Default::default()
+    }
 }
 
 /// 建 session 的参数。只改 CPU 线程数，其余用库默认。
@@ -710,7 +807,12 @@ fn speed_pick_path() -> PathBuf {
 }
 
 fn speed_pick_key(model_id: &str, igpu_id: &str) -> String {
-    format!("{}|{}|{}", model_id, igpu_id, transcribe_cpp::version())
+    let key = format!("{}|{}|{}", model_id, igpu_id, transcribe_cpp::version());
+    // 兼容档关掉了一批显卡特性，测出来的快慢不能给正常档用
+    if std::env::var(engine_host::worker::LEVEL_ENV).is_ok_and(|l| l == "gpu_compat") {
+        return format!("{key}|compat");
+    }
+    key
 }
 
 fn read_speed_picks() -> std::collections::HashMap<String, SpeedPick> {
@@ -749,13 +851,13 @@ fn load_fastest_with_igpu(
     gpu_device: &str,
     igpu_id: &str,
 ) -> Result<(Loaded, String, u128, u128), String> {
-    let cpu_options = ModelOptions { backend: Backend::Cpu, gpu_device: 0 };
-    let gpu_options = ModelOptions { backend: Backend::Auto, gpu_device: 0 };
+    let cpu_options = model_options(Backend::Cpu, None);
+    let gpu_options = model_options(Backend::Auto, None);
     let load_warm = |options: &ModelOptions| -> Result<(Loaded, String, u128, u128), String> {
         let t0 = Instant::now();
         let (mut entry, arch) = load_entry(model_id, path, accelerator, gpu_device, options)?;
         let load_ms = t0.elapsed().as_millis();
-        let warmup_ms = warmup(&mut entry);
+        let warmup_ms = warmup(&mut entry)?;
         Ok((entry, arch, load_ms, warmup_ms))
     };
 
@@ -848,12 +950,13 @@ const WARMUP_SEC: usize = 2;
 /// 加载阶段。不预热的话这笔一次性开销会落在用户的第一次口述上 —— 实测 1.7B 在
 /// Vulkan 上第一次解码 8.7 s、第二次同样长度只要 2.6 s。
 ///
-/// 返回耗时（毫秒）。失败不算错误：预热只是优化，失败了顶多第一次慢一点。
-fn warmup(entry: &mut Loaded) -> u128 {
+/// 返回耗时（毫秒）。一般的失败不算错误：预热只是优化，失败了顶多第一次慢一点。
+/// 后端错误例外：说明这张卡现在算不了，交给调度器换一档。
+fn warmup(entry: &mut Loaded) -> Result<u128, String> {
     let t0 = Instant::now();
     let pcm = warmup_pcm(WARMUP_SEC);
     if pcm.is_empty() {
-        return 0;
+        return Ok(0);
     }
     // 预热只为建 pipeline，语言无所谓，用自动检测即可
     let opts = run_options(
@@ -863,9 +966,13 @@ fn warmup(entry: &mut Loaded) -> u128 {
         entry.supports_pnc,
     );
     if let Err(e) = entry.session.run(&pcm, &opts) {
-        log::warn!("Warm-up inference failed; functionality is unaffected, but the first run will be slower: {}", e);
+        let e = format!("Warm-up inference failed: {}", e);
+        if is_backend_error(&e) && !entry.backend.to_lowercase().contains("cpu") {
+            return Err(e);
+        }
+        log::warn!("{}; functionality is unaffected, but the first run will be slower", e);
     }
-    t0.elapsed().as_millis()
+    Ok(t0.elapsed().as_millis())
 }
 
 /// 内嵌音频的前 `max_sec` 秒（16 kHz mono f32）。
@@ -936,11 +1043,12 @@ fn run_options(
 }
 
 /// 用常驻 session 转写。超过 session 上限的音频按上限切段顺序解码。
-/// `language` 是每次转写传入的运行时参数，不影响模型缓存。
-fn transcribe_with_cache(
+/// `language` / `hotwords` 是每次转写传入的运行时参数，不影响模型缓存。
+pub(crate) fn transcribe_with_cache(
     samples: &[f32],
     sample_rate: usize,
     language: &str,
+    hotwords: &[String],
     cancel: Option<&CancelToken>,
 ) -> Result<String, String> {
     let mut cache = CACHE.lock().map_err(|e| format!("Failed to acquire model cache lock: {}", e))?;
@@ -954,7 +1062,7 @@ fn transcribe_with_cache(
         }
         entry.session.set_cancel_token(token);
     }
-    let result = run_cached(entry, samples, sample_rate, language);
+    let result = run_cached(entry, samples, sample_rate, language, hotwords);
     if cancel.is_some() {
         entry.session.clear_cancel_token();
         if cancel.is_some_and(|t| t.is_cancelled()) {
@@ -986,13 +1094,17 @@ fn run_cached(
     samples: &[f32],
     sample_rate: usize,
     language: &str,
+    hotwords: &[String],
 ) -> Result<String, String> {
-    let opts = run_options(
-        language,
-        &entry.languages,
-        entry.supports_itn,
-        entry.supports_pnc,
-    );
+    let opts = RunOptions {
+        vocabulary: vocabulary_terms(hotwords, entry.hotword_policy),
+        ..run_options(
+            language,
+            &entry.languages,
+            entry.supports_itn,
+            entry.supports_pnc,
+        )
+    };
 
     let limit = if entry.max_audio_ms > 0 {
         (entry.max_audio_ms as usize / 1000) * sample_rate
@@ -1001,11 +1113,7 @@ fn run_cached(
     };
 
     if samples.len() <= limit {
-        return entry
-            .session
-            .run(samples, &opts)
-            .map(|t| t.text.trim().to_string())
-            .map_err(|e| format!("Inference failed: {}", e));
+        return decode(&mut entry.session, samples, &opts).map(|t| t.trim().to_string());
     }
 
     // 极长音频（超过模型上下文）才走分段。日常口述不会走到这里。
@@ -1016,13 +1124,115 @@ fn run_cached(
     );
     let mut out = String::new();
     for chunk in samples.chunks(limit) {
-        let text = entry
-            .session
-            .run(chunk, &opts)
-            .map_err(|e| format!("Inference failed: {}", e))?;
-        append_segment_text(&mut out, &text.text);
+        let text = decode(&mut entry.session, chunk, &opts)?;
+        append_segment_text(&mut out, &text);
     }
     Ok(out)
+}
+
+/// 单个热词最长这么多字。整段话被贴成一个「词」时丢掉它，别让它占掉提示词。
+const MAX_HOTWORD_CHARS: usize = 40;
+
+/// 一张热词表实际怎么送进某个本地模型。识别和热词页用的是同一份（`plan_vocabulary`），
+/// 页面上说「这几个带不上」才不会和实际发送的对不上。
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HotwordPlan {
+    pub limit: usize,
+    /// 这次带上的，顺序就是优先级
+    pub sent: Vec<String>,
+    /// 这个模型写不出来的（Parakeet 只认英文），不占名额
+    pub unsupported: Vec<String>,
+    /// 排在名额之后、这次带不上的
+    pub overflow: Vec<String>,
+}
+
+/// 界面发来的热词整理成给库的词表：去空、去重、按顺序取前 `limit` 个。
+///
+/// 带 `<|` / `|>` 的一律丢掉：库把它当控制标记，整次识别会直接报 INVALID_ARG。
+/// 这类词和超长的词是坏数据，直接丢、不报给界面。
+pub fn plan_vocabulary(hotwords: &[String], policy: super::catalog::HotwordPolicy) -> HotwordPlan {
+    let mut plan = HotwordPlan { limit: policy.limit, ..HotwordPlan::default() };
+    if policy.limit == 0 {
+        return plan;
+    }
+    let mut seen = std::collections::HashSet::new();
+    let usable = hotwords
+        .iter()
+        .map(|w| w.trim())
+        .filter(|w| !w.is_empty() && w.chars().count() <= MAX_HOTWORD_CHARS)
+        .filter(|w| !w.contains('\0') && !w.contains("<|") && !w.contains("|>"))
+        .filter(|w| seen.insert(w.to_string()));
+    for w in usable {
+        if policy.ascii_only && !w.is_ascii() {
+            plan.unsupported.push(w.to_string());
+        } else if plan.sent.len() < policy.limit {
+            plan.sent.push(w.to_string());
+        } else {
+            plan.overflow.push(w.to_string());
+        }
+    }
+    plan
+}
+
+fn vocabulary_terms(hotwords: &[String], policy: super::catalog::HotwordPolicy) -> Vec<String> {
+    plan_vocabulary(hotwords, policy).sent
+}
+
+/// 结果是不是把热词表念了出来：命中 3 个以上、而且占了全部文字的四分之三以上。
+///
+/// 模型把热词当提示词，遇到噪声或含糊的几个字时会照着词表输出（实测 Qwen3-ASR 0.6B
+/// 最多，回显可能从词表中间开始、到一半被截断，所以不要求顺序、也不要求一字不剩）。
+/// 思路来自 Handy 的 `echoes_vocabulary`。真的只说了几个热词时也会命中，代价只是
+/// 不带热词再识别一次。
+fn is_vocabulary_echo(text: &str, vocabulary: &[String]) -> bool {
+    let joined = |s: &str| spoken_chars(s).into_iter().collect::<String>();
+    let mut rest = joined(text);
+    let total = rest.chars().count();
+    let mut terms: Vec<String> = vocabulary.iter().map(|t| joined(t)).filter(|t| !t.is_empty()).collect();
+    // 长的先匹配：「Claude Code」不能被「Claude」吃掉一半
+    terms.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+    terms.dedup();
+    let mut found = 0;
+    for term in &terms {
+        if rest.contains(term.as_str()) {
+            found += 1;
+            rest = rest.replace(term.as_str(), "\0");
+        }
+    }
+    let left = rest.chars().filter(|c| *c != '\0').count();
+    found >= 3 && left * 4 <= total
+}
+
+/// 跑一段。带了热词而结果是词表本身时，不带热词重新识别。
+fn decode(session: &mut Session, samples: &[f32], opts: &RunOptions) -> Result<String, String> {
+    let text = run_once(session, samples, opts)?;
+    if opts.vocabulary.is_empty() || !is_vocabulary_echo(&text, &opts.vocabulary) {
+        return Ok(text);
+    }
+    // 只记数量，不记文字
+    log::warn!(
+        "[local/asr] the model returned the hotword list; recognizing again without it chars={} hotwords={}",
+        text.chars().count(),
+        opts.vocabulary.len()
+    );
+    run_once(session, samples, &RunOptions { vocabulary: Vec::new(), ..opts.clone() })
+}
+
+fn run_once(session: &mut Session, samples: &[f32], opts: &RunOptions) -> Result<String, String> {
+    match session.run(samples, opts) {
+        Ok(t) => Ok(t.text),
+        // 输出开始复读时库会停下来报错，partial 是去掉重复后的那份。当结果用，别让整次录音失败
+        // （2026-12-28 实测只有 Fun-ASR 喂纯噪声时出现过）。
+        Err(EngineError::OutputRepetition { partial: Some(partial), .. }) => {
+            log::warn!(
+                "[local/asr] output began repeating; keeping the text before it chars={}",
+                partial.text.chars().count()
+            );
+            Ok(partial.text)
+        }
+        Err(e) => Err(format!("Inference failed: {}", e)),
+    }
 }
 
 /// 把分段识别出的一段文字接到结果后面。超上限分段、local_asr 按停顿切块、
@@ -1048,75 +1258,51 @@ pub(crate) fn append_segment_text(out: &mut String, text: &str) {
 
 // ── 对外接口（被 local_asr.rs 的命令层分派调用）──
 
-/// 显卡在本进程里出过后端错误，之后一律改用 CPU。
-///
-/// 典型来源是 Windows 显卡看门狗把显卡重置了（LiveKernelEvent 141，Vulkan 报
-/// DeviceLost）。重置之后本进程拿到的 Vulkan 设备就废了，ggml 不会重建它：
-/// 2026-10-19 实测，之后不管识别多短、换哪个模型，加载和推理都立刻报
-/// `backend error (status 8)`，只能重启 SayIt。改用 CPU 至少还能用，只是慢。
-/// 只记在内存里：重启后显卡是好的，下次照常用 GPU。
-static GPU_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-fn effective_accelerator(requested: &str) -> &str {
-    if GPU_FAILED.load(std::sync::atomic::Ordering::Relaxed) {
-        "cpu"
-    } else {
-        requested
-    }
-}
-
 /// 库把显卡层面的失败统一报成 `backend error`（status 8）。错误串里看不到
 /// DeviceLost 本身（那句只出现在库自己的日志里），所以按这个类别判。
-fn is_backend_error(error: &str) -> bool {
+///
+/// 典型来源是 Windows 显卡看门狗把显卡重置了（LiveKernelEvent 141）。重置之后那个
+/// 进程拿到的 Vulkan 设备就废了（2026-10-19 实测：之后加载和推理都立刻报这个错），
+/// 换一个新的引擎进程才能接着用显卡。
+pub(crate) fn is_backend_error(error: &str) -> bool {
     error.contains("backend error")
 }
 
-/// 刚才那次是不是跑在显卡上（或者本来要上显卡、加载就失败了）。
-fn was_on_gpu(accelerator: &str) -> bool {
-    match current_backend() {
-        Some(backend) => !backend.to_lowercase().contains("cpu"),
-        None => accelerator != "cpu",
-    }
-}
-
-/// 在显卡上出了后端错误时，标记显卡不可用并用 CPU 重试一次。
-fn with_gpu_fallback<T>(
-    model_id: &str,
-    accelerator: &str,
-    gpu_device: &str,
-    run: impl Fn(&str) -> Result<T, String>,
-) -> Result<T, String> {
-    let accel = effective_accelerator(accelerator);
-    match run(accel) {
-        Err(error) if accel != "cpu" && is_backend_error(&error) && was_on_gpu(accel) => {
-            GPU_FAILED.store(true, std::sync::atomic::Ordering::Relaxed);
-            log::error!(
-                "GPU backend failed; local ASR switches to CPU until SayIt restarts model={} gpu_device={} error={}",
-                model_id,
-                gpu_device,
-                error
-            );
-            run("cpu")
-        }
-        other => other,
-    }
-}
-
-/// 预加载模型。
-pub fn preload(model_id: &str, accelerator: &str, gpu_device: &str) -> Result<(), String> {
-    with_gpu_fallback(model_id, accelerator, gpu_device, |accel| {
-        ensure_loaded(model_id, accel, gpu_device)
+/// 引擎进程里当前装着的模型。
+pub(crate) fn loaded_info() -> Option<LoadedInfo> {
+    let cache = CACHE.lock().ok()?;
+    cache.as_ref().map(|e| LoadedInfo {
+        backend: e.backend.clone(),
+        device: e.device.clone(),
+        punct_retry: e.punct_retry,
     })
 }
 
-/// 释放常驻引擎，交还几百 MB ~ 数 GB 内存。
-pub fn unload() {
+/// 引擎进程里丢掉模型（进程内测试用；子进程靠退出释放）。
+pub(crate) fn engine_unload() {
     if let Ok(mut cache) = CACHE.lock() {
-        if let Some(entry) = cache.take() {
-            log::info!("Unloading GGUF ASR model: {}", entry.model_id);
-        }
+        cache.take();
     }
-    mark_unloaded();
+}
+
+fn engine_spec(model_id: &str, accelerator: &str, gpu_device: &str) -> Spec {
+    Spec {
+        model_id: model_id.to_string(),
+        accelerator: accelerator.to_string(),
+        gpu_device: gpu_device.to_string(),
+    }
+}
+
+/// 预加载模型。显卡出问题时调度器自己换档，见 engine_host。
+pub fn preload(model_id: &str, accelerator: &str, gpu_device: &str) -> Result<(), String> {
+    // model_id 来自前端（设置里的 localAsr.modelId），起进程之前就挡掉非法值
+    crate::models::downloader::checked_model_dir(model_id)?;
+    engine_host::supervisor::supervisor().ensure(&engine_spec(model_id, accelerator, gpu_device))
+}
+
+/// 释放常驻引擎，交还几百 MB ~ 数 GB 内存（引擎进程直接退出，显存也一起还回去）。
+pub fn unload() {
+    engine_host::supervisor::supervisor().unload();
 }
 
 /// 当前绑定的后端字符串，None = 未加载。
@@ -1144,11 +1330,16 @@ pub fn transcribe(
     language: &str,
     accelerator: &str,
     gpu_device: &str,
+    hotwords: &[String],
     samples: &[f32],
     sample_rate: usize,
 ) -> Result<String, String> {
-    let text = transcribe_cancellable(model_id, language, accelerator, gpu_device, samples, sample_rate, None)?;
-    restore_punctuation(model_id, language, accelerator, gpu_device, samples, sample_rate, text, None)
+    let text = transcribe_cancellable(
+        model_id, language, accelerator, gpu_device, hotwords, samples, sample_rate, None,
+    )?;
+    restore_punctuation(
+        model_id, language, accelerator, gpu_device, hotwords, samples, sample_rate, text, None,
+    )
 }
 
 /// 少于这么多个字的话没标点很正常，不重试。
@@ -1200,6 +1391,7 @@ pub(crate) fn restore_punctuation(
     language: &str,
     accelerator: &str,
     gpu_device: &str,
+    hotwords: &[String],
     samples: &[f32],
     sample_rate: usize,
     text: String,
@@ -1208,16 +1400,14 @@ pub(crate) fn restore_punctuation(
     if has_punctuation(&text) || spoken_chars(&text).len() < PUNCT_RETRY_MIN_CHARS {
         return Ok(text);
     }
-    let wanted = CACHE
-        .lock()
-        .map(|cache| cache.as_ref().is_some_and(|e| e.model_id == model_id && e.punct_retry))
-        .unwrap_or(false);
-    if !wanted {
+    if !engine_host::supervisor::supervisor().punct_retry(model_id) {
         return Ok(text);
     }
     let t0 = Instant::now();
     let range = tight_speech_range(samples, sample_rate);
-    match transcribe_cancellable(model_id, language, accelerator, gpu_device, &samples[range], sample_rate, cancel) {
+    match transcribe_cancellable(
+        model_id, language, accelerator, gpu_device, hotwords, &samples[range], sample_rate, cancel,
+    ) {
         Ok(retry) => {
             let adopted = accept_punctuated(&text, &retry);
             // 只记字数，不记文字
@@ -1242,19 +1432,26 @@ pub(crate) fn restore_punctuation(
 /// 同 `transcribe`，但可以用 `cancel` 从别的线程打断正在跑的这一次。
 /// 打断后返回 `Err(ABORTED)`。只有支持 abort 回调的模型族会在中途停下，
 /// 其余的跑完这一次才返回，结果同样按 `ABORTED` 丢弃。
+#[allow(clippy::too_many_arguments)]
 pub fn transcribe_cancellable(
     model_id: &str,
     language: &str,
     accelerator: &str,
     gpu_device: &str,
+    hotwords: &[String],
     samples: &[f32],
     sample_rate: usize,
     cancel: Option<&CancelToken>,
 ) -> Result<String, String> {
-    with_gpu_fallback(model_id, accelerator, gpu_device, |accel| {
-        ensure_loaded(model_id, accel, gpu_device)?;
-        transcribe_with_cache(samples, sample_rate, language, cancel)
-    })
+    crate::models::downloader::checked_model_dir(model_id)?;
+    engine_host::supervisor::supervisor().run(
+        &engine_spec(model_id, accelerator, gpu_device),
+        language,
+        hotwords,
+        sample_rate,
+        samples,
+        cancel,
+    )
 }
 
 // ── 空闲卸载 ──
@@ -1269,7 +1466,7 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-fn touch_activity() {
+pub(crate) fn touch_activity() {
     LAST_USE_MS.store(now_ms(), std::sync::atomic::Ordering::Relaxed);
 }
 
@@ -1314,20 +1511,15 @@ pub fn spawn_idle_unloader(initial_idle_minutes: u64) {
                 continue;
             }
 
-            let mut cache = match CACHE.lock() {
-                Ok(cache) => cache,
-                Err(error) => {
-                    log::warn!("Failed to acquire lock during local model idle check: {}", error);
-                    continue;
-                }
-            };
+            // 拿着调度器的锁判断和卸载：正在识别时会等它跑完，看到的是刷新过的时间
+            let mut supervisor = engine_host::supervisor::supervisor();
             let idle_minutes =
                 IDLE_UNLOAD_MINUTES.load(std::sync::atomic::Ordering::SeqCst);
             if idle_minutes == 0 {
                 continue;
             }
             let idle_ms = idle_minutes.saturating_mul(60).saturating_mul(1000);
-            if cache.is_none() {
+            if !supervisor.is_loaded() {
                 continue;
             }
 
@@ -1336,16 +1528,8 @@ pub fn spawn_idle_unloader(initial_idle_minutes: u64) {
                 continue;
             }
 
-            if let Some(entry) = cache.take() {
-                log::info!(
-                    "Local model was idle for {} minutes; unloaded to free memory: {}",
-                    idle_minutes,
-                    entry.model_id
-                );
-                // 这里是直接 take 而不是走 unload()（已经持着 CACHE 锁了），
-                // 所以状态镜像要自己同步，否则诊断页会一直报着已卸载的后端。
-                mark_unloaded();
-            }
+            log::info!("Local model was idle for {} minutes; unloading to free memory", idle_minutes);
+            supervisor.unload();
         });
     });
 }
@@ -1457,7 +1641,7 @@ mod tests {
         for _ in 0..repeats {
             pcm.extend_from_slice(&base);
         }
-        transcribe(model_id, language, "auto", "", &pcm, SR_U).expect("转写失败")
+        transcribe(model_id, language, "auto", "", &[], &pcm, SR_U).expect("转写失败")
     }
 
     /// SenseVoice：转写要出中文，且**必须有标点**。
@@ -1501,6 +1685,23 @@ mod tests {
             text.chars().any(|c| "，。！？、".contains(c)),
             "{id} 输出没有标点: {text:?}"
         );
+        unload();
+    }
+
+    /// 带热词走生产路径：引擎认这个模型能带热词，结果照常是那句话。
+    #[test]
+    fn qwen3_gguf_takes_hotwords() {
+        let id = "qwen3-asr-1.7b-gguf";
+        if !model_present(id) {
+            eprintln!("skip: {id} 未下载");
+            return;
+        }
+        let hotwords = vec!["SayIt".to_string(), "豆包".to_string()];
+        let text = transcribe(id, "auto", "auto", "", &hotwords, &read_test_wav(), SR_U).expect("转写失败");
+        eprintln!("[text] {id} (hotwords): {text}");
+        assert!(!text.trim().is_empty(), "带热词后输出为空");
+        assert!(!text.contains("豆包"), "测试音频里没有这个词: {text:?}");
+        assert_eq!(CACHE.lock().unwrap().as_ref().map(|e| e.hotword_policy.limit), Some(50));
         unload();
     }
 
@@ -1613,6 +1814,29 @@ mod tests {
             "输出残留模板/特殊标签: {text:?}"
         );
         unload();
+    }
+
+    /// Fun-ASR Nano 和 Parakeet 带热词走生产路径：引擎认它们能带热词，结果照常是那句话。
+    /// Parakeet 的词表里混着中文词，被我们滤掉，不会让识别报错。
+    #[test]
+    fn funasr_and_parakeet_take_hotwords() {
+        let hotwords = vec!["SayIt".to_string(), "豆包".to_string(), "Kiro".to_string()];
+        for (id, wav, ascii_only) in [
+            ("funasr-nano-2512-gguf", read_test_wav(), false),
+            ("parakeet-unified-en-0.6b-gguf", read_test_en_wav(), true),
+        ] {
+            if !model_present(id) {
+                eprintln!("skip: {id} 未下载");
+                continue;
+            }
+            let text = transcribe(id, "auto", "auto", "", &hotwords, &wav, SR_U).expect("转写失败");
+            eprintln!("[text] {id} (hotwords): {text}");
+            assert!(!text.trim().is_empty(), "{id} 带热词后输出为空");
+            assert!(!text.contains("豆包") && !text.contains("SayIt"), "测试音频里没有这些词: {text:?}");
+            let policy = CACHE.lock().unwrap().as_ref().map(|e| e.hotword_policy);
+            assert_eq!(policy, Some(super::super::catalog::HotwordPolicy { limit: 50, ascii_only }), "{id}");
+            unload();
+        }
     }
 
     /// 不支持 ITN 的模型族不该被请求 ITN —— 否则库每次转写都打一条
@@ -1728,7 +1952,7 @@ mod tests {
             !main_rs.contains("init_backends"),
             "main.rs 又在启动路径上注册计算后端了。这会 dlopen ggml-vulkan.dll 并建出\n\
              Vulkan 上下文，云 API / 服务器模式的用户白付显存与启动时间。\n\
-             注册应当只发生在 gguf_asr 的懒路径（ensure_loaded / describe_devices）。"
+             注册应当只发生在引擎进程的懒路径（ensure_loaded / engine_devices）。"
         );
     }
 
@@ -1742,7 +1966,7 @@ mod tests {
                 "ensure_loaded",
                 "fn ensure_loaded(model_id: &str, accelerator: &str, gpu_device: &str)",
             ),
-            ("describe_devices", "pub fn describe_devices()"),
+            ("engine_devices", "pub(crate) fn engine_devices()"),
         ] {
             let body_start = source
                 .find(signature)
@@ -1819,35 +2043,85 @@ mod tests {
     fn selecting_a_secondary_gpu_yields_its_registry_index() {
         assert_eq!(
             pick_gpu_device_index(&fake_devices(), "PCI:0000:01:00.0", "auto"),
-            1
+            Some(1)
         );
-        // 显式请求 GPU 后端时同样成立（上游会额外校验厂商一致，Vulkan 对 Vulkan 没问题）
+        // 显式请求 GPU 后端时同样成立
         assert_eq!(
             pick_gpu_device_index(&fake_devices(), "PCI:0000:01:00.0", "gpu"),
-            1
+            Some(1)
+        );
+        // 排在索引 0 的集显也能指定（0.1.x 的库把 0 当「自动」，指定不了）
+        assert_eq!(
+            pick_gpu_device_index(&fake_devices(), "PCI:0000:00:02.0", "auto"),
+            Some(0)
         );
     }
 
-    /// 四条回落，每一条都必须落到 0（自动），绝不能把非法值传给上游 ——
-    /// 上游对非法 `gpu_device` 是**直接报 INVALID_ARG 让整次加载失败**，
-    /// 不是悄悄回落。用户换了张显卡就打不开本地识别是不可接受的。
+    /// 四条回落，每一条都必须落到自动：指定了设备库就只用它，用不了整次加载失败，
+    /// 不会悄悄换一张。用户换了张显卡就打不开本地识别是不可接受的。
     #[test]
     fn invalid_or_unavailable_selections_fall_back_to_automatic() {
         let devs = fake_devices();
         // 没设置 / 显式自动
-        assert_eq!(pick_gpu_device_index(&devs, "", "auto"), 0);
-        assert_eq!(pick_gpu_device_index(&devs, "auto", "auto"), 0);
+        assert_eq!(pick_gpu_device_index(&devs, "", "auto"), None);
+        assert_eq!(pick_gpu_device_index(&devs, "auto", "auto"), None);
         // 设置里记着一张已经不在机器上的卡（换卡、拔了 eGPU、驱动没起来）
-        assert_eq!(pick_gpu_device_index(&devs, "PCI:0000:09:00.0", "auto"), 0);
-        // 指向了 CPU：上游判 "is not a GPU device" → INVALID_ARG
-        assert_eq!(pick_gpu_device_index(&devs, "cpu:CPU", "auto"), 0);
-        // 后端选了 CPU 时任何非零值都是 INVALID_ARG（"no GPU to select"）
-        assert_eq!(pick_gpu_device_index(&devs, "PCI:0000:01:00.0", "cpu"), 0);
+        assert_eq!(pick_gpu_device_index(&devs, "PCI:0000:09:00.0", "auto"), None);
+        // 指向了 CPU
+        assert_eq!(pick_gpu_device_index(&devs, "cpu:CPU", "auto"), None);
+        // 后端选了 CPU 时不能再指定显卡
+        assert_eq!(pick_gpu_device_index(&devs, "PCI:0000:01:00.0", "cpu"), None);
     }
 
-    /// registry 索引 0 是上游的"自动"哨兵，没有办法显式选中它。
-    /// 这条钉住的是我们**知道**这个限制并按 0 传 —— 传 0 只是让库按探测顺序挑
-    /// （独显优先），所以界面上必须靠 `current_device` 显示真实结果，
+    fn words(list: &[&str]) -> Vec<String> {
+        list.iter().map(|w| w.to_string()).collect()
+    }
+
+    fn policy(limit: usize, ascii_only: bool) -> super::super::catalog::HotwordPolicy {
+        super::super::catalog::HotwordPolicy { limit, ascii_only }
+    }
+
+    #[test]
+    fn hotwords_are_cleaned_and_capped_in_order() {
+        let long = "长".repeat(MAX_HOTWORD_CHARS + 1);
+        let input = words(&[" SayIt ", "", "豆包", "SayIt", "<|endoftext|>", "a\0b", &long, "Kiro"]);
+        assert_eq!(vocabulary_terms(&input, policy(50, false)), words(&["SayIt", "豆包", "Kiro"]));
+        // 超出上限时留前面的，后面的记进 overflow，页面据此说明哪些带不上
+        let plan = plan_vocabulary(&input, policy(2, false));
+        assert_eq!(plan.sent, words(&["SayIt", "豆包"]));
+        assert_eq!(plan.overflow, words(&["Kiro"]));
+        assert!(vocabulary_terms(&input, policy(0, false)).is_empty());
+    }
+
+    /// Parakeet 只认英文：中文词不送、不占名额，否则名额被写不出来的词占掉。
+    #[test]
+    fn ascii_only_models_skip_chinese_hotwords_without_spending_the_cap() {
+        let input = words(&["豆包", "SayIt", "千问", "Kiro", "Café"]);
+        let plan = plan_vocabulary(&input, policy(2, true));
+        assert_eq!(plan.sent, words(&["SayIt", "Kiro"]));
+        assert_eq!(plan.unsupported, words(&["豆包", "千问", "Café"]));
+        assert!(plan.overflow.is_empty());
+    }
+
+    /// 回显的三种实测样子：整张表、从中间开始、到一半被截断。
+    #[test]
+    fn reading_the_hotword_list_back_is_an_echo() {
+        let list = words(&["ChatGPT", "Claude", "豆包", "Gemini", "Claude Code", "SayIt", "Codex"]);
+        assert!(is_vocabulary_echo("ChatGPT Claude 豆包 Gemini Claude Code SayIt Codex", &list));
+        assert!(is_vocabulary_echo("豆包 Gemini Claude Code SayIt Codex", &list));
+        assert!(is_vocabulary_echo("嗯，豆包、Gemini、Claude Code、Say", &list));
+    }
+
+    #[test]
+    fn sentences_that_use_hotwords_are_speech() {
+        let list = words(&["ChatGPT", "Claude", "豆包", "Gemini", "Claude Code", "SayIt", "Codex"]);
+        assert!(!is_vocabulary_echo("帮我用 Claude Code 看一下 SayIt 和豆包的区别", &list));
+        // 只说了两个热词
+        assert!(!is_vocabulary_echo("Claude Code, Codex", &list));
+        assert!(!is_vocabulary_echo("", &list));
+        assert!(!is_vocabulary_echo("今天天气不错", &list));
+    }
+
     /// 显卡被重置后库返回的两种错误（2026-10-19 sayit.log 原样）都要被认成后端错误，
     /// 否则不会回落到 CPU；模型没下载、语种不支持这类错误不能触发回落。
     #[test]
@@ -1858,15 +2132,6 @@ mod tests {
         ));
         assert!(!is_backend_error("No .gguf file found in model directory"));
         assert!(!is_backend_error("Inference failed: unsupported language (status 10)"));
-    }
-
-    /// 不能假设"选了就是用了"。详见 `resolve_gpu_device` 的文档注释。
-    #[test]
-    fn registry_index_zero_is_the_automatic_sentinel() {
-        assert_eq!(
-            pick_gpu_device_index(&fake_devices(), "PCI:0000:00:02.0", "auto"),
-            0
-        );
     }
 
     /// 内嵌的预热音频必须能解析出足够的样本。这条防的是 include_bytes! 的路径
@@ -1899,15 +2164,15 @@ mod tests {
 
         // 这一次含加载 + 预热
         let t_load = std::time::Instant::now();
-        let _ = transcribe(id, "auto", "auto", "", &base, SR_U).expect("转写失败");
+        let _ = transcribe(id, "auto", "auto", "", &[], &base, SR_U).expect("转写失败");
         let load_and_first = t_load.elapsed().as_secs_f64();
 
         let t1 = std::time::Instant::now();
-        let _ = transcribe(id, "auto", "auto", "", &base, SR_U).expect("转写失败");
+        let _ = transcribe(id, "auto", "auto", "", &[], &base, SR_U).expect("转写失败");
         let first = t1.elapsed().as_secs_f64();
 
         let t2 = std::time::Instant::now();
-        let _ = transcribe(id, "auto", "auto", "", &base, SR_U).expect("转写失败");
+        let _ = transcribe(id, "auto", "auto", "", &[], &base, SR_U).expect("转写失败");
         let second = t2.elapsed().as_secs_f64();
 
         eprintln!(
@@ -1977,7 +2242,7 @@ mod tests {
         eprintln!("[info] GPU 设备存在: {has_gpu}");
 
         let base = read_test_wav();
-        let text = transcribe(id, "auto", "cpu", "", &base, SR_U).expect("转写失败");
+        let text = transcribe(id, "auto", "cpu", "", &[], &base, SR_U).expect("转写失败");
         assert!(!text.trim().is_empty(), "强制 CPU 后输出为空");
         let backend = current_backend().unwrap_or_default();
         assert!(
@@ -2019,7 +2284,7 @@ mod tests {
             unload();
             std::thread::sleep(std::time::Duration::from_secs(2)); // 等工作集回落
             let before = process_memory_mb();
-            transcribe(id, "auto", "auto", "", &base, SR_U).expect("转写失败");
+            transcribe(id, "auto", "auto", "", &[], &base, SR_U).expect("转写失败");
             let after = process_memory_mb();
             let limits = CACHE
                 .lock()
@@ -2061,16 +2326,9 @@ mod tests {
                 }
             };
             let t_load = std::time::Instant::now();
-            let model = Model::load_with(
-                &path,
-                &ModelOptions {
-                    backend: Backend::Auto,
-                    gpu_device: 0,
-                },
-            )
-            .expect("加载失败");
+            let model = Model::load_with(&path, &model_options(Backend::Auto, None)).expect("加载失败");
             let load_ms = t_load.elapsed().as_millis();
-            let caps = model.capabilities();
+            let caps = model.capabilities().expect("读能力失败");
             eprintln!(
                 "[probe] {dir}: arch={} variant={} backend={} load={load_ms}ms itn={} pnc={} \
                  lang_detect={} n_langs={} max_ts={:?} max_audio={:.1}min",
@@ -2124,14 +2382,7 @@ mod tests {
                 continue;
             }
             let path = find_gguf(&model_dir(id)).unwrap();
-            let model = Model::load_with(
-                &path,
-                &ModelOptions {
-                    backend: Backend::Auto,
-                    gpu_device: 0,
-                },
-            )
-            .expect("加载失败");
+            let model = Model::load_with(&path, &model_options(Backend::Auto, None)).expect("加载失败");
             let mut s = model.session().expect("session 失败");
             for i in 0..3 {
                 let tr = s.run(&base, &RunOptions::default()).expect("推理失败");
@@ -2186,15 +2437,8 @@ mod tests {
                 continue;
             }
             let path = find_gguf(&model_dir(id)).unwrap();
-            let model = Model::load_with(
-                &path,
-                &ModelOptions {
-                    backend: Backend::Auto,
-                    gpu_device: 0,
-                },
-            )
-            .expect("加载失败");
-            let caps = model.capabilities();
+            let model = Model::load_with(&path, &model_options(Backend::Auto, None)).expect("加载失败");
+            let caps = model.capabilities().expect("读能力失败");
             eprintln!(
                 "[caps] {id}: backend={} spec_decode={} streaming={} max_ts={:?} max_audio_ms={}",
                 model.backend(),
@@ -2311,7 +2555,7 @@ mod tests {
         let audio_sec = pcm.len() as f64 / SR_U as f64;
         let model = Model::load_with(
             &find_gguf(&model_dir(&id)).unwrap(),
-            &ModelOptions { backend: Backend::Cpu, gpu_device: 0 },
+            &model_options(Backend::Cpu, None),
         )
         .expect("加载失败");
         let chosen = cpu_threads();

@@ -13,6 +13,7 @@ import {
   noteServerLlm,
   resetServerAiAvailabilityForTests,
   switchToCustomAi,
+  switchToOwnAiIfServerCannot,
   takeServerAiToast,
 } from '../serverAiAvailability'
 import { getRuntimeServerAiSource, setRuntimeServerAiSource } from '../serverAiSource'
@@ -35,6 +36,23 @@ describe('serverAiAvailability', () => {
     expect(takeServerAiToast(false)).toBeNull()
     expect(takeServerAiToast(true)).toEqual({ kind: 'unavailable' })
     expect(takeServerAiToast(true)).toBeNull()
+  })
+
+  /** 连接一直开着时不会再收到 ready，存完服务就得自己切，否则要重启才生效 */
+  it('switches when a provider is saved and the connected server cannot polish', async () => {
+    const saved = { serverMode: true, source: 'managed' as const, aiEnabled: true, ready: true, model: 'deepseek-flash' }
+    expect(await switchToOwnAiIfServerCannot(saved)).toBe(false) // 还没连上，不知道服务器能不能整理
+    noteServerLlm(true)
+    expect(await switchToOwnAiIfServerCannot(saved)).toBe(false)
+    noteServerLlm(false)
+    expect(await switchToOwnAiIfServerCannot({ ...saved, serverMode: false })).toBe(false)
+    expect(await switchToOwnAiIfServerCannot({ ...saved, source: 'custom' })).toBe(false)
+    expect(await switchToOwnAiIfServerCannot({ ...saved, aiEnabled: false })).toBe(false)
+    expect(await switchToOwnAiIfServerCannot({ ...saved, ready: false })).toBe(false)
+    expect(stored.values['server.aiSource']).toBeUndefined()
+    expect(await switchToOwnAiIfServerCannot(saved)).toBe(true)
+    expect(stored.values['server.aiSource']).toBe('custom')
+    expect(getServerAiAvailability().switchedTo).toBe('deepseek-flash')
   })
 
   it('switching persists the source, updates the runtime value and queues one notice', async () => {

@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { ChevronRight, CirclePlay, Github, Loader2, RefreshCw } from 'lucide-react'
+import { ChevronRight, CirclePlay, Github, Loader2, Package } from 'lucide-react'
 import { open as shellOpen } from '@tauri-apps/plugin-shell'
 import { getAutoUpdateState, onAutoUpdateChange, checkForUpdateNow, installPendingUpdate, type AutoUpdateState } from '@/features/update/autoUpdate'
-import { RELEASE_HIGHLIGHTS } from '@/features/update/releaseHighlights'
+import { HIGHLIGHT_SECTIONS, RELEASE_HIGHLIGHTS } from '@/features/update/releaseHighlights'
 import appIcon from '@/assets/icon-128.png'
 import { BrandWordmark } from '@/components/ui/brand-wordmark'
 import { getLocale, t } from '@/i18n'
@@ -11,7 +11,7 @@ import { useT } from '@/i18n/useT'
 import { PageHeader } from '@/components/ui/page-header'
 import { Tooltip } from '@/components/ui/tooltip'
 import { WhatsNewDialog } from '@/features/whatsNew/WhatsNewDialog'
-import { WHATS_NEW, canReplayWhatsNew } from '@/features/whatsNew/whatsNew'
+import { WHATS_NEW, availableWhatsNew } from '@/features/whatsNew/whatsNew'
 import { SettingsGroup } from '@/features/settings/SettingsLayout'
 
 const currentVersion = __APP_VERSION__
@@ -35,7 +35,9 @@ export default function About() {
   const actionClass = actionWidth(getLocale())
   const [state, setState] = useState<AutoUpdateState>(getAutoUpdateState)
   const [replaying, setReplaying] = useState(false)
-  const canReplay = canReplayWhatsNew(WHATS_NEW, currentVersion)
+  // 这一版已经带上的「新功能」卡片，新的在前。点开默认看最新那份，左边的版本轴能切到更早的
+  const replayCards = availableWhatsNew(WHATS_NEW, currentVersion)
+  const canReplay = replayCards.length > 0
 
   useEffect(() => {
     return onAutoUpdateChange(setState)
@@ -62,8 +64,10 @@ export default function About() {
     // 这轮只做翻译，不顺手改 latestVersion 为空时的表现。
     if (downloading) return t('about.downloading', { version: String(versionInfo.latestVersion), percent: Math.round(state.downloadPercent ?? 0) })
     if (hasUpdate) return t('about.updateAvailable', { version: String(versionInfo.latestVersion) })
-    return t('about.upToDate')
+    return t('about.upToDate', { version: currentVersion })
   })()
+  // 和上面 updateStatusText 落到「已是最新版本」那一支的条件一致
+  const upToDate = !installing && !ready && !checking && !downloading && !!versionInfo && !versionInfo.error && !hasUpdate
 
   const updateAction = (() => {
     if (installing) {
@@ -103,9 +107,15 @@ export default function About() {
   const hasNotes = RELEASE_HIGHLIGHTS.version === currentVersion && RELEASE_HIGHLIGHTS.items.length > 0
   // 状态和上次检查时间合成一行。有事发生（检查中、下载中、等着装）时只说那件事，不带检查时间。
   const busy = checking || downloading || installing || ready
-  const statusLine = [updateStatusText, !busy && checkedAt ? formatLastChecked(checkedAt) : null]
+  // 当前版本号只写在这一行（顶部名字旁边不再写，用户 2026-12-29 定）：已是最新时跟在那句后面，
+  // 其他状态（有新版、下载中、检查失败……）单独补一段「当前 v…」，任何时候都看得到自己是哪一版。
+  const statusLine = [
+    updateStatusText ?? t('about.neverChecked'),
+    upToDate ? null : t('about.currentVersion', { version: currentVersion }),
+    !busy && checkedAt ? formatLastChecked(checkedAt) : null,
+  ]
     .filter(Boolean)
-    .join(' · ') || t('about.neverChecked')
+    .join(' · ')
 
   return (
     <div className="mx-auto max-w-4xl">
@@ -116,12 +126,9 @@ export default function About() {
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
         <img src={appIcon} alt="SayIt" className="h-[60px] w-[60px] shrink-0" draggable={false} />
         <div className="min-w-52 flex-1">
-          <div className="flex items-center gap-2.5">
-            <h2 className="flex h-6 items-center text-2xl">
-              <BrandWordmark />
-            </h2>
-            <span className="text-note tabular-nums text-muted-foreground">v{currentVersion}</span>
-          </div>
+          <h2 className="flex h-6 items-center text-2xl">
+            <BrandWordmark />
+          </h2>
           <p className="mt-1 text-sm">{t('about.tagline')}</p>
           <p className="mt-0.5 text-xs text-muted-foreground">by Liu Qianglong & Claude</p>
         </div>
@@ -134,8 +141,9 @@ export default function About() {
       </div>
 
       <div className="mt-10">
+        {/* 标题图标用「包裹」而不是刷新箭头：刷新箭头像一个能点的按钮，用户以为点它就是检查更新（2026-12-29） */}
         <SettingsGroup
-          icon={RefreshCw}
+          icon={Package}
           title={t('about.updateSection')}
           beside={(
             <span className={`text-note tabular-nums ${hasUpdate || ready ? 'text-primary' : 'text-muted-foreground'}`}>
@@ -159,31 +167,45 @@ export default function About() {
           ) : undefined}
           bare={!hasNotes && !canReplay}
         >
-          {/* 更新时弹过的「新功能」卡片，从这里再点开。整行可点，不再往标题右侧加第三个按钮 */}
-          {canReplay && WHATS_NEW && (
+          {/* 更新时弹过的「新功能」卡片，从这里再点开。整行可点，不再往标题右侧加第三个按钮。
+              文案不带版本号：大多数版本没有卡片，以前写「看 0.2.9 的…」，升到 0.3.x 还挂着 0.2.9 显得怪 */}
+          {canReplay && (
             <button
               type="button"
               onClick={() => setReplaying(true)}
               className="group -mx-2 my-1.5 flex w-[calc(100%+1rem)] items-center gap-2.5 rounded-lg px-2 py-2 text-left text-sm outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
             >
               <CirclePlay className="h-4 w-4 shrink-0" aria-hidden />
-              <span className="min-w-0 flex-1">{t('whatsNew.replay', { version: WHATS_NEW.version })}</span>
+              <span className="min-w-0 flex-1">{t('whatsNew.replay')}</span>
               <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground group-hover:text-foreground" aria-hidden />
             </button>
           )}
+          {/* 新增 / 改进 / 修复三段，每条黑字短标题 + 灰字一句（用户 2026-12-30 选的 B）。
+              原来十条同样的灰字，没有能先看的地方；现在扫一遍黑字就知道这一版改了什么。写法见 releaseHighlights.ts */}
           {hasNotes && (
-            <ul className={`space-y-2 py-3.5 ${canReplay ? 'border-t border-divider' : ''}`}>
-              {RELEASE_HIGHLIGHTS.items.map((item, index) => (
-                <li key={index} className="flex gap-2.5 text-sm text-foreground/75">
-                  <span className="mt-2 h-1 w-1 shrink-0 rounded-full bg-faint" />
-                  <span>{item}</span>
-                </li>
-              ))}
-            </ul>
+            <div className={`space-y-4 py-4 ${canReplay ? 'border-t border-divider' : ''}`}>
+              {HIGHLIGHT_SECTIONS.map(({ kind, labelKey }) => {
+                const items = RELEASE_HIGHLIGHTS.items.filter((item) => item.kind === kind)
+                if (items.length === 0) return null
+                return (
+                  <section key={kind}>
+                    <h3 className="mb-1.5 text-xs text-muted-foreground">{t(labelKey)}</h3>
+                    <ul className="space-y-1.5">
+                      {items.map((item) => (
+                        <li key={item.title} className="flex flex-wrap items-baseline gap-x-2 text-sm">
+                          <span className="font-medium">{item.title}</span>
+                          <span className="min-w-0 text-note text-muted-foreground">{item.detail}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                )
+              })}
+            </div>
           )}
         </SettingsGroup>
       </div>
-      {replaying && WHATS_NEW && <WhatsNewDialog card={WHATS_NEW} onClose={() => setReplaying(false)} />}
+      {replaying && canReplay && <WhatsNewDialog initial={replayCards[0]} timeline={replayCards} onClose={() => setReplaying(false)} />}
     </div>
   )
 }

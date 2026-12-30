@@ -15,6 +15,13 @@ pub fn list_available_models() -> Vec<ModelInfo> {
     catalog::get_available_models()
 }
 
+/// 这张热词表送进这个本地模型时，哪些带上、哪些带不上。热词页用它说明当前配置，
+/// 和识别走同一份规则（`gguf_asr::plan_vocabulary`）。`hotwords` 要按发送顺序给（前端的 orderForLocalAsr）。
+#[tauri::command]
+pub fn local_hotword_plan(model_id: String, hotwords: Vec<String>) -> super::gguf_asr::HotwordPlan {
+    super::gguf_asr::plan_vocabulary(&hotwords, catalog::hotword_policy(&model_id))
+}
+
 /// 列出已下载的本地模型
 #[tauri::command]
 pub fn list_downloaded_models() -> Vec<LocalModelInfo> {

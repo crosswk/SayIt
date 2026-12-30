@@ -10,8 +10,11 @@ import { pickVoiceDurationSec } from '@/services/timeModel'
 import { getLocale, t, type TranslationKey } from '@/i18n'
 import { useT } from '@/i18n/useT'
 import { recordedAppDisplayName, recordedPromptPresetDisplayName } from '@/i18n/displayNames'
+import { historyAppSource, mergeAppUsage } from '@/services/personalization/appUsage'
 import { PageHeader } from '@/components/ui/page-header'
 import { Segmented } from '@/components/ui/segmented'
+import { cn } from '@/lib/utils'
+import { UsageHeatmap } from './UsageHeatmap'
 
 type TimeRange = 'today' | '7d' | '30d' | 'all'
 
@@ -43,6 +46,49 @@ function formatDuration(sec: number) {
   const m = Math.floor((sec % 3600) / 60)
   return t('stats.durationHours', { hour: h, min: m })
 }
+
+/**
+ * 顶上四个大数字拆成「数字 + 小号单位」，和首页那四张卡一个写法。
+ * 原来整串都是 24px（「162 小时 28 分」），四列里一列只有 150 多像素，节省时间一过 100 小时就折成两行（用户 2026-12-30）。
+ * 时长取整到分钟，也和首页一致，两处同名的数字对得上。
+ */
+type ValuePart = [value: string, unit: string]
+
+function durationParts(sec: number): ValuePart[] {
+  if (sec < 60) return [[`${Math.round(sec)}`, t('stats.unitSeconds')]]
+  const totalMinutes = Math.round(sec / 60)
+  if (totalMinutes < 60) return [[`${totalMinutes}`, t('home.unitMinutes')]]
+  const hours = Math.floor(totalMinutes / 60)
+  const minutes = totalMinutes % 60
+  return minutes > 0
+    ? [[`${hours}`, t('home.unitHours')], [`${minutes}`, t('home.unitMinutes')]]
+    : [[`${hours}`, t('home.unitHours')]]
+}
+
+function BigValue({ parts }: { parts: ValuePart[] }) {
+  return (
+    <p className="mt-0.5 whitespace-nowrap text-2xl font-semibold tabular-nums">
+      {parts.map(([value, unit], i) => (
+        <span key={i}>
+          {i > 0 && ' '}
+          {value}
+          {unit && <span className="text-sm font-normal text-muted-foreground"> {unit}</span>}
+        </span>
+      ))}
+    </p>
+  )
+}
+
+/**
+ * 上一次读到的数据和选的时间范围。设置弹窗每切一次页，这一页就卸载、重新挂载一次：
+ * 原来每次都从 0 开始画，等三份数据陆续读回来，数字一个个跳、下面的图一块块冒出来，
+ * 看着像整页刷新了一遍（用户 2026-12-30）。现在先画上一次的结果，后台再读一遍，有变化才更新。
+ */
+let lastLoaded: { allStats: Stats; userStats: UserStats; records: HistoryRecord[] } | null = null
+
+/** 本页最多读这么多条历史（从新到旧） */
+const HISTORY_LIMIT = 10000
+let lastRange: TimeRange = 'all'
 
 function formatDate(ts: number | undefined) {
   if (!ts) return '-'
@@ -98,12 +144,10 @@ function computeFullStats(records: HistoryRecord[], rangeDays: number): FullStat
       presetCount.set(presetName, (presetCount.get(presetName) || 0) + 1)
     }
 
-    // 应用统计放在 isEmpty 之前，确保所有记录都计入
-    if (r.appName || r.appId) {
-      const fallback = r.appName || r.appId || t('stats.unknown')
-      const name = recordedAppDisplayName(r.appId, fallback).replace(/\.exe$/i, '')
-      appUsage.set(name, (appUsage.get(name) || 0) + 1)
-    }
+    // 应用统计放在 isEmpty 之前，确保所有记录都计入。这里只记原始的软件 id / 名字，
+    // 合并大小写、换成显示名在 mergeAppUsage 里做（同一个记事本原来出现成三行）
+    const appSource = historyAppSource(r)
+    if (appSource) appUsage.set(appSource, (appUsage.get(appSource) || 0) + 1)
 
     if (r.isEmpty) continue
     validCount++
@@ -132,7 +176,7 @@ function computeFullStats(records: HistoryRecord[], rangeDays: number): FullStat
   }
 }
 
-/** 时段分布柱状图 */
+/** 时段分布柱状图。2026-12-30 试过把柱子和下面的条都染成热力图那种绿，用户说全是绿色不好看，退回灰色 */
 function HourChart({ buckets }: { buckets: number[] }) {
   const max = Math.max(...buckets, 1)
   const periods = [
@@ -174,7 +218,17 @@ function HourChart({ buckets }: { buckets: number[] }) {
   )
 }
 
-/** 分布列表（统一柔和色调） */
+/** 分布列表的一行条（统一柔和色调） */
+function DistributionBar({ count, maxCount }: { count: number; maxCount: number }) {
+  const ratio = maxCount > 0 ? count / maxCount : 0
+  return (
+    <div className="relative h-6 flex-1 overflow-hidden rounded-md bg-panel">
+      <div className="absolute inset-y-0 left-0 rounded-md bg-primary/15" style={{ width: `${Math.max(ratio * 100, 3)}%` }} />
+    </div>
+  )
+}
+
+/** 分布列表 */
 function DistributionList({ entries }: { entries: [string, number][] }) {
   const maxCount = entries.length > 0 ? entries[0][1] : 1
 
@@ -183,12 +237,7 @@ function DistributionList({ entries }: { entries: [string, number][] }) {
       {entries.map(([label, count]) => (
         <div key={label} className="flex items-center gap-3">
           <span className="w-20 shrink-0 truncate text-sm">{label}</span>
-          <div className="relative h-6 flex-1 overflow-hidden rounded-md bg-panel">
-            <div
-              className="absolute inset-y-0 left-0 rounded-md bg-primary/15"
-              style={{ width: `${Math.max((count / maxCount) * 100, 3)}%` }}
-            />
-          </div>
+          <DistributionBar count={count} maxCount={maxCount} />
           <span className="w-16 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
             {t('stats.timesValue', { count })}
           </span>
@@ -200,15 +249,28 @@ function DistributionList({ entries }: { entries: [string, number][] }) {
 
 export default function PersonalizationPage() {
   useT()
-  const [range, setRange] = useState<TimeRange>('all')
-  const [allStats, setAllStats] = useState<Stats>({ totalDurationSec: 0, totalChars: 0 })
-  const [userStats, setUserStats] = useState<UserStats>(createDefaultUserStats())
-  const [records, setRecords] = useState<HistoryRecord[]>([])
+  const [range, setRangeState] = useState<TimeRange>(lastRange)
+  const setRange = (next: TimeRange) => { lastRange = next; setRangeState(next) }
+  const [allStats, setAllStats] = useState<Stats>(lastLoaded?.allStats ?? { totalDurationSec: 0, totalChars: 0 })
+  const [userStats, setUserStats] = useState<UserStats>(lastLoaded?.userStats ?? createDefaultUserStats())
+  const [records, setRecords] = useState<HistoryRecord[]>(lastLoaded?.records ?? [])
+  // 第一次打开、还没有任何数据时先不画正文：画出来的是一排 0，读回来再跳成真数字
+  const [ready, setReady] = useState(lastLoaded !== null)
 
   useEffect(() => {
-    getStats().then(setAllStats)
-    getUserStats().then(setUserStats)
-    listHistory({ limit: 10000 }).then(setRecords)
+    let disposed = false
+    // 三份一起等，到齐后同一批更新，不再一块块地出现
+    void Promise.all([getStats(), getUserStats(), listHistory({ limit: HISTORY_LIMIT })])
+      .then(([nextAllStats, nextUserStats, nextRecords]) => {
+        lastLoaded = { allStats: nextAllStats, userStats: nextUserStats, records: nextRecords }
+        if (disposed) return
+        setAllStats(nextAllStats)
+        setUserStats(nextUserStats)
+        setRecords(nextRecords)
+      })
+      .catch(() => { })
+      .finally(() => { if (!disposed) setReady(true) })
+    return () => { disposed = true }
   }, [])
 
   const filteredRecords = useMemo(() => {
@@ -234,17 +296,14 @@ export default function PersonalizationPage() {
     }
   }, [filteredRecords, rangeDays, range, allStats])
 
-  // "全部"模式下合并 userStats 中的应用数据（历史记录可能缺少早期的 appName 字段）
+  // "全部"模式下合并 userStats 中的应用数据（历史记录可能缺少早期的 appName 字段）。
+  // 同一个软件的几种写法（Notepad.exe / notepad.exe / 历史里的 notepad）由 mergeAppUsage 并成一行
   const appUsageEntries = useMemo(() => {
-    const merged = new Map(stats.appUsage)
-    if (range === 'all') {
-      for (const [appId, count] of Object.entries(userStats.appUsageCount)) {
-        const name = appId.replace(/\.exe$/i, '')
-        const existing = merged.get(name) || 0
-        if (count > existing) merged.set(name, count)
-      }
-    }
-    return [...merged.entries()].sort(([, a], [, b]) => b - a)
+    const rows = mergeAppUsage(stats.appUsage, range === 'all' ? userStats.appUsageCount : undefined)
+    return rows.map((row) => [
+      row.appId ? recordedAppDisplayName(row.appId, row.rawName) : row.rawName,
+      row.count,
+    ] as [string, number])
   }, [stats.appUsage, range, userStats.appUsageCount])
 
   const workModeEntries: [string, number][] = [...stats.workModeCount.entries()]
@@ -272,7 +331,8 @@ export default function PersonalizationPage() {
         }
       />
 
-      <div className="space-y-5">
+      {/* 隐藏用内联 style，不用 Tailwind 的 invisible 类（pitfalls 11） */}
+      <div className="space-y-5" style={ready ? undefined : { visibility: 'hidden' }}>
         {/* 核心数据 4 列 */}
         <Card>
           <CardContent className="p-6">
@@ -286,19 +346,19 @@ export default function PersonalizationPage() {
             <div className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4">
               <div>
                 <p className="text-xs text-muted-foreground">{t('stats.totalChars')}</p>
-                <p className="mt-0.5 text-2xl font-semibold">{stats.totalChars.toLocaleString()}</p>
+                <BigValue parts={[[stats.totalChars.toLocaleString(), t('home.unitChars')]]} />
               </div>
               <div>
                 <p className="text-xs text-muted-foreground">{t('stats.historyRecords')}</p>
-                <p className="mt-0.5 text-2xl font-semibold">{t('stats.recordsValue', { count: stats.recordCount.toLocaleString() })}</p>
+                <BigValue parts={[[stats.recordCount.toLocaleString(), t('stats.unitRecords')]]} />
               </div>
               <div>
                 <p className="text-xs text-muted-foreground">{t('stats.dictationTime')}</p>
-                <p className="mt-0.5 text-2xl font-semibold">{formatDuration(stats.totalDurationSec)}</p>
+                <BigValue parts={durationParts(stats.totalDurationSec)} />
               </div>
               <div>
                 <p className="text-xs text-muted-foreground">{t('stats.savedTime')}</p>
-                <p className="mt-0.5 text-2xl font-semibold">{formatDuration(stats.savedTimeSec)}</p>
+                <BigValue parts={durationParts(stats.savedTimeSec)} />
               </div>
             </div>
 
@@ -322,6 +382,17 @@ export default function PersonalizationPage() {
             </div>
           </CardContent>
         </Card>
+
+        {/* 每天口述（近一年的热力图）。不跟上面的时间范围走，理由见 UsageHeatmap.tsx。
+            数据就是上面读的那 10000 条历史；一年超过 10000 条的人，最早那几周会显示成空的 */}
+        {records.length > 0 && (
+          <Card>
+            <CardContent className="p-6">
+              <h2 className="mb-4 text-base font-semibold">{t('stats.heatmap.title')}</h2>
+              <UsageHeatmap records={records} truncated={records.length >= HISTORY_LIMIT} />
+            </CardContent>
+          </Card>
+        )}
 
         {/* 使用时段分布 */}
         {stats.recordCount > 0 && (
@@ -363,17 +434,10 @@ export default function PersonalizationPage() {
               <div className="space-y-2">
                 {appUsageEntries.map(([appName, count]) => {
                   const maxCount = appUsageEntries[0][1]
-                  const total = appUsageEntries.reduce((a, [, c]) => a + c, 0) || 1
-                  const pct = Math.max((count / maxCount) * 100, 3)
                   return (
                     <div key={appName} className="flex items-center gap-3">
                       <span className="w-28 shrink-0 truncate text-sm">{appName}</span>
-                      <div className="relative h-6 flex-1 overflow-hidden rounded-md bg-panel">
-                        <div
-                          className="absolute inset-y-0 left-0 rounded-md bg-primary/15"
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
+                      <DistributionBar count={count} maxCount={maxCount} />
                       <span className="w-16 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
                         {t('stats.timesValue', { count })}
                       </span>

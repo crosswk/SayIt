@@ -247,6 +247,11 @@ export function convertChineseNumbers(text: string): string {
  *
  * 大小写敏感 + 词边界是为了避免误伤：普通小写短语（如句子里的 "say it"）不会被
  * 改成 "SayIt"，"Say Item" 也不会被错并成 "SayItem"。
+ *
+ * 没被拆开、只是大小写不同的词（"typeless"），只在两种情况下改成热词写法：热词本身的大小写
+ * 有讲究（SayIt、macOS、GPT：首字母之后还有大写或数字），或者这个词不挨着别的英文单词
+ * （在中文句子里）。只有首字母大写的热词（Agent、Prompt、Token、Vibe）同时是普通英文单词，
+ * 以前不分场合一律改，英文句子 "She works as a travel agent" 会变成 "travel Agent"。
  */
 export function restoreHotwordSpacing(text: string, hotwords: string[]): string {
   if (!text || !hotwords || hotwords.length === 0) return text
@@ -262,16 +267,45 @@ export function restoreHotwordSpacing(text: string, hotwords: string[]): string 
     // 大小写不敏感匹配（豆包可能把 "SayIt" 识别成 "Say it"，尾字母小写），
     // 但要求首字符大小写与热词一致，避免把普通小写短语（如 "say it"）误并成热词。
     const re = new RegExp(`\\b${inner}\\b`, 'gi')
-    result = result.replace(re, (m) => {
+    const distinctCase = /[A-Z0-9]/.test(hw.slice(1))
+    result = result.replace(re, (m: string, offset: number, str: string) => {
       if (m === hw) return m
-      // 连写命中（无内部空格，如 "typeless"/"sayit"）→ 直接还原成热词原样（含大小写）。
       // 带空格命中（如 "Say it"）→ 仅当首字母大小写一致才还原，避免把普通句子里的
       // 小写短语（如 "say it"）误并成热词。
-      if (/\s/.test(m) && m[0] !== hw[0]) return m
-      return hw
+      if (/\s/.test(m)) return m[0] === hw[0] ? hw : m
+      if (distinctCase || !hasLatinNeighbour(str, offset, offset + m.length)) return hw
+      return m
     })
   }
   return result
+}
+
+/** 这段文字前后（跳过空格）挨着的是不是英文字母或数字，即它是不是在一句英文里。 */
+function hasLatinNeighbour(text: string, start: number, end: number): boolean {
+  return /[A-Za-z0-9]$/.test(text.slice(0, start).trimEnd()) || /^[A-Za-z0-9]/.test(text.slice(end).trimStart())
+}
+
+/**
+ * 把拆成单个字母写的缩写合回去："A P I" → "API"，"的G P U释放" → "的GPU释放"。
+ *
+ * Qwen3-ASR 1.7B 经常这么写（190 段真实录音里 31 处，对照文本绝大多数是连写的），带上热词后更多：
+ * 不带热词写对的 GPU、SVG，带了反而写成 G P U、S V G。0.6B 和 Fun-ASR 少见。
+ * 只在含汉字的文本里合并：中文里说一串字母几乎都是缩写，英文句子里单个大写字母连在一起
+ * 另有意思，不碰。代价是「选 A B 两组」这类说法也会被合成 AB。
+ */
+export function joinSpelledAcronyms(text: string): string {
+  if (!text || !CJK_CHAR.test(text)) return text
+  return text.replace(/(^|[^A-Za-z])([A-Z](?: [A-Z])+)(?![A-Za-z])/g, (_m, lead: string, run: string) => lead + run.replace(/ /g, ''))
+}
+
+/**
+ * 本地识别结果的写法整理：先合并拆开的缩写，再还原热词写法。识别和历史里的「重新识别」都走这里。
+ *
+ * `hotwords` 给全部热词，不只是送进模型的那几十个：这一步不占模型的名额，超出上限的词照样能把
+ * "Say It" 还原成 "SayIt"。
+ */
+export function tidyLocalAsrText(text: string, hotwords: string[]): string {
+  return restoreHotwordSpacing(joinSpelledAcronyms(text), hotwords)
 }
 
 // ── 中文标点宽度规范化 ──

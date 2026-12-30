@@ -71,6 +71,8 @@ struct EngineArgs {
     language: String,
     accelerator: String,
     gpu_device: String,
+    /// 预览和终稿用同一份热词，终稿才能直接复用预览识别过的块。
+    hotwords: Vec<String>,
 }
 
 #[derive(Default)]
@@ -131,6 +133,7 @@ impl Decoder for EngineDecoder {
             &a.language,
             &a.accelerator,
             &a.gpu_device,
+            &a.hotwords,
             samples,
             SR,
             cancel,
@@ -144,6 +147,7 @@ impl Decoder for EngineDecoder {
             &a.language,
             &a.accelerator,
             &a.gpu_device,
+            &a.hotwords,
             samples,
             SR,
             text,
@@ -631,6 +635,7 @@ pub async fn local_stream_open(
     language: Option<String>,
     accelerator: Option<String>,
     gpu_device: Option<String>,
+    hotwords: Option<Vec<String>>,
 ) -> Result<u64, String> {
     // model_id 会拼进路径，开线程前先挡掉非法值
     crate::models::downloader::checked_model_dir(&model_id)?;
@@ -639,7 +644,9 @@ pub async fn local_stream_open(
         language: language.unwrap_or_else(|| "auto".into()),
         accelerator: accelerator.unwrap_or_else(|| "auto".into()),
         gpu_device: gpu_device.unwrap_or_default(),
+        hotwords: hotwords.unwrap_or_default(),
     };
+    let hotword_count = args.hotwords.len();
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let shared = Arc::new(Shared::new());
     let cancel = CancelToken::new();
@@ -659,7 +666,7 @@ pub async fn local_stream_open(
         log::info!("[local/stream] session {} replaced by {}", old.id, id);
         abandon(old);
     }
-    crate::providers::diag::log("local/stream", "open", &format!("session={id}"));
+    crate::providers::diag::log("local/stream", "open", &format!("session={id} hotwords={hotword_count}"));
     Ok(id)
 }
 
@@ -1024,12 +1031,12 @@ mod tests {
             let mut texts = Vec::new();
             for sec in [3usize, 6, 9, 12, 20] {
                 let pcm = &audio[..sec * SR];
-                let first = gguf_asr::transcribe(model_id, "auto", accel, "", pcm, SR).unwrap_or_default();
+                let first = gguf_asr::transcribe(model_id, "auto", accel, "", &[], pcm, SR).unwrap_or_default();
                 texts.push(format!("[bench] {model_id} text {sec}s: {first}"));
                 let mut runs: Vec<u128> = (0..3)
                     .map(|_| {
                         let t = Instant::now();
-                        gguf_asr::transcribe(model_id, "auto", accel, "", pcm, SR).unwrap();
+                        gguf_asr::transcribe(model_id, "auto", accel, "", &[], pcm, SR).unwrap();
                         t.elapsed().as_millis()
                     })
                     .collect();
@@ -1168,6 +1175,7 @@ mod tests {
             language: "auto".into(),
             accelerator: accel.into(),
             gpu_device: String::new(),
+            hotwords: Vec::new(),
         };
         let shared = Arc::new(Shared::new());
         let cancel = CancelToken::new();
@@ -1187,7 +1195,7 @@ mod tests {
         let segments = local_vad::detect_speech_segments(audio, SR).unwrap();
         let mut batch = String::new();
         for c in local_vad::plan_chunks(audio, &segments, 30 * SR) {
-            let part = gguf_asr::transcribe(model_id, "auto", accel, "", &audio[c], SR).unwrap();
+            let part = gguf_asr::transcribe(model_id, "auto", accel, "", &[], &audio[c], SR).unwrap();
             gguf_asr::append_segment_text(&mut batch, &part);
         }
         if std::env::var("SAYIT_BENCH_TEXTS").is_ok() {
@@ -1230,6 +1238,7 @@ mod tests {
             language: "auto".into(),
             accelerator: std::env::var("SAYIT_TEST_ACCEL").unwrap_or_else(|_| "auto".into()),
             gpu_device: String::new(),
+            hotwords: Vec::new(),
         };
         gguf_asr::preload(&args.model_id, &args.accelerator, "").expect("加载模型失败");
 
@@ -1239,7 +1248,7 @@ mod tests {
         let chunks = local_vad::plan_chunks(&audio, &segments, 30 * SR);
         let mut batch = String::new();
         for c in &chunks {
-            let part = gguf_asr::transcribe(&args.model_id, "auto", &args.accelerator, "", &audio[c.clone()], SR).unwrap();
+            let part = gguf_asr::transcribe(&args.model_id, "auto", &args.accelerator, "", &[], &audio[c.clone()], SR).unwrap();
             gguf_asr::append_segment_text(&mut batch, &part);
         }
         let batch_ms = t0.elapsed().as_millis();

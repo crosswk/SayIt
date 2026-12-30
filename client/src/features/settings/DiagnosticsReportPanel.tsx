@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ChangeEvent } from 'react'
-import { AlertCircle, CheckCircle2, ChevronDown, Download, FileArchive, Image as ImageIcon, Info, MessageSquareWarning, RefreshCw, Send } from 'lucide-react'
+import { AlertCircle, CheckCircle2, ChevronDown, Download, FileArchive, Image as ImageIcon, MessageSquareWarning, RefreshCw, Send } from 'lucide-react'
 import { SettingsGroup } from './SettingsLayout'
 import { Button } from '@/components/ui/button'
 import { Tooltip } from '@/components/ui/tooltip'
@@ -11,7 +11,6 @@ import {
   downloadDiagnostics,
   validateDiagnosticImages,
 } from '@/services/diagnostics'
-import { getWorkMode } from '@/services/transcription'
 import { save } from '@tauri-apps/plugin-dialog'
 import * as bridge from '@/services/bridge'
 import type { DiagnosticIssueType, DiagnosticOccurrence, DiagnosticsPreview } from '@/types/appApi'
@@ -53,7 +52,6 @@ export default function DiagnosticsReportPanel({ embedded = false }: Diagnostics
   const [preview, setPreview] = useState<DiagnosticsPreview | null>(null)
   const [loadingPreview, setLoadingPreview] = useState(false)
 
-  const isServerMode = getWorkMode() === 'server'
   const imageValidation = useMemo(() => validateDiagnosticImages(images), [images, locale])
   const occurrenceOptions: Array<{ value: DiagnosticOccurrence; label: string }> = [
     { value: 'within_1h', label: t('diagnosticsReport.withinHour') },
@@ -226,12 +224,14 @@ export default function DiagnosticsReportPanel({ embedded = false }: Diagnostics
       {downloading ? t('diagnosticsReport.packing') : t('diagnosticsReport.download')}
     </Button>
   )
-  const sendBtn = isServerMode ? (
+  // 所有工作模式都能直接发（2026-12-29 用户定）：本地 / API 模式也每 6 小时连一次服务器查更新，
+  // 主动点发送再传日志说得过去。原来只有服务器模式有这个按钮，别的模式只能下载 zip 再自己转交。
+  const sendBtn = (
     <Button disabled={busy || Boolean(blocker)} onClick={handleSubmit}>
       <Send className="mr-2 h-4 w-4" />
       {submitting ? t('diagnosticsReport.sending') : t('diagnosticsReport.send')}
     </Button>
-  ) : null
+  )
 
   return (
     <div className={containerClassName}>
@@ -445,15 +445,6 @@ export default function DiagnosticsReportPanel({ embedded = false }: Diagnostics
               </div>
             )}
 
-            {/* 非服务器模式没有「发送」按钮 —— 不解释的话用户只会以为按钮坏了。
-                选了问题类型才提示：一进页面就挂一条提示纯属噪音。 */}
-            {!isServerMode && issueType && (
-              <div className="flex items-start gap-2 rounded-md border border-border bg-panel px-3 py-2 text-xs leading-relaxed text-muted-foreground">
-                <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                <span>{t('diagnosticsReport.sendNeedsServerMode')}</span>
-              </div>
-            )}
-
             <div className="flex justify-end gap-2">
               <Button
                 variant="outline"
@@ -469,7 +460,7 @@ export default function DiagnosticsReportPanel({ embedded = false }: Diagnostics
                 {t('diagnosticsReport.clear')}
               </Button>
               {blocker ? <Tooltip content={blocker}>{downloadBtn}</Tooltip> : downloadBtn}
-              {sendBtn && (blocker ? <Tooltip content={blocker}>{sendBtn}</Tooltip> : sendBtn)}
+              {blocker ? <Tooltip content={blocker}>{sendBtn}</Tooltip> : sendBtn}
             </div>
           </div>
         </div>

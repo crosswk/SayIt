@@ -12,6 +12,7 @@ vi.mock('@/services/bridge', () => ({
 }))
 
 import { getDefault } from '../defaults'
+import { presetTemplateById, SUPERSEDED_TEMPLATE_PROMPTS } from '../personalization/presetTemplates'
 import {
   BUILTIN_PRESETS,
   builtinPromptContentHash,
@@ -22,6 +23,27 @@ import {
   setBuiltinPromptLanguage,
   type PromptPreset,
 } from '../store'
+
+describe('从模板市场添加的官方模板', () => {
+  beforeEach(() => bridgeState.values.clear())
+
+  it('模板改版后，没动过的那份换成现在的正文，改过的不动', async () => {
+    const old = '改版前的正文'
+    const released = { ...SUPERSEDED_TEMPLATE_PROMPTS.lib_work }
+    SUPERSEDED_TEMPLATE_PROMPTS.lib_work[builtinPromptContentHash(old)] = 'zh-CN'
+    const loadCopyOf = async (systemPrompt: string) => {
+      bridgeState.values.set('promptPresets', [{ id: 'lib_work', name: '工作沟通', systemPrompt }])
+      return (await getPromptPresets()).find((preset) => preset.id === 'lib_work')!.systemPrompt
+    }
+    const current = presetTemplateById('lib_work')!.text['zh-CN'].systemPrompt
+
+    expect(await loadCopyOf(old)).toBe(current)
+    expect((bridgeState.values.get('promptPresets') as PromptPreset[])[0].systemPrompt).toBe(current)
+    expect(await loadCopyOf(`${old}\n我加的一句`)).toBe(`${old}\n我加的一句`)
+
+    SUPERSEDED_TEMPLATE_PROMPTS.lib_work = released
+  })
+})
 
 describe('内置 Prompt 语言', () => {
   beforeEach(() => bridgeState.values.clear())

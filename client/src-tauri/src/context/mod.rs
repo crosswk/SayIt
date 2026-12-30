@@ -867,6 +867,18 @@ impl FocusTextProbe {
             .unwrap_or_default();
         format!("{}/{}", control_type, compact_class_name(&class_name))
     }
+
+    /// 焦点控件的文字核实不了粘贴结果（见 is_unverifiable_focus_class）。
+    /// 读不到焦点时返回 false，交给 fingerprint 自己判断。
+    pub unsafe fn focus_is_unverifiable(&self) -> bool {
+        use windows::Win32::UI::Accessibility::UIA_ClassNamePropertyId;
+        self.uia
+            .as_ref()
+            .and_then(|uia| uia.GetFocusedElement().ok())
+            .and_then(|focused| focused.GetCurrentPropertyValue(UIA_ClassNamePropertyId).ok())
+            .and_then(|v| windows::core::BSTR::try_from(&v).ok())
+            .is_some_and(|class_name| is_unverifiable_focus_class(&class_name.to_string()))
+    }
 }
 
 /// 网页元素的类名是一串 CSS class，空格换成点、截到 48 个字，日志一行里放得下。
@@ -877,6 +889,22 @@ fn compact_class_name(class_name: &str) -> String {
         return "-".to_string();
     }
     joined.chars().take(48).collect()
+}
+
+/// 读得到文字、但文字反映不了粘贴结果的输入控件，按 UIA 类名里的一项认。
+///
+/// xterm.js 的键盘输入是一个隐藏的 textarea：值每次输入后它自己清空，TextPattern 读到的是一段
+/// 固定的无障碍标签（Kiro 终端里实测 14 和 160 个字）。粘贴进终端之后这两样都不变，核实只会
+/// 判成「没粘上」，每次都弹卡片（0.3.0 有用户在 pi 里报过）。VS Code、Cursor、Kiro 这类编辑器的
+/// 终端，以及 Tabby、Hyper、网页里的终端都是它。
+#[cfg_attr(not(windows), allow(dead_code))]
+const UNVERIFIABLE_FOCUS_CLASSES: &[&str] = &["xterm-helper-textarea"];
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn is_unverifiable_focus_class(class_name: &str) -> bool {
+    class_name
+        .split_whitespace()
+        .any(|token| UNVERIFIABLE_FOCUS_CLASSES.contains(&token))
 }
 
 #[cfg(windows)]
@@ -1080,6 +1108,16 @@ mod tests {
         assert_eq!(compact_class_name("textarea new-input-ui  placeholder"), "textarea.new-input-ui.placeholder");
         assert_eq!(compact_class_name("  "), "-");
         assert_eq!(compact_class_name(&"a".repeat(100)).len(), 48);
+    }
+
+    /// 跳过核实的只有 xterm.js 的输入框，按类名里完整的一项认；别的 textarea 照常核实。
+    #[test]
+    fn only_terminal_input_skips_paste_verify() {
+        assert!(is_unverifiable_focus_class("xterm-helper-textarea"));
+        assert!(is_unverifiable_focus_class("foo  xterm-helper-textarea"));
+        assert!(!is_unverifiable_focus_class("xterm-helper-textarea-like"));
+        assert!(!is_unverifiable_focus_class("textarea new-input-ui"));
+        assert!(!is_unverifiable_focus_class(""));
     }
 
     /// 超时设不上时程序照样能用、也不报错，只有前台程序卡死那天才会发现，所以在这里钉住。

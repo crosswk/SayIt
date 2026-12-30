@@ -68,7 +68,9 @@ export const DEFAULTS: Record<string, unknown> = {
   // ── AI 校对 ──
   aiEnabled: true, // 是否开启 AI 校对。可选: true | false
   // 0 = 每段语音都整理；大于 0 时，仅录音达到该秒数才调用 AI（最多 300 秒）。
-  aiMinDurationSec: 0,
+  // -1 = 用户没选过：短于 3 秒不整理，翻译、无标点这类内置模式除外。开着上下文感知时这一项不起作用
+  // （见 aiPolicy.effectiveAiMinDurationSec）。
+  aiMinDurationSec: -1,
   // 读取光标附近文字/选区并交给 AI，用于上下文续写与语音编辑。涉及正文读取，默认关闭。
   contextAwareWritingEnabled: false,
   contextSelectionAiProfileId: '', // 空字符串 = 选区编辑沿用当前 AI；否则引用已保存的 AI 服务

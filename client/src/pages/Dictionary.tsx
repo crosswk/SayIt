@@ -1,5 +1,6 @@
-import { Fragment, useEffect, useState } from 'react'
-import { X, Search, RotateCcw, ChevronDown, ChevronUp, FolderPlus, Trash2, Download, Info } from 'lucide-react'
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { X, Search, RotateCcw, ChevronDown, ChevronUp, Plus, Trash2, Download, Info } from 'lucide-react'
+import { InfoTip } from '@/components/ui/info-tip'
 import { Button } from '@/components/ui/button'
 import { Modal } from '@/components/ui/modal'
 import { Switch } from '@/components/ui/switch'
@@ -23,9 +24,10 @@ import { cn } from '@/lib/utils'
 import * as bridge from '@/services/bridge'
 import { exportHotwords } from '@/services/exports'
 import { getSetting } from '@/services/store'
-import { BUILTIN_SETS, MAX_HOTWORDS } from '@/services/hotwords/model'
+import { BUILTIN_SETS, MAX_HOTWORDS, orderForLocalAsr } from '@/services/hotwords/model'
 import { builtinInputKey, useHotwordsManager } from '@/services/hotwords/useHotwordsManager'
 import TextReplacementSection from '@/components/TextReplacementSection'
+import HotwordSuggestions from '@/components/HotwordSuggestions'
 import TextFormatSection from '@/components/TextFormatSection'
 import { useSortable, DragHandle } from '@/components/ui/sortable'
 import { t, type TranslationKey } from '@/i18n'
@@ -43,16 +45,126 @@ type Tab = 'hotwords' | 'replacement'
 const HOTWORD_SOFT_LIMIT = 200
 /** 单个分类内词条超过该数量时折叠，只显示前 N 个 + 展开按钮，避免一大片平铺 */
 const CHIPS_COLLAPSE_LIMIT = 30
+/** 本地模型带不上的词最多列这么多个：几百个词全列出来就没法读了，后面只说「等」。 */
+const OVERFLOW_WORDS_SHOWN = 8
 
-/** 词条标签列表：数量多时折叠（搜索中不折叠，避免藏起匹配项）。 */
+function formatWordList(words: string[]): string {
+  const shown = words.slice(0, OVERFLOW_WORDS_SHOWN).join(t('common.listSeparator'))
+  return words.length > OVERFLOW_WORDS_SHOWN ? t('dict.delivery.wordListMore', { words: shown }) : shown
+}
+
+/** 删除、恢复默认、拖动手柄：平时不显示，鼠标移到这一类上或键盘聚焦到它才出来（方案 B） */
+const HOVER_ONLY = 'opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 focus-visible:opacity-100'
+
+/**
+ * 一个分类的标题行：名字、词数，右边是删除 / 恢复默认和开关。
+ * 原来名字下面还有一行「自定义 · 2 / 2 词」「常见 AI 模型与术语 · 23 / 23 词」，两行灰字一类一份，
+ * 方案 B 并成名字后面的一个数（关着的写「已关闭」，没全生效的写 生效 / 总数）。
+ */
+function CategoryHeader({
+  titleId,
+  name,
+  active,
+  activeCount,
+  totalCount,
+  action,
+  toggle,
+}: {
+  titleId: string
+  name: string
+  active: boolean
+  activeCount: number
+  totalCount: number
+  action: ReactNode
+  toggle: ReactNode
+}) {
+  const count = !active
+    ? t('dict.wordCountOff', { count: totalCount })
+    : activeCount < totalCount
+      ? t('dict.wordCountPartial', { active: activeCount, total: totalCount })
+      : t('dict.wordCount', { count: totalCount })
+  return (
+    <div className={cn('flex items-center gap-3', active && 'mb-2.5')}>
+      <div className="flex min-w-0 flex-1 items-baseline gap-2">
+        <p id={titleId} className={cn('min-w-0 truncate text-sm font-medium', !active && 'text-muted-foreground')}>{name}</p>
+        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{count}</span>
+      </div>
+      <div className="flex shrink-0 items-center gap-3">
+        {action}
+        {toggle}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * 标签末尾的「+ 添加」，点一下就地变成一个小输入框：回车添加、可以接着输下一个；Esc 或空着点开就收回。
+ * 代替原来每个分类一个整行的输入框和「添加」按钮。逗号分隔照旧；粘贴进来的换行换成逗号（单行输入框会把换行吞掉）。
+ */
+function AddWordChip({
+  value,
+  onChange,
+  onSubmit,
+}: {
+  value: string
+  onChange: (value: string) => void
+  onSubmit: () => Promise<void> | void
+}) {
+  const [editing, setEditing] = useState(false)
+  if (!editing) {
+    return (
+      <button
+        type="button"
+        onClick={() => setEditing(true)}
+        className="inline-flex items-center gap-1 rounded-md border border-dashed border-faint px-2 py-0.5 text-xs text-muted-foreground outline-none transition-colors hover:border-foreground/20 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <Plus className="h-3 w-3" aria-hidden />
+        {t('dict.addWordChip')}
+      </button>
+    )
+  }
+  return (
+    <input
+      autoFocus
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' && value.trim()) {
+          e.preventDefault()
+          void onSubmit()
+        }
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          onChange('')
+          setEditing(false)
+        }
+      }}
+      onPaste={(e) => {
+        const text = e.clipboardData.getData('text')
+        if (!/[\r\n]/.test(text)) return
+        e.preventDefault()
+        const joined = text.split(/[\r\n]+/).map((part) => part.trim()).filter(Boolean).join(', ')
+        onChange(value.trim() ? `${value.trim()}, ${joined}` : joined)
+      }}
+      onBlur={() => { if (!value.trim()) setEditing(false) }}
+      placeholder={t('dict.addWordInline')}
+      aria-label={t('dict.addWordInline')}
+      className={inputClass('h-6 w-48 rounded-md px-2 text-xs')}
+    />
+  )
+}
+
+/** 词条标签列表：数量多时折叠（搜索中不折叠，避免藏起匹配项）。tail 跟在最后一个标签后面（「+ 添加」）。 */
 function WordChips({
   words,
   onRemove,
   expandAll = false,
+  tail,
 }: {
   words: string[]
   onRemove: (word: string) => void
   expandAll?: boolean
+  tail?: ReactNode
 }) {
   const [expanded, setExpanded] = useState(false)
   const overflow = words.length > CHIPS_COLLAPSE_LIMIT
@@ -76,6 +188,7 @@ function WordChips({
             </button>
           </span>
         ))}
+        {tail}
       </div>
       {overflow && !expandAll && (
         <button
@@ -129,8 +242,11 @@ function deliveryMessageKey(
  * position：一切正常时页面顶上什么都不写，「各识别服务的热词支持」这个入口放到页面最下面（bottom）；
  * 有需要用户知道的情况（不发送、没确定、超过发送上限……）才在顶上（top）显示，入口跟在那句话后面。
  */
-function HotwordDeliveryNotice({ hotwordCount, position }: { hotwordCount: number; position: 'top' | 'bottom' }) {
+function HotwordDeliveryNotice({ hotwords, position }: { hotwords: string[]; position: 'top' | 'bottom' }) {
+  const hotwordCount = hotwords.length
   const [tableOpen, setTableOpen] = useState(false)
+  /** 本地模型：这张表实际带上哪些、哪些带不上，问 Rust（和识别同一份规则） */
+  const [localPlan, setLocalPlan] = useState<bridge.LocalHotwordPlan | 'failed' | null>(null)
   const [state, setState] = useState<{
     ui: HotwordUiState
     /** 走流式还是回落会改变结论 —— 为真时要说明"取决于实时字幕这次能不能连上" */
@@ -141,6 +257,8 @@ function HotwordDeliveryNotice({ hotwordCount, position }: { hotwordCount: numbe
     hasSpacingRestore: boolean
     /** ui 为 'undecided' 时，究竟卡在哪一种未确定上（三种的处置办法完全不同） */
     undecidedReason: HotwordUndecidedReason | null
+    /** 本地模型：「不支持」和「超过上限」的说明和云端不一样；带不带由选中的模型决定 */
+    local?: { modelId: string }
   } | null>(null)
 
   useEffect(() => {
@@ -149,18 +267,17 @@ function HotwordDeliveryNotice({ hotwordCount, position }: { hotwordCount: numbe
     const load = async () => {
       const mode = await getSetting('workMode', 'server') as string
 
-      // 本地引擎：一条都不传。models/ 下没有任何热词通道 —— local_transcribe 的参数
-      // 里没有热词那一项（只有音频、模型、语种和计算设备那几个），GGML 迁移时按
-      // dev-docs 的 D3 放弃了热词（旧的 sherpa-onnx 时代确实写进 recognizer 配置，
-      // 那个实现已经不在了）。
+      // 本地引擎：带不带、带哪些由选中的模型决定，问 Rust（catalog::hotword_policy），见下面的 localPlan。
       if (mode === 'local') {
+        const modelId = await getSetting('localAsr.modelId', 'sensevoice-small-gguf') as string
         if (!disposed) {
           setState({
-            ui: 'not_sent',
+            ui: 'sent',
             pathDependent: false,
             clientCap: null,
-            hasSpacingRestore: false,
+            hasSpacingRestore: true,
             undecidedReason: null,
+            local: { modelId },
           })
         }
         return
@@ -239,13 +356,37 @@ function HotwordDeliveryNotice({ hotwordCount, position }: { hotwordCount: numbe
     }
   }, [])
 
+  // 带不上的是哪几个取决于整张表和它的顺序，所以热词一变就重查。顺序要和识别时一样先过 orderForLocalAsr。
+  const localModelId = state?.local?.modelId
+  useEffect(() => {
+    if (!localModelId) return
+    let disposed = false
+    bridge.localHotwordPlan(localModelId, orderForLocalAsr(hotwords))
+      .then((plan) => { if (!disposed) setLocalPlan(plan) })
+      .catch(() => { if (!disposed) setLocalPlan('failed') })
+    return () => { disposed = true }
+  }, [localModelId, hotwords])
+
   if (!state) return null
-  const quiet = state.ui === 'sent' && !state.pathDependent && !(state.clientCap !== null && hotwordCount > state.clientCap)
+  // 本地模式的结论来自 localPlan。还没查回来时先不显示，免得先闪一句错的结论。
+  if (state.local && localPlan === null) return null
+  const plan = state.local && localPlan !== 'failed' ? localPlan : null
+  const view = !state.local
+    ? state
+    : plan
+      ? { ...state, ui: (plan.limit > 0 ? 'sent' : 'not_sent') as HotwordUiState, clientCap: plan.limit || null }
+      : { ...state, ui: 'undecided' as HotwordUiState, undecidedReason: 'query_failed' as HotwordUndecidedReason }
+  const overflowWords = plan?.overflow ?? []
+  const unsupportedCount = plan && plan.limit > 0 ? plan.unsupported.length : 0
+  const overCap = state.local
+    ? overflowWords.length > 0
+    : view.clientCap !== null && hotwordCount > view.clientCap
+  const quiet = view.ui === 'sent' && !view.pathDependent && !overCap && unsupportedCount === 0
   if (quiet !== (position === 'bottom')) return null
 
-  const tone = state.ui === 'sent'
+  const tone = view.ui === 'sent'
     ? 'text-muted-foreground'
-    : state.ui === 'undecided'
+    : view.ui === 'undecided'
       ? 'text-muted-foreground'
       : 'text-warning-strong'
 
@@ -259,7 +400,15 @@ function HotwordDeliveryNotice({ hotwordCount, position }: { hotwordCount: numbe
       <p>
         {/* 一切正常（热词会发送）时不写那句「热词会随每次识别一起发送」：这是默认情况，不用告诉用户。
             只有不发送、还没确定这类需要他知道的状态才写（用户 2026-12-19：这一页的说明有点乱）。 */}
-        {state.ui !== 'sent' && <><RichText text={t(deliveryMessageKey(state.ui, state.undecidedReason))} />{' '}</>}
+        {view.ui !== 'sent' && (
+          <>
+            <RichText
+              text={t(view.local && view.ui === 'not_sent'
+                ? 'dict.delivery.localNotSent'
+                : deliveryMessageKey(view.ui, view.undecidedReason))}
+            />{' '}
+          </>
+        )}
         <button
           type="button"
           onClick={() => setTableOpen(true)}
@@ -270,21 +419,37 @@ function HotwordDeliveryNotice({ hotwordCount, position }: { hotwordCount: numbe
       </p>
       {/* 回落会翻转结论的那两家（OpenAI live / Gemini live）必须说明，否则用户看到的
           结论会在建连失败那一次悄悄失效，而他不会知道。 */}
-      {state.pathDependent && (
+      {view.pathDependent && (
         <p><RichText text={t('dict.delivery.pathDependent')} /></p>
       )}
       {/* 客户端截断：说清是 SayIt 发送时的上限，不是服务端限制。
           clientCap 已经是**当前路径**上那份（见 expectedClientCap）—— 按 provider 取
           一个数会让 OpenAI live 关掉字幕时同时显示"不发送"和"最多发 100 个"。 */}
-      {state.clientCap !== null && hotwordCount > state.clientCap && (
+      {!view.local && overCap && view.clientCap !== null && (
         <p className="text-warning-strong">
-          <RichText text={t('dict.delivery.clientCap', { cap: state.clientCap, count: hotwordCount })} />
+          <RichText text={t('dict.delivery.clientCap', { cap: view.clientCap, count: hotwordCount })} />
         </p>
+      )}
+      {/* 本地模型名额少（50 个），只说「超出的不带」用户不知道是哪几个、该怎么调，所以把词列出来。
+          列表来自 Rust 的 plan_vocabulary，和识别时实际发送的是同一份。 */}
+      {view.local && overCap && view.clientCap !== null && (
+        <p className="text-warning-strong">
+          <RichText
+            text={t('dict.delivery.localCap', {
+              cap: view.clientCap,
+              count: overflowWords.length,
+              words: formatWordList(overflowWords),
+            })}
+          />
+        </p>
+      )}
+      {unsupportedCount > 0 && (
+        <p><RichText text={t('dict.delivery.localAsciiOnly', { count: unsupportedCount })} /></p>
       )}
       {/* 不进 ASR 时给替代路径，但必须说清它要两个开关都开着 —— 「热词注入提示词」
           默认关闭，且依赖 AI 整理（AI 整理本身还可能因短录音跳过或调用失败）。
           不能让用户以为有自动兜底。 */}
-      {state.ui === 'not_sent' && (
+      {view.ui === 'not_sent' && (
         <p><RichText text={t('dict.delivery.fallbackHint')} /></p>
       )}
       {/* 原来这里还有一段「热词仍会用于识别后的写法还原（Say It → SayIt）」。用户 2026-12 嫌这一页说明太多，
@@ -500,6 +665,8 @@ export default function Dictionary() {
   const [tab, setTab] = useState<Tab>('hotwords')
   const [exportMessage, setExportMessage] = useState('')
   const [warnDismissed, setWarnDismissed] = useState(false)
+  /** 正在新建分类：点了「新建分类」才出输入框 */
+  const [creatingTheme, setCreatingTheme] = useState(false)
   const {
     hotwords,
     builtinSetWords,
@@ -529,7 +696,14 @@ export default function Dictionary() {
     removeWord,
     toggleBuiltinSet,
     resetBuiltinSet,
+    addSuggestedWord,
   } = useHotwordsManager()
+
+  // 推荐时要排除的词：关着的分类里的也算，用户已经有了
+  const allSourceWords = useMemo(
+    () => [...hotwords, ...Object.values(builtinSetWords).flat(), ...customThemes.flatMap((theme) => theme.words)],
+    [builtinSetWords, customThemes, hotwords],
+  )
 
   // 内置分类「恢复默认」的二次确认：记下哪个分类已点过第一下，3 秒没再点就撤回
   const [resetArmedKey, setResetArmedKey] = useState<string | null>(null)
@@ -620,7 +794,7 @@ export default function Dictionary() {
               而且永远显示同一份内容、不看用户选的是谁（issue #67）。用户在这一页要
               回答的问题只有一个 —— 我配的热词现在有用吗。全模型对照移到了
               docs/SayIt 语音识别配置.md，那是做选型时才看的东西。 */}
-          <HotwordDeliveryNotice hotwordCount={hotwords.length} position="top" />
+          <HotwordDeliveryNotice hotwords={hotwords} position="top" />
 
           {hotwords.length > HOTWORD_SOFT_LIMIT && !warnDismissed && (
             <div className="mb-4 -mt-2 flex items-start gap-2 text-xs text-warning-strong">
@@ -638,43 +812,56 @@ export default function Dictionary() {
             </div>
           )}
 
-          {/* 新建热词分类 */}
-          <div className="mb-4 flex items-center gap-2">
-            <FolderPlus className="h-4 w-4 shrink-0 text-muted-foreground" />
-            <input
-              value={newThemeName}
-              onChange={(e) => setNewThemeName(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault()
-                  void addTheme()
-                }
-              }}
-              placeholder={t('dict.newCategoryPlaceholder')}
-              className={inputClass('flex-1')}
-            />
-            <Button
-              onClick={() => void addTheme()}
-              variant="outline"
-              disabled={!newThemeName.trim()}
-              size="sm" className="shrink-0"
-            >
-              {t('dict.add')}
-            </Button>
+          {/* 「分类」标题 + 新建按钮（用户 2026-12-30 在对比页上选的方案 B）。原来顶上是一个整行的新建输入框、
+              下面一行灰字排序说明，每个分类里又各有一个整行输入框，一页三四个输入框，用户说乱。
+              排序说明收进 ⓘ；新建点了按钮才出输入框 */}
+          <div className="mb-3 flex min-h-7 items-center justify-between gap-3">
+            <div className="flex items-center gap-1.5">
+              <h2 className="text-sm text-muted-foreground">{t('dict.categories')}</h2>
+              <InfoTip content={t('dict.orderHint')} label={t('dict.categories')} />
+            </div>
+            {!creatingTheme && (
+              <Button variant="outline" size="xs" className="shrink-0" onClick={() => setCreatingTheme(true)}>
+                <Plus className="h-3.5 w-3.5" aria-hidden />
+                {t('dict.newCategory')}
+              </Button>
+            )}
           </div>
+          {creatingTheme && (
+            <div className="mb-3 flex items-center gap-2">
+              <input
+                autoFocus
+                value={newThemeName}
+                onChange={(e) => setNewThemeName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    if (newThemeName.trim()) void addTheme().then(() => setCreatingTheme(false))
+                  }
+                  if (e.key === 'Escape') { setNewThemeName(''); setCreatingTheme(false) }
+                }}
+                // 点到别处、又什么都没填，就当没点过
+                onBlur={() => { if (!newThemeName.trim()) setCreatingTheme(false) }}
+                placeholder={t('dict.newCategoryPlaceholder')}
+                className={inputClass('flex-1')}
+              />
+              <Button
+                onClick={() => void addTheme().then(() => setCreatingTheme(false))}
+                variant="outline"
+                disabled={!newThemeName.trim()}
+                size="sm" className="shrink-0"
+              >
+                {t('dict.add')}
+              </Button>
+            </div>
+          )}
 
           {loading ? (
             <p className="py-8 text-center text-muted-foreground">{t('dict.loading')}</p>
           ) : (
             <div>
-              {customThemes.length > 1 && !search && (
-                <p className="mb-2 text-xs text-muted-foreground">
-                  {t('dict.orderHint')}
-                </p>
-              )}
-
               {/* 所有分类装在一个细框里，分类之间一条浅线（和设置页的分组、历史记录每天那张卡片同一种框，2026-12-21）。
-                  不是一类一张卡：用户 2026-12 嫌热词页「还都是卡片」。关着的分类只是变淡，不用虚线框 */}
+                  不是一类一张卡：用户 2026-12 嫌热词页「还都是卡片」 */}
               <div className="divide-y divide-divider rounded-xl border border-divider px-5">
                 {/* 自定义分类 */}
                 {visibleCustomThemes.map((theme, themeIndex) => {
@@ -687,68 +874,57 @@ export default function Dictionary() {
                     <div
                       key={theme.id}
                       {...(canSort ? themeSortable.rowProps(themeIndex) : {})}
-                      className={cn('group py-3.5', !active && 'opacity-60', canSort && themeSortable.rowClassName(themeIndex))}
+                      className={cn('group relative py-3.5', canSort && themeSortable.rowClassName(themeIndex))}
                     >
-                      {/* 开关放右边（和全软件一致）；收起时没有下方内容，不留 mb-3 的空白 */}
-                      <div className={cn('flex items-center justify-between gap-3', active && 'mb-3')}>
-                        <div className="flex min-w-0 items-center gap-3">
-                          {canSort && <DragHandle {...themeSortable.handleProps(themeIndex, t('dict.dragCategory', { name: theme.name }))} />}
-                          <div className="min-w-0">
-                            <p id={`hotword-theme-${theme.id}`} className="text-sm font-medium">{theme.name}</p>
-                            <p className="text-xs text-muted-foreground">
-                              {t('dict.customCount', { active: activeWords.length, total: totalWords })}
-                            </p>
-                          </div>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-3">
+                      {/* 拖动手柄放进框的左内边距，不占位：名字和没有手柄的内置分类对齐。划过或键盘聚焦才出现 */}
+                      {canSort && (
+                        <DragHandle
+                          {...themeSortable.handleProps(themeIndex, t('dict.dragCategory', { name: theme.name }))}
+                          className={cn('absolute p-0.5', HOVER_ONLY)}
+                          style={{ left: -19, top: 15 }}
+                        />
+                      )}
+                      <CategoryHeader
+                        titleId={`hotword-theme-${theme.id}`}
+                        name={theme.name}
+                        active={active}
+                        activeCount={activeWords.length}
+                        totalCount={totalWords}
+                        action={(
                           <Tooltip content={t('dict.deleteCategory')}>
                             <button
                               type="button"
                               onClick={() => void removeTheme(theme.id)}
-                              className="rounded p-1.5 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
+                              className={cn('rounded p-1.5 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive', HOVER_ONLY)}
                               aria-label={t('dict.deleteTheme', { name: theme.name })}
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
                           </Tooltip>
+                        )}
+                        toggle={(
                           <Switch
                             checked={active}
                             onChange={() => void toggleCustomTheme(theme.id)}
                             labelledBy={`hotword-theme-${theme.id}`}
                             size="sm"
                           />
-                        </div>
-                      </div>
+                        )}
+                      />
 
                       {active && (
-                        <div className="space-y-3">
-                          <div className="flex gap-2">
-                            <input
+                        <WordChips
+                          words={activeWords}
+                          onRemove={removeWord}
+                          expandAll={!!search}
+                          tail={(
+                            <AddWordChip
                               value={themeInputs[theme.id] || ''}
-                              onChange={(e) => setThemeInput(theme.id, e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter' && !e.shiftKey) {
-                                  e.preventDefault()
-                                  void addWordsToTheme(theme.id)
-                                }
-                              }}
-                              placeholder={t('dict.addWordsPlaceholder')}
-                              className={inputClass('flex-1')}
+                              onChange={(value) => setThemeInput(theme.id, value)}
+                              onSubmit={() => addWordsToTheme(theme.id)}
                             />
-                            <Button
-                              onClick={() => void addWordsToTheme(theme.id)}
-                              variant="outline"
-                              disabled={!(themeInputs[theme.id] || '').trim()}
-                              size="sm" className="shrink-0"
-                            >
-                              {t('dict.add')}
-                            </Button>
-                          </div>
-
-                          {activeWords.length > 0 && (
-                            <WordChips words={activeWords} onRemove={removeWord} expandAll={!!search} />
                           )}
-                        </div>
+                        />
                       )}
                     </div>
                   )
@@ -769,23 +945,18 @@ export default function Dictionary() {
                   const resetTip = t(modified ? 'dict.resetTip' : 'dict.resetTipDefault')
 
                   return (
-                    <div key={key} className={cn('py-3.5', !active && 'opacity-60')}>
-                      <div className={cn('flex items-center justify-between gap-3', active && 'mb-3')}>
-                        <div className="flex min-w-0 items-center gap-3">
-                          {/* 自建分类可拖动时左边有手柄，内置分类留同宽空位，名字才能对齐 */}
-                          {!search && customThemes.length > 1 && <span className="w-[22px] shrink-0" aria-hidden />}
-                          <div className="min-w-0">
-                            <p id={`hotword-set-${key}`} className="text-sm font-medium">{setDef.label}</p>
-                            <p className="text-xs text-muted-foreground">
-                              {t('dict.builtinCount', { desc: setDef.description, active: activeWords.length, total: totalWords })}
-                            </p>
-                          </div>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-3">
-                          {/* 和自建分类的删除键同一种小图标按钮。词表没改过时置灰、点不了（藏起来的话用户以为按钮丢了）；
-                              改过之后要点两下：第一下变成「确认恢复」，3 秒内再点才执行 —— 它会清掉用户加的词，
-                              以前是个带文字的大按钮，挨着开关，很容易误点。 */}
-                          {resetArmedKey === key && modified ? (
+                    <div key={key} className="group py-3.5">
+                      <CategoryHeader
+                        titleId={`hotword-set-${key}`}
+                        name={setDef.label}
+                        active={active}
+                        activeCount={activeWords.length}
+                        totalCount={totalWords}
+                        action={
+                          // 和自建分类的删除键同一种小图标按钮，划过才出现。词表没改过时置灰、点不了；
+                          // 改过之后要点两下：第一下变成「确认恢复」（这时一直显示），3 秒内再点才执行 —— 它会清掉用户加的词，
+                          // 以前是个带文字的大按钮，挨着开关，很容易误点。
+                          resetArmedKey === key && modified ? (
                             <button
                               type="button"
                               onClick={() => { setResetArmedKey(null); void resetBuiltinSet(key) }}
@@ -794,7 +965,7 @@ export default function Dictionary() {
                               {t('dict.resetConfirm')}
                             </button>
                           ) : (
-                            <Tooltip content={resetTip}>
+                            <Tooltip content={resetTip} className={HOVER_ONLY}>
                               {/* 包一层 span：disabled 的 button 不派发鼠标事件，提示会出不来 */}
                               <span className="inline-flex">
                                 <button
@@ -808,46 +979,32 @@ export default function Dictionary() {
                                 </button>
                               </span>
                             </Tooltip>
-                          )}
+                          )
+                        }
+                        toggle={(
                           <Switch
                             checked={active}
                             onChange={() => void toggleBuiltinSet(key)}
                             labelledBy={`hotword-set-${key}`}
                             size="sm"
                           />
-                        </div>
-                      </div>
+                        )}
+                      />
 
-                      {/* 和自建分类同一套添加框：用户常想把自己领域的词补进内置分类，而不是为一两个词另建分类 */}
+                      {/* 和自建分类同一个「+ 添加」：用户常想把自己领域的词补进内置分类，而不是为一两个词另建分类 */}
                       {active && (
-                        <div className="space-y-3">
-                          <div className="flex gap-2">
-                            <input
+                        <WordChips
+                          words={activeWords}
+                          onRemove={removeWord}
+                          expandAll={!!search}
+                          tail={(
+                            <AddWordChip
                               value={themeInputs[inputKey] || ''}
-                              onChange={(e) => setThemeInput(inputKey, e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter' && !e.shiftKey) {
-                                  e.preventDefault()
-                                  void addWordsToBuiltinSet(key)
-                                }
-                              }}
-                              placeholder={t('dict.addWordsPlaceholder')}
-                              className={inputClass('flex-1')}
+                              onChange={(value) => setThemeInput(inputKey, value)}
+                              onSubmit={() => addWordsToBuiltinSet(key)}
                             />
-                            <Button
-                              onClick={() => void addWordsToBuiltinSet(key)}
-                              variant="outline"
-                              disabled={!(themeInputs[inputKey] || '').trim()}
-                              size="sm" className="shrink-0"
-                            >
-                              {t('dict.add')}
-                            </Button>
-                          </div>
-
-                          {activeWords.length > 0 && (
-                            <WordChips words={activeWords} onRemove={removeWord} expandAll={!!search} />
                           )}
-                        </div>
+                        />
                       )}
                     </div>
                   )
@@ -891,9 +1048,12 @@ export default function Dictionary() {
               {search && filtered.length === 0 && (
                 <p className="py-8 text-center text-muted-foreground">{t('dict.noMatch')}</p>
               )}
+
+              {/* 搜索时不显示：用户在找已有的词，推荐会混进结果里 */}
+              {!search && <HotwordSuggestions knownWords={allSourceWords} onAdd={addSuggestedWord} />}
             </div>
           )}
-          <HotwordDeliveryNotice hotwordCount={hotwords.length} position="bottom" />
+          <HotwordDeliveryNotice hotwords={hotwords} position="bottom" />
         </>
       )}
     </div>

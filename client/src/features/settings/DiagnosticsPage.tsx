@@ -48,6 +48,8 @@ interface GgufDiagnostics {
   loading_model: string | null
   native_version: string
   process_memory_mb: number
+  /** 显卡出过错、现在用的是降过档的配置。 */
+  gpu_fallback?: { level: string; reason: string; at: string } | null
 }
 
 function StatusIcon({ status }: { status: HealthStatus }) {
@@ -193,7 +195,9 @@ export default function DiagnosticsPage() {
                 : t('diagnostics.modelUnloaded'),
             memory: d.process_memory_mb,
             version: d.native_version,
-          }),
+          }) + (d.gpu_fallback
+            ? ` · ${t('diagnostics.gpuFallback', { level: d.gpu_fallback.level, at: d.gpu_fallback.at, reason: d.gpu_fallback.reason })}`
+            : ''),
         })
         items.push({
           id: 'compute',

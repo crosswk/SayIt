@@ -1,10 +1,12 @@
 import { describe, it, expect } from 'vitest'
 import {
   convertChineseNumbers,
+  joinSpelledAcronyms,
   normalizeChinesePunctuation,
   restoreHotwordSpacing,
   stripTrailingPunctuation,
   replacePunctuationWithSpace,
+  tidyLocalAsrText,
 } from '../textPostProcess'
 
 describe('normalizeChinesePunctuation', () => {
@@ -86,6 +88,45 @@ describe('restoreHotwordSpacing', () => {
 
   it('忽略含空格或中文的热词', () => {
     expect(restoreHotwordSpacing('你 好 世界', ['你好'])).toBe('你 好 世界')
+  })
+
+  // 内置 AI 词表里的 Agent、Prompt、Token、Vibe 同时是普通英文单词。实测合成句上，以前的规则把
+  // 这几句全改了大写。
+  it('英文句子里只是首字母大写的热词不改写法', () => {
+    const hw = ['Agent', 'Prompt', 'Token', 'Vibe', 'Webhook']
+    expect(restoreHotwordSpacing('She works as a travel agent', hw)).toBe('She works as a travel agent')
+    expect(restoreHotwordSpacing('The LLM agent needs a shorter prompt.', hw)).toBe('The LLM agent needs a shorter prompt.')
+    expect(restoreHotwordSpacing('He gave me a token of thanks.', hw)).toBe('He gave me a token of thanks.')
+    expect(restoreHotwordSpacing('I really like the vibe of this place.', hw)).toBe('I really like the vibe of this place.')
+  })
+
+  it('中文句子里、或热词大小写有讲究时照样还原', () => {
+    expect(restoreHotwordSpacing('这个 prompt 字体不对', ['Prompt'])).toBe('这个 Prompt 字体不对')
+    expect(restoreHotwordSpacing('Test it on macos and Linux.', ['macOS'])).toBe('Test it on macOS and Linux.')
+    expect(restoreHotwordSpacing('the gpt answer', ['GPT'])).toBe('the GPT answer')
+    // 拆开的照旧按首字母判断
+    expect(restoreHotwordSpacing('Deep Seek and Gemini', ['DeepSeek'])).toBe('DeepSeek and Gemini')
+  })
+})
+
+describe('joinSpelledAcronyms', () => {
+  it('中文里拆成字母的缩写合回去', () => {
+    expect(joinSpelledAcronyms('看有没有这个 A P I，再说')).toBe('看有没有这个 API，再说')
+    expect(joinSpelledAcronyms('把服务的G P U释放出来')).toBe('把服务的GPU释放出来')
+    expect(joinSpelledAcronyms('通过 S S H 访问，U I 一抖一抖的')).toBe('通过 SSH 访问，UI 一抖一抖的')
+  })
+
+  it('不碰英文句子、单个字母和挨着单词的字母', () => {
+    expect(joinSpelledAcronyms('Plan A B is fine')).toBe('Plan A B is fine')
+    expect(joinSpelledAcronyms('选 A 还是 B')).toBe('选 A 还是 B')
+    expect(joinSpelledAcronyms('这个 Node B 的配置')).toBe('这个 Node B 的配置')
+    expect(joinSpelledAcronyms('')).toBe('')
+  })
+})
+
+describe('tidyLocalAsrText', () => {
+  it('先合并缩写，再还原热词写法；用的是全部热词', () => {
+    expect(tidyLocalAsrText('这个 S S O 和 Say It 都接上', ['SSO', 'SayIt'])).toBe('这个 SSO 和 SayIt 都接上')
   })
 })
 

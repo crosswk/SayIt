@@ -469,9 +469,25 @@ export function savePcmAsWavRaw(id: string, pcm: Uint8Array, sampleRate?: number
 
 export function localTranscribeRaw(
   pcm: Uint8Array,
-  opts: { modelId: string; language?: string; accelerator?: string; gpuDevice?: string },
+  opts: { modelId: string; language?: string; accelerator?: string; gpuDevice?: string; hotwords?: string[] },
 ) {
   return invoke<{ text: string; elapsed_ms: number }>('local_transcribe_raw', framedBody(opts, pcm))
+}
+
+/** 一张热词表送进本地模型时哪些带上、哪些带不上（Rust 的 plan_vocabulary，和识别同一份规则）。 */
+export interface LocalHotwordPlan {
+  /** 每次最多带几个，0 = 这个模型不带热词 */
+  limit: number
+  sent: string[]
+  /** 模型写不出来的词（Parakeet 只认英文），不占名额 */
+  unsupported: string[]
+  /** 排在名额之后、这次带不上的词 */
+  overflow: string[]
+}
+
+/** `hotwords` 要按发送顺序给，即先过 orderForLocalAsr。 */
+export function localHotwordPlan(modelId: string, hotwords: string[]) {
+  return invoke<LocalHotwordPlan>('local_hotword_plan', { modelId, hotwords })
 }
 
 export function cloudTranscribeRaw<T>(

@@ -2,6 +2,7 @@
 
 import * as bridge from './bridge'
 import { BUILTIN_PROMPTS_EN } from './builtinPromptsEn'
+import { presetTemplateById, SUPERSEDED_TEMPLATE_PROMPTS } from './personalization/presetTemplates'
 
 const api = () => bridge
 
@@ -51,18 +52,8 @@ export interface HistoryRecord {
   styleSummary?: string
   autoAppliedHotwords?: string[]
   manualEditedAt?: number
-  /**
-   * 已提交的 ASR 纠错编号（见 services/asrCorrection.ts）。有值即代表这条提交过，
-   * 入口显示成「已提交」而不是再让用户提交一遍。
-   *
-   * 允许 null 不是随手写的：撤回时要把这几个字段清掉，而 `updateHistoryRecord`
-   * 的 patch 会过一次 JSON.stringify —— **值为 undefined 的键会被整个丢掉**，
-   * 于是"清空"变成"什么都没做"，本地永远显示已提交。必须显式写 null。
-   */
-  asrCorrectionId?: string | null
-  asrCorrectionSubmittedAt?: number | null
-  /** 用户当时给出的正确文本。本地留一份，方便回看自己改了什么。 */
-  asrCorrectedText?: string | null
+  // 以前的「纠正识别」在这里记过 asrCorrectionId / asrCorrectionSubmittedAt / asrCorrectedText，
+  // 功能 2026-12-30 删了。老记录里这几个键还在，没有地方读，留着不影响。
   // 推理来源信息
   workMode?: 'server' | 'cloud_api' | 'local'
   asrProvider?: string   // 例如 "server" / "doubao" / "sensevoice-small"
@@ -444,13 +435,23 @@ export async function getPromptPresets(languageOverride?: BuiltinPromptLanguage)
   const builtinIds = new Set(BUILTIN_PRESETS.map((preset) => preset.id))
   const definitionById = new Map(definitions.map((definition) => [definition.id, definition]))
 
+  // 从模板市场「添加」的官方模板是抄下来的一份。模板后来改过、这份一个字没动过，就换成现在的正文。
+  let upgraded = false
+  custom = custom.map((candidate) => {
+    const written = SUPERSEDED_TEMPLATE_PROMPTS[candidate.id]?.[builtinPromptContentHash(candidate.systemPrompt ?? '')]
+    const current = written && presetTemplateById(candidate.id)?.text[written].systemPrompt
+    if (!current) return candidate
+    upgraded = true
+    return { ...candidate, systemPrompt: current }
+  })
+
   // 旧版本“打开内置模式、一个字没改也保存”会留下整份快照。内容与当前官方定义
   // 逐字相同时可无损删除；若不清，下一次官方定义更新后它又会反过来覆盖新版。
   const cleaned = custom.filter((candidate) => {
     if (!builtinIds.has(candidate.id) || overrideLanguage(candidate) !== language) return true
     return candidate.systemPrompt !== definitionById.get(candidate.id)?.systemPrompt
   })
-  if (cleaned.length !== custom.length) {
+  if (upgraded || cleaned.length !== custom.length) {
     custom = cleaned
     await api().storeSet('promptPresets', custom)
   }

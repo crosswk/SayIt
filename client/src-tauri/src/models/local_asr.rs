@@ -65,7 +65,7 @@ pub async fn local_transcribe(
     let samples = decode_pcm(&audio_b64).map_err(|e| {
         crate::providers::diag::fail("local/asr", "decode_pcm", e)
     })?;
-    transcribe_samples(samples, model_id, language, accelerator, gpu_device).await
+    transcribe_samples(samples, model_id, language, accelerator, gpu_device, Vec::new()).await
 }
 
 #[derive(serde::Deserialize)]
@@ -75,6 +75,9 @@ pub struct LocalTranscribeMeta {
     language: Option<String>,
     accelerator: Option<String>,
     gpu_device: Option<String>,
+    /// 生效的热词，顺序就是优先级。不带热词的模型忽略它（见 `catalog::hotword_policy`）。
+    #[serde(default)]
+    hotwords: Vec<String>,
 }
 
 /// 同 local_transcribe，但 PCM 以原始字节发过来（见 ipc_body），省掉网页里的 base64 转码。
@@ -85,7 +88,7 @@ pub async fn local_transcribe_raw(request: tauri::ipc::Request<'_>) -> Result<Lo
         .chunks_exact(2)
         .map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0)
         .collect();
-    transcribe_samples(samples, meta.model_id, meta.language, meta.accelerator, meta.gpu_device).await
+    transcribe_samples(samples, meta.model_id, meta.language, meta.accelerator, meta.gpu_device, meta.hotwords).await
 }
 
 async fn transcribe_samples(
@@ -94,6 +97,7 @@ async fn transcribe_samples(
     language: Option<String>,
     accelerator: Option<String>,
     gpu_device: Option<String>,
+    hotwords: Vec<String>,
 ) -> Result<LocalAsrResult, String> {
     if samples.is_empty() {
         crate::providers::diag::empty_result("local/asr", "Input audio was empty; model inference was skipped");
@@ -111,8 +115,8 @@ async fn transcribe_samples(
             "local/asr",
             "start",
             &format!(
-                "model={} accel={} lang={} audio_sec={:.1}",
-                model_id, accel, lang, audio_sec
+                "model={} accel={} lang={} audio_sec={:.1} hotwords={}",
+                model_id, accel, lang, audio_sec, hotwords.len()
             ),
         );
         // 先砍掉首尾静音：解码耗时基本与音频长度成正比，两头的空白是纯浪费。
@@ -155,7 +159,7 @@ async fn transcribe_samples(
                 ),
             );
         }
-        let text = transcribe_chunks(&model_id, lang, &accel, &gpu, &samples, &chunks)
+        let text = transcribe_chunks(&model_id, lang, &accel, &gpu, &hotwords, &samples, &chunks)
             .map_err(|e| diag::fail("local/asr", "transcribe", e))?;
         let elapsed_ms = start.elapsed().as_millis() as u64;
         if text.trim().is_empty() {
@@ -185,12 +189,13 @@ fn transcribe_chunks(
     lang: &str,
     accel: &str,
     gpu: &str,
+    hotwords: &[String],
     samples: &[f32],
     chunks: &[std::ops::Range<usize>],
 ) -> Result<String, String> {
     let mut text = String::new();
     for chunk in chunks {
-        let part = gguf_asr::transcribe(model_id, lang, accel, gpu, &samples[chunk.clone()], SR)?;
+        let part = gguf_asr::transcribe(model_id, lang, accel, gpu, hotwords, &samples[chunk.clone()], SR)?;
         gguf_asr::append_segment_text(&mut text, &part);
     }
     Ok(text)

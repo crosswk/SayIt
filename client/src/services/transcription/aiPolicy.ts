@@ -12,7 +12,31 @@
 // 合成一个会迫使调用方在信息不全时先猜一个结果，再回头改——那正是现在的毛病。
 
 import { addRuntimeEvent, AI_EVENT_OUTCOME, AI_LOG_SOURCE } from '../debugLog'
+import type { PromptPreset } from '../store'
 import type { AiExecutionSource, AiExecutionStatus, WorkMode } from './types'
+
+/** 「短语音不整理」用户没选过时的秒数。 */
+export const DEFAULT_AI_MIN_DURATION_SEC = 3
+
+/**
+ * 短话也得经过 AI 的内置模式，跳过就不是它要的结果：翻译、换地区用字、粤语、数学公式、去标点、
+ * 聊天回复（末尾不带句号）、高情商换说法。
+ * 用户自己写的、改过正文的模式不在这里：界面写着「短于 3 秒」，就按它跳（用户 2026-12-30）。
+ */
+const ALWAYS_POLISH_PRESET_IDS = new Set(['zh2en', 'lib_taiwan', 'lib_cantonese', 'lib_math', 'lib_no_punctuation', 'lib_chat', 'lib_tactful'])
+
+/**
+ * 这次录音实际用的时长门槛。
+ * 开着上下文感知时一律不跳，选过时长也一样（用户 2026-12-30：一句话就能讲清）。开它的人要的就是按上下文
+ * 改对同音字，短句最需要。
+ * 否则按存下来的设置：stored 小于 0 = 用户没选过，默认短于 3 秒不整理。
+ */
+export function effectiveAiMinDurationSec(stored: number, preset: PromptPreset, contextAware: boolean): number {
+  if (contextAware) return 0
+  if (stored >= 0) return stored
+  if (ALWAYS_POLISH_PRESET_IDS.has(preset.id)) return 0
+  return DEFAULT_AI_MIN_DURATION_SEC
+}
 
 /**
  * 谁负责这次整理。**独立于「有没有执行」**。

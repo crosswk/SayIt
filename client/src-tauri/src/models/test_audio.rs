@@ -21,6 +21,9 @@ pub async fn run_asr_benchmark(
     model_id: String,
     language: Option<String>,
     audio_b64: Option<String>,
+    // 和正式识别用同一份设置。写死 auto 的话，用户选了集显来绕开独显的驱动崩溃，一点测试又用回独显（#123）
+    accelerator: Option<String>,
+    gpu_device: Option<String>,
 ) -> Result<AsrBenchmarkResult, String> {
     let pcm_bytes = if let Some(b64) = audio_b64 {
         base64::Engine::decode(&base64::engine::general_purpose::STANDARD, &b64)
@@ -48,14 +51,16 @@ pub async fn run_asr_benchmark(
         .collect();
 
     let lang = language.unwrap_or_else(|| "auto".into());
+    let accel = accelerator.unwrap_or_else(|| "auto".into());
+    let gpu = gpu_device.unwrap_or_default();
 
     tokio::task::spawn_blocking(move || {
         // 预热与计时分开：这里量的是纯解码耗时，不含模型加载
-        // 加速器与显卡都按"自动"跑分，与这个命令原有的行为一致。
-        super::gguf_asr::preload(&model_id, "auto", "")?;
+        super::gguf_asr::preload(&model_id, &accel, &gpu)?;
 
         let start = std::time::Instant::now();
-        let text = super::gguf_asr::transcribe(&model_id, &lang, "auto", "", &samples, 16000)?;
+        // 识别测试量的是模型本身，不带热词
+        let text = super::gguf_asr::transcribe(&model_id, &lang, &accel, &gpu, &[], &samples, 16000)?;
         let elapsed_ms = start.elapsed().as_millis() as u64;
         let rtf = if audio_duration_sec > 0.0 {
             (elapsed_ms as f64 / 1000.0) / audio_duration_sec

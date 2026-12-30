@@ -63,7 +63,7 @@ interface OverlayPayload {
   barCount?: number
   fallbackText?: string
   fallbackReason?: string
-  /** insert_unconfirmed 时目标程序的进程名，用于「已写入，不再提示」；其他情况是空串 */
+  /** 两种「可能已写入」卡片（insert_unconfirmed、粘贴后没变化的 paste_unconfirmed）的进程名，用于「已写入，不再提示」；其他情况是空串 */
   fallbackProcess?: string
   /** 同一程序里用户已经连续几次直接关掉卡片：把「已写入，不再提示」做显眼 */
   fallbackNudge?: boolean
@@ -672,28 +672,33 @@ export default function Overlay() {
                   ? t('overlay.copyFailedHint')
                   : fallbackReason === 'insertion_timeout'
                     ? t('overlay.insertionTimeoutHint')
-                    // 已经插过了、只是拿不准：不能说「不支持直接写入」，否则用户会再粘一遍
-                    : fallbackReason === 'insert_unconfirmed' || fallbackReason === 'paste_unconfirmed'
+                    // 已经插过了、只是拿不准：不能说「不支持直接写入」，否则用户会再粘一遍。
+                    // 两种都写上 Esc：多数时候文字其实进去了，用户只想关掉卡片，不写他只会去点鼠标。
+                    // insert_unconfirmed 这一行旁边还有「已写入，不再提示」，英文放不下复制键的说明，
+                    // 只写 Esc（提示折成两行会把卡片顶出窗口，见 pitfalls 30）。
+                    : fallbackReason === 'insert_unconfirmed' || (fallbackReason === 'paste_unconfirmed' && fallbackProcess)
                       ? t('overlay.mayBeInsertedHint')
-                      // 语音翻译没完成：卡片上是没翻译的原文，必须说清楚，否则会被当成译文发出去
-                      : fallbackReason === 'translate_no_ai'
-                        ? t('overlay.translateNoAiHint')
-                        : fallbackReason === 'translate_failed'
-                          ? t('overlay.translateFailedHint')
-                          // 选中文字后的指令没有直接替换（RecorderOrchestrator.selectionHoldReason）：说清原文没动、为什么
-                          : SELECTION_HINTS[fallbackReason]
-                          ? t(SELECTION_HINTS[fallbackReason], { key: IS_MAC ? '⌘C' : 'Ctrl + C' })
-                          // 其余（含 target_elevated：目标是管理员进程、按键被丢了）用通用说法。
-                          // 不在卡片上提「以管理员身份运行 SayIt」：SayIt 本身不需要管理员权限，
-                          // 这句话会把用户引去提权（用户 2026-12 定）。
-                          // mac 上卡片的复制键是 ⌘C（Rust 侧 keyboard/macos.rs 的 only_command_is_down）
-                          : t(IS_MAC ? 'overlay.fallbackHintMac' : 'overlay.fallbackHint')}
+                      : fallbackReason === 'paste_unconfirmed'
+                        ? t('overlay.pasteUnconfirmedHint', { key: IS_MAC ? '⌘C' : 'Ctrl + C' })
+                        // 语音翻译没完成：卡片上是没翻译的原文，必须说清楚，否则会被当成译文发出去
+                        : fallbackReason === 'translate_no_ai'
+                          ? t('overlay.translateNoAiHint')
+                          : fallbackReason === 'translate_failed'
+                            ? t('overlay.translateFailedHint')
+                            // 选中文字后的指令没有直接替换（RecorderOrchestrator.selectionHoldReason）：说清原文没动、为什么
+                            : SELECTION_HINTS[fallbackReason]
+                              ? t(SELECTION_HINTS[fallbackReason], { key: IS_MAC ? '⌘C' : 'Ctrl + C' })
+                              // 其余（含 target_elevated：目标是管理员进程、按键被丢了）用通用说法。
+                              // 不在卡片上提「以管理员身份运行 SayIt」：SayIt 本身不需要管理员权限，
+                              // 这句话会把用户引去提权（用户 2026-12 定）。
+                              // mac 上卡片的复制键是 ⌘C（Rust 侧 keyboard/macos.rs 的 only_command_is_down）
+                              : t(IS_MAC ? 'overlay.fallbackHintMac' : 'overlay.fallbackHint')}
               </span>
             </div>
             <div className="flex shrink-0 items-center gap-2">
-              {/* 只在「判据没信号、照样插了」时出现：放在标题行里，不加高卡片
+              {/* 只在两种「可能已写入」时出现（判据没信号、照样插了；粘贴后读不出变化）：放在标题行里，不加高卡片
                   （窗口高度是固定的，加一行会从顶部被裁掉，见 pitfalls 30）。 */}
-              {fallbackReason === 'insert_unconfirmed' && fallbackProcess && (
+              {(fallbackReason === 'insert_unconfirmed' || fallbackReason === 'paste_unconfirmed') && fallbackProcess && (
                 <button
                   type="button"
                   onClick={() => { void handleAllowDirectInsert() }}

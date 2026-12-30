@@ -9,8 +9,11 @@ vi.mock('../../debugLog', () => ({
   AI_EVENT_OUTCOME: 'ai.outcome',
 }))
 
+import { presetTemplateById, toPromptPreset } from '../../personalization/presetTemplates'
 import {
   __resetAiOutcomeLogDedupe,
+  DEFAULT_AI_MIN_DURATION_SEC,
+  effectiveAiMinDurationSec,
   extractServerAiEvidence,
   policyFromSnapshot,
   resolveAiOutcome,
@@ -287,5 +290,40 @@ describe('resolveAndLogAiOutcome：每次处理恰好一条，且不含正文', 
     for (const forbidden of ['asrText', 'llmText', 'text', 'messages', 'systemPrompt', 'raw_output']) {
       expect(Object.keys(detail)).not.toContain(forbidden)
     }
+  })
+})
+
+describe('短语音默认值', () => {
+  const template = (id: string) => toPromptPreset(presetTemplateById(id)!, 'zh-CN')
+  const builtin = (id: string) => ({ id, name: id, builtin: true, systemPrompt: 'x' })
+
+  it('没选过时默认短于 3 秒不整理，自己写的、改过正文的模式也一样', () => {
+    for (const preset of [
+      builtin('intent'), builtin('faithful'), builtin('casual'), template('lib_ai_request'), template('lib_email'),
+      { id: 'mine', name: 'mine', systemPrompt: 'x' },
+      { ...builtin('intent'), builtinPromptModified: true },
+      { ...template('lib_email'), systemPrompt: '改过的正文' },
+    ]) {
+      expect(effectiveAiMinDurationSec(-1, preset, false), preset.id).toBe(DEFAULT_AI_MIN_DURATION_SEC)
+    }
+  })
+
+  it('跳过就不是它要的结果的内置模式，短话照常处理', () => {
+    for (const preset of [
+      builtin('zh2en'), template('lib_taiwan'), template('lib_cantonese'), template('lib_math'),
+      template('lib_no_punctuation'), template('lib_chat'), template('lib_tactful'),
+    ]) {
+      expect(effectiveAiMinDurationSec(-1, preset, false), preset.id).toBe(0)
+    }
+  })
+
+  it('用户选过就按他选的，包括「始终整理」', () => {
+    expect(effectiveAiMinDurationSec(0, builtin('intent'), false)).toBe(0)
+    expect(effectiveAiMinDurationSec(8, builtin('zh2en'), false)).toBe(8)
+  })
+
+  it('开着上下文感知时一律整理，选过时长也一样', () => {
+    expect(effectiveAiMinDurationSec(-1, builtin('intent'), true)).toBe(0)
+    expect(effectiveAiMinDurationSec(8, builtin('intent'), true)).toBe(0)
   })
 })

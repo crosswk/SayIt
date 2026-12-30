@@ -24,6 +24,8 @@ export type DiagnosticIssueType =
   | 'crash'
   | 'update_failed'
   | 'other'
+  /** 首页意见反馈顺带附上的诊断包，描述就是反馈原文。诊断页不提供这个选项 */
+  | 'feedback'
 
 export interface DiagnosticsPreview {
   generatedAt: string

@@ -38,6 +38,20 @@ export const BUILTIN_SETS: Record<string, { label: string; description: string; 
 
 export const BUILTIN_WORD_SET = new Set(Object.values(BUILTIN_SETS).flatMap((set) => set.words))
 
+/**
+ * 本地识别只带前几十个热词（上限见 Rust 的 catalog::hotword_policy）：自己加的词排到内置词前面，
+ * 免得内置那一组把名额占掉。两组内部顺序不变，自定义分类按用户拖的顺序，排在前面的先带上。
+ *
+ * 没有按「最近说过哪些词」自动挑：最需要热词的恰恰是模型从来写不对的词，它们在历史里出现得最少，
+ * 按出现次数排会把它们永远挤在名额外面。带不上的词热词页会列出来（local_hotword_plan）。
+ */
+export function orderForLocalAsr(words: readonly string[]): string[] {
+  return [
+    ...words.filter((w) => !BUILTIN_WORD_SET.has(w)),
+    ...words.filter((w) => BUILTIN_WORD_SET.has(w)),
+  ]
+}
+
 export function uniqueWords(words: string[]) {
   return Array.from(new Set(words.map((w) => w.trim()).filter(Boolean)))
 }

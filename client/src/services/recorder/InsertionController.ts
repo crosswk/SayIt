@@ -7,7 +7,7 @@ import type { PasteService, ProbeResult } from './PasteService'
 export type InsertionOutcome =
   | { kind: 'stale' }
   | { kind: 'inserted' }
-  /** process：卡片上「以后直接写入」要加进名单的程序，只在 insert_unconfirmed 时给 */
+  /** process：卡片上「已写入，不再提示」要加进名单的程序。只在 insert_unconfirmed 和「粘贴后没变化」的 paste_unconfirmed 时给 */
   | { kind: 'fallback'; reason: string; process?: string }
 
 const STALE: InsertionOutcome = { kind: 'stale' }
@@ -151,7 +151,6 @@ export class InsertionController {
 
     // Rust 侧拿不准有没有插进去：目标以管理员运行、SayIt 没有，按键多半被 Windows 静默丢了
     // （pitfalls 28）；或者粘贴前后读到的输入框文字一点没变（reason=no_visible_change）。
-    // 排在 insertAnyway 前面：这种情况加进「直接写入」名单也没用。
     if (result.ok && result.uncertain) {
       addRuntimeEvent('warn', 'recorder', 'External text insertion unconfirmed; showing fallback card', {
         strategy: result.strategy,
@@ -162,7 +161,15 @@ export class InsertionController {
         detail: result.detail,
         pasteExecMs,
       })
-      return { kind: 'fallback', reason: result.reason === 'target_elevated' ? 'target_elevated' : 'paste_unconfirmed' }
+      if (result.reason === 'target_elevated') return { kind: 'fallback', reason: 'target_elevated' }
+      // 「读得到、没变化」带上进程名，卡片上就有「已写入，不再提示」：点了以后 Rust 对这个程序
+      // 不再核对（inject::user_trusts_process）。远程控制软件就是这样，字进了对面那台电脑，
+      // 本机每次都读到没变化（2026-12-30 用户反馈）。管理员目标那种不给：按键是被 Windows 丢的，记住也没用。
+      return {
+        kind: 'fallback',
+        reason: 'paste_unconfirmed',
+        process: result.reason === 'no_visible_change' && probe.process ? probe.process : undefined,
+      }
     }
 
     if (result.ok && insertAnyway) {

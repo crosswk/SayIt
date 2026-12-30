@@ -356,6 +356,30 @@ fn direct_insert_apps() -> Vec<String> {
     DIRECT_INSERT_APPS.lock().map(|guard| guard.clone()).unwrap_or_default()
 }
 
+/// 这个进程在用户名单里吗（名单已是小写，见 normalize_direct_insert_apps）。
+///
+/// 名单除了在判据落空时放行（`editability_gate_with`），还管粘贴后的核对：用户在「可能已写入」
+/// 卡片上点了「已写入，不再提示」，就是在说这个程序里字其实进去了，只是我们读不出来。
+/// 远程控制软件就是这样（2026-12-30，UU 远程 GameViewer.exe）：本机读到的是一块画面，
+/// 字进的是对面那台电脑，核对每次都判成没变化。
+// mac 上两处调用方都不编译（判据走 macos.rs，粘贴不走 SendInput）
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn user_trusts_process(user_apps: &[String], process: &str) -> bool {
+    let proc = process.trim().to_lowercase();
+    !proc.is_empty() && user_apps.iter().any(|app| *app == proc)
+}
+
+#[cfg(windows)]
+fn window_process_name(hwnd: HWND) -> String {
+    let mut pid: u32 = 0;
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    if pid == 0 {
+        String::new()
+    } else {
+        crate::context::get_process_name(pid)
+    }
+}
+
 /// 判据只有这一份实现。别再复制一份出来只为了拿一个 bool 结论 —— 两份判据迟早漂移，
 /// 而漂移的症状是「改了一处，另一条路径照旧」。需要 bool 就 `.is_editable()`。
 pub fn editability_gate(ctx: &context::AppContext) -> EditableGate {
@@ -376,8 +400,7 @@ pub fn editability_gate_with(ctx: &context::AppContext, user_apps: &[String]) ->
     #[cfg(not(target_os = "macos"))]
     {
         let gate = windows_editability_gate(ctx);
-        let proc = ctx.process_name.trim().to_lowercase();
-        if gate == EditableGate::NoSignal && !proc.is_empty() && user_apps.iter().any(|app| *app == proc) {
+        if gate == EditableGate::NoSignal && user_trusts_process(user_apps, &ctx.process_name) {
             return EditableGate::UserAllowlist;
         }
         gate
@@ -708,7 +731,16 @@ unsafe fn do_inject(target: HWND, focus: HWND, text: &str, restore_clipboard: bo
     // 粘贴前读一次焦点控件的文字，粘贴后再比（见 context::FocusTextProbe）。
     // 放在切焦点之后：切焦点本身可能换掉焦点控件，早读会把那次变化误当成粘上了。
     let text_probe = context::FocusTextProbe::new();
-    let text_before = text_probe.as_ref().and_then(|probe| probe.fingerprint());
+    // 终端的输入框读得到文字，却反映不了粘贴结果（见 context::is_unverifiable_focus_class）。
+    // 照常核实的话每次都判成没粘上、弹卡片，所以干脆不读，和读不到一样按原来的方式报成功。
+    // 用户自己说过「这个程序里写进去了」的（user_trusts_process）同样不核对。
+    let skip_by_user = user_trusts_process(&direct_insert_apps(), &window_process_name(target));
+    let skip_verify = skip_by_user || text_probe.as_ref().is_some_and(|probe| probe.focus_is_unverifiable());
+    let text_before = if skip_verify {
+        None
+    } else {
+        text_probe.as_ref().and_then(|probe| probe.fingerprint())
+    };
     // 粘贴那一刻焦点在哪。和 `Recording started` 里的 controlType 对不上，就是中途焦点跑了。
     // 读不到文字的程序（MobaXterm 这类）核实不了，有这一条至少能看出焦点是不是还在原处。
     let paste_focus = text_probe
@@ -716,10 +748,12 @@ unsafe fn do_inject(target: HWND, focus: HWND, text: &str, restore_clipboard: bo
         .map(|probe| probe.describe_focus())
         .unwrap_or_else(|| "uia_unavailable".to_string());
     crate::commands::system::write_log_line(&format!(
-        "[RUST] [inject] SendInput focus pasteId={} pasteFocus={} textReadable={}",
+        "[RUST] [inject] SendInput focus pasteId={} pasteFocus={} textReadable={} skipVerify={} skipByUser={}",
         paste_id,
         paste_focus,
-        text_before.is_some()
+        text_before.is_some(),
+        skip_verify,
+        skip_by_user
     ));
 
     // SendInput Ctrl+V
@@ -755,7 +789,8 @@ unsafe fn do_inject(target: HWND, focus: HWND, text: &str, restore_clipboard: bo
         let likely_uipi = self_elevated == Some(false) && target_elevated == Some(true);
 
         // 其余情况能核实的就核实：粘贴前后都读得到、文字却一点没变，就当没粘上，交给复制卡片。
-        // 读不到（终端、自绘界面、密码框）不下结论，照旧报成功。
+        // 读不到（终端、自绘界面、密码框）或者读了也不作数（xterm.js 终端，见上面 skip_verify）
+        // 不下结论，照旧报成功。
         let effect = match (&text_probe, text_before) {
             (Some(probe), Some(before)) if !likely_uipi => {
                 let (effect, after, polls, waited_ms) = wait_for_text_change(
@@ -1890,7 +1925,7 @@ mod tests {
         windows_editability_gate as editability_gate, EditableGate,
     };
     #[cfg(not(target_os = "macos"))]
-    use super::{editability_gate_with, normalize_direct_insert_apps};
+    use super::{editability_gate_with, normalize_direct_insert_apps, user_trusts_process};
     use crate::context::AppContext;
 
     /// 这条判据决定「长度没变」时要不要重试。认错成「替换成功」只是少救一次；
@@ -2084,6 +2119,19 @@ mod tests {
         let apps = normalize_direct_insert_apps(["mobaxterm.exe"]);
         let ctx = mobaxterm_ctx("Button", "TsBitBtn");
         assert_eq!(editability_gate_with(&ctx, &apps), EditableGate::UiaNonTextControl);
+    }
+
+    /// 粘贴后核对也认这份名单（远程控制软件那类读不出结果的程序，用户点一次就不再弹卡片）。
+    /// 进程名大小写、前后空白都不影响；空进程名永远不算在名单里。
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn user_list_also_decides_whether_to_verify_the_paste() {
+        let apps = normalize_direct_insert_apps(["GameViewer.exe"]);
+        assert!(user_trusts_process(&apps, "GameViewer.exe"));
+        assert!(user_trusts_process(&apps, "  gameviewer.EXE "));
+        assert!(!user_trusts_process(&apps, "ToDesk.exe"));
+        assert!(!user_trusts_process(&apps, ""));
+        assert!(!user_trusts_process(&[], "gameviewer.exe"));
     }
 
     /// 用户在复制卡片上点过「以后直接写入」：只把 NoSignal 翻成 UserAllowlist。

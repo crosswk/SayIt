@@ -14,6 +14,8 @@ import { addRuntimeEvent } from '../debugLog'
 import { BufferedProvider } from './BufferedProvider'
 import { polishWithClientAi } from './clientAiPolish'
 import { policyFromSnapshot, resolveAndLogAiOutcome, type AiOutcomeContext } from './aiPolicy'
+import { orderForLocalAsr } from '../hotwords/model'
+import { tidyLocalAsrText } from '../textPostProcess'
 import type { StartOptions, TranscriptionCallbacks } from './types'
 
 /** 推流间隔。和云端流式一致：太密是白白多发 IPC，太疏临时文字跟不上。 */
@@ -128,7 +130,10 @@ export class LocalProvider extends BufferedProvider {
       } else {
         const engine = await readEngineSettings()
         if (!this.isRunCurrent(runId)) return
-        const result = await bridge.localTranscribeRaw(pcm, engine)
+        const result = await bridge.localTranscribeRaw(pcm, {
+          ...engine,
+          hotwords: orderForLocalAsr(startOpts?.hotwords ?? []),
+        })
         if (!this.isRunCurrent(runId)) return
         asrText = result.text
         asrMs = result.elapsed_ms
@@ -142,6 +147,7 @@ export class LocalProvider extends BufferedProvider {
     }
 
     if (!this.isRunCurrent(runId)) return
+    asrText = tidyLocalAsrText(asrText, startOpts?.hotwords ?? [])
     this.callbacks.onASR?.({ text: asrText, asrMs, durationSec })
 
     // 策略与结果判据与实时录音、其它两种模式共用同一份；时长用本地 PCM 实际秒数，
@@ -249,14 +255,14 @@ export class LocalProvider extends BufferedProvider {
         })
         return
       }
-      await this.openStream(runId, engine)
+      await this.openStream(runId, engine, orderForLocalAsr(opts.hotwords ?? []))
     } catch (err) {
       if (!this.isRunCurrent(runId)) return
       addRuntimeEvent('warn', 'local', 'Local streaming could not start; recognizing after recording instead', { error: String(err) })
     }
   }
 
-  private async openStream(runId: number, engine: EngineSettings): Promise<void> {
+  private async openStream(runId: number, engine: EngineSettings, hotwords: string[]): Promise<void> {
     // 先订阅再开会话，免得漏掉第一条临时文字
     let sessionId = 0
     let partials = 0
@@ -279,6 +285,7 @@ export class LocalProvider extends BufferedProvider {
         language: engine.language,
         accelerator: engine.accelerator,
         gpuDevice: engine.gpuDevice,
+        hotwords,
       })
     } catch (err) {
       unlisten()

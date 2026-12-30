@@ -74,7 +74,7 @@ Typing is often the slowest part of working with AI. SayIt turns speech into tex
 
 | Mode | Best for | Data flow |
 | --- | --- | --- |
-| **Local mode** | Privacy and offline use | Speech recognition stays on your PC. With AI cleanup off, nothing leaves the device. |
+| **Local mode** | Privacy and offline use | Speech recognition stays on your PC. With AI cleanup off, your audio and text never leave the device. |
 | **Cloud API mode** | The best balance for personal use | Your PC talks directly to the ASR and AI providers you configure. No SayIt server is involved. |
 | **Server mode** | Teams and managed deployments | Audio is processed by a SayIt backend you control—or by the public trial server for a quick start. |
 

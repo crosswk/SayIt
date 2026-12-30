@@ -97,8 +97,13 @@ extern "C" {
 
 /// 进程的物理内存占用（phys_footprint，与「活动监视器」的「内存」列一致），MB。
 pub fn process_memory_mb() -> u64 {
+    other_process_memory_mb(std::process::id())
+}
+
+/// 同上，查另一个进程（本地识别的引擎子进程）。
+pub fn other_process_memory_mb(pid: u32) -> u64 {
     let mut info = RusageInfoV2::default();
-    let rc = unsafe { proc_pid_rusage(std::process::id() as i32, RUSAGE_INFO_V2, &mut info as *mut RusageInfoV2 as *mut c_void) };
+    let rc = unsafe { proc_pid_rusage(pid as i32, RUSAGE_INFO_V2, &mut info as *mut RusageInfoV2 as *mut c_void) };
     if rc == 0 {
         info.ri_phys_footprint / (1024 * 1024)
     } else {

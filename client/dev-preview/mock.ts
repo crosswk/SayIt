@@ -45,6 +45,39 @@ const HISTORY = params.has('empty') ? [] : [
   { id: 'h3', timestamp: now - 26 * 3600e3, asrText: '', llmText: '', asrMs: 0, llmMs: 0, durationSec: 1.2, charCount: 0, isEmpty: true, failReason: '没有检测到有效声音' },
   { id: 'h4', timestamp: now - 50 * 3600e3, asrText: '把这段话改得正式一点发给客户', llmText: '请将这段话调整得更正式，然后发送给客户。', asrMs: 300, llmMs: 720, durationSec: 3.4, charCount: 20 },
 ]
+// suggest：热词页底部「可能想加的热词」要有东西可推荐。识别原文里反复写错、整理后改对的几条，中英文都有
+if (params.has('suggest')) {
+  const pair = (id: string, hoursAgo: number, asrText: string, llmText: string) => ({
+    id, timestamp: now - hoursAgo * 3600e3, asrText, llmText, asrMs: 400, llmMs: 600, durationSec: 5, charCount: llmText.length,
+  })
+  HISTORY.push(
+    pair('s1', 3, '我在用 TelScale 连公司内网', '我在用 Tailscale 连公司内网。'),
+    pair('s2', 30, 'TellScale 又断了，帮我看一下', 'Tailscale 又断了，帮我看一下。'),
+    pair('s3', 52, '先用 Light LLM 起一个网关，Light LLM 的配置放在服务器上', '先用 LiteLLM 起一个网关，LiteLLM 的配置放在服务器上。'),
+    pair('s4', 70, '密码忘了，先充值一下，充值以后再登录', '密码忘了，先重置一下，重置以后再登录。'),
+    pair('s5', 5, 'Can you push the super base migration tonight', 'Can you push the Supabase migration tonight?'),
+    pair('s6', 28, 'The super base dashboard is down again', 'The Supabase dashboard is down again.'),
+    pair('s7', 48, 'Deploy the preview to Versal first', 'Deploy the preview to Vercel first.'),
+    pair('s8', 96, 'Versal says the build ran out of memory', 'Vercel says the build ran out of memory.'),
+  )
+  store.manualCorrections = [{
+    id: 'm1', createdAt: now - 20 * 3600e3, source: 'studio', originalAsrText: '这个系统年底要过单宝三级', originalLlmText: '这个系统年底要过单宝三级。',
+    editedAsrText: '这个系统年底要过等保三级', editedLlmText: '这个系统年底要过等保三级。', preferredText: '这个系统年底要过等保三级。',
+  }]
+}
+// themes：热词页有两个自建分类（一个开着、一个关着），和常见的真实用法一样，看分类多了以后的排版
+if (params.has('themes')) {
+  store.customHotwordThemes = [
+    { id: 'theme_suggested', name: '推荐添加', words: ['Tailscale', 'LiteLLM'] }, // i18n-allow: dev preview data
+    { id: 'theme_dive', name: '潜水', words: ['BCD', '调节器', '潜水电脑表', '中性浮力'] }, // i18n-allow: dev preview data
+  ]
+  store.customThemeActive = { theme_suggested: true, theme_dive: false }
+  store.hotwords = ['Tailscale', 'LiteLLM']
+}
+// failures=N：最近一天见过 N 次失败提示，首页意见反馈会默认勾上「附上诊断日志」
+if (params.get('failures')) {
+  store.recentUserVisibleFailures = Array.from({ length: Number(params.get('failures')) || 1 }, (_, i) => now - (i + 1) * 3600e3)
+}
 const MOCK: Record<string, unknown> = {
   history_list: HISTORY,
   history_count: HISTORY.length,
@@ -63,6 +96,10 @@ const MOCK: Record<string, unknown> = {
   } : {
     devices: [{ kind: 'gpu', name: 'NVIDIA GeForce RTX 4060', memory_mb: 8192, id: 'pci:1', index: 1, is_gpu: true }],
     current_backend: 'vulkan', current_device: 'NVIDIA GeForce RTX 4060', loading_model: null, native_version: '1', process_memory_mb: 400,
+    // gpufallback=cpu|gpu_compat：看显卡出错后的降级提示
+    gpu_fallback: params.has('gpufallback')
+      ? { level: params.get('gpufallback') || 'cpu', reason: 'the recognition engine crashed (exit code 0xC0000005; in nvoglv64.dll+0xecaa94)', at: '2026-12-26 19:33:00' }
+      : null,
   },
   recording_usage: { files: 128, bytes: 412e6 },
   clear_recordings: { files: 120, bytes: 380e6 },

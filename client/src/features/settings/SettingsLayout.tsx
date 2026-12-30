@@ -188,6 +188,7 @@ export function SettingsCollapsibleGroup({
  * - `compactControl`：占窄一档的那一列（SETTINGS_COMPACT_CONTROL_CLASS），上下相邻的几行要一起用才对得齐。
  * - `hideControl`：设置读回之前先隐藏控件（pitfalls 11：先画默认值再跳成已保存值会闪一下）。
  *   用内联 style，不用 Tailwind 的 invisible 类。
+ * - `pinInfo`：标题后的 ⓘ 一直显示，不等鼠标移上来。只给用户必须知道的说明用（服务地址：公共服务器不保证一直可用）。
  * - `children`：这一行下面的附加内容（提示、展开的子设置），和这一行算作一个整体。
  */
 export function SettingsRow({
@@ -199,6 +200,7 @@ export function SettingsRow({
   compactControl = false,
   hideControl = false,
   muted = false,
+  pinInfo = false,
   children,
 }: {
   title: ReactNode
@@ -209,6 +211,7 @@ export function SettingsRow({
   compactControl?: boolean
   hideControl?: boolean
   muted?: boolean
+  pinInfo?: boolean
   children?: ReactNode
 }) {
   return (
@@ -217,7 +220,12 @@ export function SettingsRow({
     // 方案 D（用户 2026-12-20 在对比页上选的）：行上下各 14px，说明 13px。
     // 标题后面的 ⓘ 平时不显示，鼠标移到这一行才出来：每行都挂一个小圆圈很碎，Typeless 一个都没有；
     // 但里面的说明不能删（用户说过删了遇到问题没处查），所以留着、只是平时收起来。
-    <div className="group/row py-3.5 [&_.lucide-info]:opacity-0 [&_.lucide-info]:transition-opacity hover:[&_.lucide-info]:opacity-100 focus-within:[&_.lucide-info]:opacity-100">
+    <div
+      className={cn(
+        'group/row py-3.5',
+        !pinInfo && '[&_.lucide-info]:opacity-0 [&_.lucide-info]:transition-opacity hover:[&_.lucide-info]:opacity-100 focus-within:[&_.lucide-info]:opacity-100',
+      )}
+    >
       <div className="flex items-center justify-between gap-6">
         <div className="min-w-0 flex-1">
           <div id={titleId} className={cn('text-sm font-medium leading-5', muted && 'text-muted-foreground')}>{title}</div>

@@ -35,7 +35,7 @@ import {
 } from '@/services/store'
 import { t as translate } from '@/i18n'
 import { useT } from '@/i18n/useT'
-import { applyTextTransforms, restoreHotwordSpacing } from '@/services/textPostProcess'
+import { applyTextTransforms, restoreHotwordSpacing, tidyLocalAsrText } from '@/services/textPostProcess'
 import { buildHotwordInjectionPart } from '@/services/personalization/promptRouter'
 import { inputClass } from '@/components/ui/input'
 import { iconButtonClass } from '@/components/ui/icon-button'
@@ -50,6 +50,7 @@ import {
   normalizeBuiltinSetWords,
   normalizeCustomThemeActive,
   normalizeCustomThemes,
+  orderForLocalAsr,
 } from '@/services/hotwords/model'
 
 const HISTORY_PAGE_SIZE = 100
@@ -82,16 +83,18 @@ interface ReprocessAiContext {
 }
 
 async function buildReprocessAiContext(recordId: string): Promise<ReprocessAiContext> {
-  const [rawSource, rawMin, rawEnabled] = await Promise.all([
+  const [rawSource, rawMin, rawEnabled, contextAware] = await Promise.all([
     getSetting(SERVER_AI_SOURCE_KEY, 'managed') as Promise<string>,
     getSetting('aiMinDurationSec', 0),
     getSetting('aiEnabled', false),
+    getSetting('contextAwareWritingEnabled', false),
   ])
   return {
     snapshot: {
       workMode: getWorkMode(),
       aiEnabled: Boolean(rawEnabled),
-      aiMinDurationSec: Math.max(0, Number(rawMin) || 0),
+      // 开着上下文感知时不按时长跳过，和实时录音同一个口径
+      aiMinDurationSec: contextAware ? 0 : Math.max(0, Number(rawMin) || 0),
       serverAiSource: rawSource === 'custom' ? 'custom' : 'managed',
     },
     context: {
@@ -350,13 +353,11 @@ async function reprocessViaLocal(
   const accelerator = await getSetting('localAsr.accelerator', 'auto') as string
   const gpuDevice = await getSetting('localAsr.gpuDevice', '') as string
 
-  // hotwords 在 GGUF 引擎上不支持（transcribe.cpp 只有 whisper 族接 initial prompt），
-  // 参数留着是为了不改调用方签名，后端会忽略。
-  void hotwords
   const asrResult = await bridge.localTranscribeRaw(new Uint8Array(chunk), {
     modelId, language, accelerator, gpuDevice,
+    hotwords: orderForLocalAsr(hotwords),
   })
-  const asrText = asrResult.text
+  const asrText = tidyLocalAsrText(asrResult.text, hotwords)
   const asrMs = asrResult.elapsed_ms
 
   // 同云 API 重跑：改走共用润色，补上短语音门槛与执行状态（原来也是空 catch 吞掉失败）。
@@ -496,17 +497,6 @@ export default function History() {
     }
     await updateHistoryRecord(id, patch)
     // 局部更新，避免整页刷新丢失展开态/滚动位置
-    setRecords((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)))
-  }
-
-  /**
-   * 记下「这条的 ASR 纠错已提交 / 已撤回」。
-   *
-   * 只写 asrCorrection* 三个字段，**不动 llmText / charCount / manualEditedAt** ——
-   * 纠正的是识别原文，正文和统计不该被它带着改（handleEdit 改的才是正文）。
-   */
-  const handleSaveAsrCorrection = async (id: string, patch: Partial<HistoryRecord>) => {
-    await updateHistoryRecord(id, patch)
     setRecords((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)))
   }
 
@@ -673,7 +663,6 @@ export default function History() {
         onToggleFavorite={handleToggleFavorite}
         onReprocess={handleReprocess}
         onEdit={handleEdit}
-        onSaveAsrCorrection={handleSaveAsrCorrection}
         highlight={debouncedKeyword}
         emptyText={keyword.trim() ? t('history.emptyNoMatch') : favoriteOnly ? t('history.emptyFavorites') : t('history.empty')}
       />

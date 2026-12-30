@@ -113,6 +113,20 @@ describe('LocalProvider streaming', () => {
     expect(onFinal.mock.calls[0][0]).toMatchObject({ asrText: '整段识别结果' })
   })
 
+  it('passes hotwords to both the stream and the full-recording path, the user’s own words first', async () => {
+    const { provider, onFinal, onError } = await connected(async () => { throw new Error('worker panicked') })
+    provider.start({ runId: 1, hotwords: ['Claude', '我的项目'] })
+    await vi.waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith(
+      'local_stream_open',
+      expect.objectContaining({ hotwords: ['我的项目', 'Claude'] }),
+    ))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    provider.sendAudio(oneSecond())
+    provider.stop()
+    await vi.waitFor(() => expect(onFinal.mock.calls.length + onError.mock.calls.length).toBe(1))
+    expect(mocks.transcribe.mock.calls[0][1]).toMatchObject({ hotwords: ['我的项目', 'Claude'] })
+  })
+
   it('preloads the model instead of streaming when live captions are off', async () => {
     mocks.settings.streamingDisplayEnabled = false
     const { provider, onFinal, onError } = await connected(async () => ({ text: 'x', elapsed_ms: 0 }))

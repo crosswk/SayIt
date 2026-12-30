@@ -121,7 +121,12 @@ interface GgufDiagnostics {
   loading_model: string | null
   native_version: string
   process_memory_mb: number
+  /** 显卡出过错、现在用的是降过档的配置（Rust 侧 engine_host）。旧版后端没有这个字段。 */
+  gpu_fallback?: { level: 'gpu_compat' | 'cpu'; reason: string; at: string } | null
 }
+
+/** 高级设置里换了计算后端或显卡、引擎重载完之后发，模型列表顶上的降级提示跟着刷新。 */
+const LOCAL_ENGINE_CHANGED_EVENT = 'sayit:local-engine-changed'
 
 /** 显卡名里的商标噪音（(R) / (TM)）去掉，列表里已经够长了。 */
 function cleanDeviceName(name: string): string {
@@ -423,6 +428,39 @@ export default function LocalModeSection() {
   const [gpuSummary, setGpuSummary] = useState<string | null>(null)
   // 只有集显：不能说「会用 GPU 加速」，集显不一定比 CPU 快，「自动」会实测后选快的（用户 2026-12）
   const [integratedOnly, setIntegratedOnly] = useState(false)
+  // 显卡出过错、引擎降了档时在模型列表上面说一声，带「重试显卡」
+  const [gpuFallback, setGpuFallback] = useState<GgufDiagnostics['gpu_fallback']>(null)
+  const [retryingGpu, setRetryingGpu] = useState(false)
+
+  async function refreshGpuFallback() {
+    try {
+      const diag = await invoke<GgufDiagnostics>('gguf_asr_diagnostics')
+      setGpuFallback(diag.gpu_fallback ?? null)
+    } catch { /* 读不到就不提示 */ }
+  }
+
+  async function handleRetryGpu() {
+    if (retryingGpu) return
+    setRetryingGpu(true)
+    try {
+      await invoke('retry_local_gpu')
+      setGpuFallback(null)
+      const modelId = await getSetting('localAsr.modelId', 'sensevoice-small-gguf') as string
+      const accelerator = await getSetting('localAsr.accelerator', 'auto') as string
+      const gpuDevice = await getSetting('localAsr.gpuDevice', '') as string
+      await invoke<string>('preload_local_model', { modelId, accelerator, gpuDevice })
+    } catch { /* 加载失败由下面的刷新和识别阶段报出 */ } finally {
+      await refreshGpuFallback()
+      setRetryingGpu(false)
+    }
+  }
+
+  useEffect(() => {
+    void refreshGpuFallback()
+    const onEngineChanged = () => { void refreshGpuFallback() }
+    window.addEventListener(LOCAL_ENGINE_CHANGED_EVENT, onEngineChanged)
+    return () => window.removeEventListener(LOCAL_ENGINE_CHANGED_EVENT, onEngineChanged)
+  }, [])
 
   useEffect(() => {
     void loadData()
@@ -508,6 +546,7 @@ export default function LocalModeSection() {
         const gpuDevice = await getSetting('localAsr.gpuDevice', '') as string
         await invoke<string>('preload_local_model', { modelId, accelerator, gpuDevice })
       } catch { /* ignore */ }
+      void refreshGpuFallback()
       // provider 缓存着上次的就绪结果，不重连的话刚下载完第一次按快捷键仍会被判未就绪。
       // 同 handleSelectModel：排在预加载之后，避免它的 onConnect 再排一轮加载。
       reconnectProvider()
@@ -573,6 +612,7 @@ export default function LocalModeSection() {
       await invoke<string>('preload_local_model', { modelId, accelerator, gpuDevice })
     } catch { /* 未下载 / 加载失败都由就绪判定与识别阶段报出，这里不打断选择 */ } finally {
       setPreloadingModelId('')
+      void refreshGpuFallback()
       // reconnectProvider 必须排在预加载**之后**：它的 onConnect 自己也会发一次
       // preload_local_model，而引擎的加载是全局单锁串行的。放在前面（原来的写法）
       // 等于一次点击排两轮"卸旧 + 载新"，等待时间可能翻倍。
@@ -619,7 +659,8 @@ export default function LocalModeSection() {
         // 下载源和「打开模型目录」原来在标题右侧，平时用不到，收进了下面的高级设置（用户 2026-12）。
         // 下载失败时错误块里有「换个源重试」，不用先去找这个开关。
         // 只留一句硬件背景（选模型时要知道这台机器什么水平）。「当前模型」不再写：卡片上已经标了「使用中」。
-        description={gpuSummary !== null
+        // 降到 CPU 时不写：下面的提示已经说明，再写「会用 GPU 加速」就自相矛盾了
+        description={gpuSummary !== null && gpuFallback?.level !== 'cpu'
           ? (gpuSummary
             ? t(IS_MAC ? 'local.gpuDetectedMac' : integratedOnly ? 'local.igpuDetected' : 'local.gpuDetected', { gpu: gpuSummary })
             : t('local.noGpu'))
@@ -628,6 +669,19 @@ export default function LocalModeSection() {
         <div className="space-y-2.5">
           {selectedModelId && !downloadedIds.has(selectedModelId) && listState === 'ready' && (
             <Feedback tone="warning" message={t('local.notDownloadedWarning')} />
+          )}
+          {gpuFallback && (
+            <Feedback
+              tone="warning"
+              message={t(gpuFallback.level === 'cpu'
+                ? (IS_MAC ? 'local.gpuFallbackCpuMac' : 'local.gpuFallbackCpu')
+                : 'local.gpuFallbackCompat')}
+              actions={[{
+                label: t(retryingGpu ? 'local.gpuRetrying' : 'local.gpuRetry'),
+                onClick: () => void handleRetryGpu(),
+                disabled: retryingGpu,
+              }]}
+            />
           )}
           {listState === 'loading' && (
             <p className="py-4 text-sm text-muted-foreground">{t('local.loadingCatalog')}</p>
@@ -982,6 +1036,8 @@ export function LocalModeAdvancedSection() {
     if (rebinding) return
     setAccelerator(value)
     await setSetting('localAsr.accelerator', value)
+    // 用户明确改了设置：之前记下的显卡故障作废，按新设置从头试
+    await invoke('retry_local_gpu').catch(() => { })
     await rebindEngine({ accelerator: value, gpuDevice })
   }
 
@@ -990,6 +1046,7 @@ export function LocalModeAdvancedSection() {
     if (rebinding) return
     setGpuDevice(value)
     await setSetting('localAsr.gpuDevice', value)
+    await invoke('retry_local_gpu').catch(() => { })
     await rebindEngine({ accelerator, gpuDevice: value })
   }
 
@@ -1006,6 +1063,7 @@ export function LocalModeAdvancedSection() {
       })
     } catch { /* ignore */ } finally {
       await refreshDiagnostics()
+      window.dispatchEvent(new Event(LOCAL_ENGINE_CHANGED_EVENT))
       setRebinding(false)
     }
   }

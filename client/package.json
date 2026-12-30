@@ -1,6 +1,6 @@
 {
   "name": "sayit-tauri",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "SayIt - Voice to Text Desktop App (Tauri)",
   "type": "module",
   "scripts": {
@@ -20,9 +20,11 @@
     "@tauri-apps/plugin-shell": "^2.0.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "double-metaphone": "^2.0.1",
     "fast-diff": "^1.3.0",
     "lucide-react": "^0.468.0",
     "opencc-js": "^1.4.2",
+    "pinyin-pro": "^3.29.5",
     "react": "^18.3.1",
     "react-colorful": "^5.8.1",
     "react-dom": "^18.3.1",

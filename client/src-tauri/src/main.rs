@@ -486,6 +486,12 @@ fn notify_main_window_unavailable() {
 }
 
 fn main() {
+    // 本地识别的引擎子进程（同一个 exe 带参数重新启动）。必须排在最前面：它不能碰日志文件、
+    // 数据库、单实例插件和 Tauri。见 models/engine_host。
+    if models::engine_host::is_worker_invocation() {
+        std::process::exit(models::engine_host::worker::run());
+    }
+
     // Mirror the Rust log facade to sayit.log as well as stderr. This is essential on
     // Windows release builds (`windows_subsystem = "windows"`), where stderr is invisible.
     // It also captures tauri-runtime-wry errors such as the original WebView2 HRESULT.
@@ -634,8 +640,8 @@ fn main() {
         log::info!("Custom models dir from DB: {}", custom_dir);
     }
 
-    // ⚠️ 这里**故意不注册** ggml 计算后端。注册动作已下沉到 gguf_asr 的懒路径
-    // （ensure_loaded / describe_devices），别再把 init_backends() 加回启动路径。
+    // ⚠️ 这里**故意不注册** ggml 计算后端。注册动作在本地识别的引擎子进程里
+    // （ensure_loaded / engine_devices），别再把 init_backends() 加回启动路径。
     //
     // 为什么：注册会 dlopen exe 旁边所有 ggml 模块，其中 ggml-vulkan.dll 一被载入就
     // 立刻 vk::createInstance() 建出真实的 Vulkan 上下文。放在这里意味着**云 API 和
@@ -1021,6 +1027,7 @@ fn main() {
             // Models (local model management)
             models::registry::list_available_models,
             models::registry::list_downloaded_models,
+            models::registry::local_hotword_plan,
             models::registry::download_model,
             models::registry::delete_model,
             models::registry::open_models_folder,
@@ -1038,6 +1045,7 @@ fn main() {
             models::local_asr::set_local_model_idle_unload,
             models::local_asr::legacy_models_reclaimed_bytes,
             models::gguf_asr::gguf_asr_diagnostics,
+            models::gguf_asr::retry_local_gpu,
             models::test_audio::run_asr_benchmark,
             models::test_audio::get_test_audio_b64,
         ])

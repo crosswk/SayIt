@@ -284,6 +284,35 @@ pub fn get_available_models() -> Vec<ModelInfo> {
     ]
 }
 
+/// 本地模型怎么带热词。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HotwordPolicy {
+    /// 每次最多带几个；0 = 不带。
+    pub limit: usize,
+    /// 只认 ASCII 的词。Parakeet 是纯英文模型，中文词编不成 token，引擎会每次识别、每个词
+    /// 报一条 WARN 再跳过；在我们这边先滤掉，日志才不会被刷屏，也不占名额。
+    pub ascii_only: bool,
+}
+
+/// 各本地模型的热词规则。实测数据见 .kiro/decisions.md「其余本地模型的热词实测」。
+///
+/// - Qwen3-ASR、Fun-ASR Nano：热词写进提示词。上限 50：23 和 53 个词正常，201 个时 0.6B 会把
+///   整张词表当结果输出，Fun-ASR 的收益也掉了一大半。
+/// - Parakeet：在模型本来就要写出某个词时给它加分，不会凭空出字；只认英文。
+/// - Nemotron 不带：引擎支持，但在中文里会用 UI、GPU 这类短缩写顶掉中文字，错的比对的多。
+/// - SenseVoice：引擎不支持。
+pub fn hotword_policy(model_id: &str) -> HotwordPolicy {
+    let models = get_available_models();
+    let Some(model) = models.iter().find(|m| m.id == model_id) else {
+        return HotwordPolicy::default();
+    };
+    match model.model_type.as_str() {
+        "qwen3-asr-gguf" | "funasr-nano-gguf" => HotwordPolicy { limit: 50, ascii_only: false },
+        _ if model.id == "parakeet-unified-en-0.6b-gguf" => HotwordPolicy { limit: 50, ascii_only: true },
+        _ => HotwordPolicy::default(),
+    }
+}
+
 // GGUF 权重坐标（仓库 / 文件名 / 字节数 / sha256）。
 // 这几份权重是自托管在 `cswk/sayit-asr-gguf`——从 handy-computer 那套
 // **transcribe.cpp 兼容**的 GGUF 原样转存（字节完全一致，故体积 / sha256 不变），
@@ -352,6 +381,22 @@ const QWEN3_17B_Q5: GgufWeight = GgufWeight {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hotword_policy_per_model() {
+        for m in get_available_models() {
+            let expected = if m.id.starts_with("qwen3-asr-") || m.id == "funasr-nano-2512-gguf" {
+                HotwordPolicy { limit: 50, ascii_only: false }
+            } else if m.id == "parakeet-unified-en-0.6b-gguf" {
+                HotwordPolicy { limit: 50, ascii_only: true }
+            } else {
+                // Nemotron 与 Parakeet 同属 parakeet-gguf，但不带
+                HotwordPolicy::default()
+            };
+            assert_eq!(hotword_policy(&m.id), expected, "{}", m.id);
+        }
+        assert_eq!(hotword_policy("no-such-model"), HotwordPolicy::default());
+    }
 
     /// 目录的结构性不变量。跑得快、不碰网络，纯粹是防手写坐标时的低级错误。
     #[test]

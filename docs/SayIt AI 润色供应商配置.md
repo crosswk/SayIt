@@ -35,9 +35,9 @@ AI 供应商建议直接使用官方 API。第三方中转站延迟普遍更高�
 
 ![DeepSeek 获取API Key](images/ai/deepseek-api.png)
 
-拿到 API Key 后，在 SayIt 里打开「AI 服务」，点「新建服务」，供应商选 DeepSeek，填入 API Key，点「保存并测试」。测试通过后会自动启用；以后点哪张卡片就用哪个。
+拿到 API Key 后，在 SayIt 里打开「AI 服务」，点「新建服务」，供应商选 DeepSeek，填入 API Key，点「保存并测试」。新建的服务保存后会直接用来做 AI 整理；以后要换，点另一张卡片就行，也可以在「AI 整理」页的「整理用的 AI」里选。AI 整理正在用的那张带绿色对勾，其他功能在用哪张写在卡片右下角。
 
-用服务器模式的，如果服务器只做语音识别，SayIt 会自动改用你添加的服务。自建服务器有 AI 润色、但想用自己的模型，打开「AI 服务」页上方的「改用自己的 AI 服务」。
+用服务器模式的，如果服务器只做语音识别，SayIt 会自动改用你添加的服务。自建服务器有 AI 润色、但想用自己的模型，点你添加的那张卡片就行。
 
 ![SayIt 配置DeepSeek凭据](images/ai/sayit-config-deepseek-api.png)
 

@@ -9,11 +9,14 @@ import { Switch } from '@/components/ui/switch'
 import { useAiEnabled } from '@/hooks/useAiEnabled'
 import { toggleAiEnabled } from '@/stores/aiEnabled'
 import { useT } from '@/i18n/useT'
+import type { TranslationKey } from '@/i18n'
 import { getSetting, setSetting } from '@/services/store'
 import { refreshRecorderSettings } from '@/services/recorder'
 import { MAX_RECORDING_SEC } from '@/services/recorder/types'
 import { getWorkMode } from '@/services/transcription'
-import { loadServerAiSource, type ServerAiSource } from '@/services/transcription/serverAiSource'
+import { loadServerAiSource, SERVER_AI_SOURCE_KEY, setRuntimeServerAiSource, type ServerAiSource } from '@/services/transcription/serverAiSource'
+import { DEFAULT_AI_MIN_DURATION_SEC } from '@/services/transcription/aiPolicy'
+import { onContextAwareChange } from '@/services/contextAware'
 import { getServerAiAvailability, subscribeServerAiAvailability } from '@/services/transcription/serverAiAvailability'
 import { loadAiProfiles, saveAiProfiles } from './aiProfileStore'
 import { isProfileComplete, profileSubtitle, profileTitle, type AiProfile } from './aiProviderCatalog'
@@ -34,12 +37,15 @@ export default function AIProofreadToggle() {
   )
 }
 
+/** 下拉框里「SayIt 服务器」那一项的值。服务的 id 是随机串，撞不上 */
+const SERVER_OPTION = '__server__'
+
 /**
- * 「使用的 AI」：直接在这里切换启用的 AI 服务，不用跑去「AI 供应商」页。
+ * 「整理用的 AI」：直接在这里换 AI 整理用谁。「AI 服务」页点卡片改的是同两项设置，两处是同一个选择。
  *
- * 服务器模式、且 AI 来源是「SayIt 服务器」时，整理用的是服务器自带的模型，这里的列表不起作用，
- * 所以不给下拉框，只写明现状、给一个去改的入口 —— 否则用户换了半天发现毫无变化。
- * 添加、编辑服务仍然只在「AI 供应商」页做。
+ * 服务器模式下列表最上面多一项「SayIt 服务器」：选它 = AI 来源 managed；选自己的服务 = custom + 启用那一份。
+ * 原来服务器模式下来源是「AI 服务」页上的一个开关，这里只能显示一行字、点进那页去改。
+ * 添加、编辑服务仍然只在「AI 服务」页做。
  */
 export function AiModelRow() {
   const t = useT()
@@ -78,11 +84,26 @@ export function AiModelRow() {
 
   const goToProviders = () => navigate('/ai-service')
   const usable = profiles.filter(isProfileComplete)
+  // serverSource 只在服务器模式下读（别的模式是 null），所以这里不用再判一次模式
+  const isServerMode = serverSource !== null
   const usesServerAi = serverSource === 'managed'
 
-  const handleChange = async (id: string) => {
-    setActiveId(id)
-    await saveAiProfiles({ profiles, activeId: id })
+  // 来源先落盘再改界面：写不进去时下拉框停在原来那项，和实际生效的一致
+  const applySource = async (next: ServerAiSource) => {
+    if (serverSource === next) return
+    await setSetting(SERVER_AI_SOURCE_KEY, next)
+    setServerSource(next)
+    setRuntimeServerAiSource(next)
+  }
+
+  const handleChange = async (value: string) => {
+    if (value === SERVER_OPTION) {
+      await applySource('managed')
+      return
+    }
+    if (isServerMode) await applySource('custom')
+    setActiveId(value)
+    await saveAiProfiles({ profiles, activeId: value })
   }
 
   // 去「AI 供应商」页是一次跳转，不是这一行的操作，所以做成文字链接而不是按钮（用户 2026-12 指出
@@ -99,45 +120,62 @@ export function AiModelRow() {
     </button>
   )
 
+  // 没填齐的服务不列（和「上下文感知」那里的选择器同一个口径）
+  const ownOptions: SelectOption[] = usable.map((profile) => ({
+    value: profile.id,
+    label: profileTitle(profile),
+    hint: profileSubtitle(profile),
+    title: `${profileTitle(profile)} · ${profileSubtitle(profile)}`,
+    group: isServerMode ? t('aiPage.groupOwn') : undefined,
+  }))
+
   let description: ReactNode
   let control: ReactNode
   let wide = true
-  if (usesServerAi) {
-    // 服务器能不能整理只看它在 ready 里报的 llm（serverAiAvailability）：公共服务器 11 月 30 日停了
-    // AI 整理会报 false，自建服务器一般报 true。不能只看「来源是服务器」就报停用 —— 2026-12 用户
-    // 连着自建服务器（日志里 llm=true）也看到了「已不再提供」。还没连上（null）时按能用来写。
-    description = availability.serverLlm === false
-      ? <span className="text-warning-strong">{t('aiPage.modelServerNone')}</span>
-      : t('aiPage.modelServer')
-    control = providerLink(t('aiPage.changeSource'))
-    wide = false
-  } else if (usable.length === 0) {
+  if (!isServerMode && usable.length === 0) {
     description = t('aiPage.modelNone')
     control = providerLink(t('aiPage.addModel'))
     wide = false
   } else {
-    // 没填齐的服务不列（和「上下文感知」那里的选择器同一个口径）
-    const options: SelectOption[] = usable.map((profile) => ({
-      value: profile.id,
-      label: profileTitle(profile),
-      hint: profileSubtitle(profile),
-      title: `${profileTitle(profile)} · ${profileSubtitle(profile)}`,
-    }))
-    // 说清「为什么是你自己的服务」：本地 / 云 API 模式下整理只能走自己配的 AI；服务器模式下是用户在
-    // AI 供应商页选了「改用自己的 AI 服务」。原来只写「可以换成其他服务」，用户 2026-12 读成
-    // 「它在劝我别用服务器的 AI」——他其实是云 API 模式，自己没意识到。
-    const modeName = t(workMode === 'local' ? 'mode.local' : workMode === 'cloud_api' ? 'mode.cloudApi' : 'mode.server')
-    description = (
+    let text: ReactNode
+    // 只在一份自己的服务都没有时给链接，去「AI 服务」页添加。有了之后不再放（用户 2026-12-30 问「有必要吗」）：
+    // 换服务在旁边的下拉框里就能做，增删服务走侧栏；跟在说明后面的「管理 AI 服务 >」读起来像还要去那边设置什么
+    let link: TranslationKey | null
+    if (usesServerAi) {
+      // 服务器能不能整理只看它在 ready 里报的 llm（serverAiAvailability）：公共服务器 11 月 30 日停了
+      // AI 整理会报 false，自建服务器一般报 true。不能只看「来源是服务器」就报停用 —— 2026-12 用户
+      // 连着自建服务器（日志里 llm=true）也看到了「已不再提供」。还没连上（null）时按能用来写。
+      text = availability.serverLlm === false
+        ? <span className="text-warning-strong">{t('aiPage.modelServerNone')}</span>
+        : t('aiPage.modelServer')
+      link = usable.length === 0 ? 'aiPage.changeSource' : null
+    } else {
+      // 说清「为什么是你自己的服务」：本地 / 云 API 模式下整理只能走自己配的 AI；服务器模式下是用户在
+      // 这个下拉框里选了自己的服务。原来只写「可以换成其他服务」，用户 2026-12 读成
+      // 「它在劝我别用服务器的 AI」——他其实是云 API 模式，自己没意识到。
+      const modeName = t(workMode === 'local' ? 'mode.local' : workMode === 'cloud_api' ? 'mode.cloudApi' : 'mode.server')
+      text = isServerMode ? t('aiPage.modelDescCustom') : t('aiPage.modelDesc', { mode: modeName })
+      link = usable.length === 0 ? 'aiPage.addModel' : null
+    }
+    description = link ? (
       <span className="inline-flex flex-wrap items-center gap-x-2">
-        <span>{workMode === 'server' ? t('aiPage.modelDescCustom') : t('aiPage.modelDesc', { mode: modeName })}</span>
-        {providerLink(t('aiPage.manageModels'))}
+        <span>{text}</span>
+        {providerLink(t(link))}
       </span>
-    )
+    ) : text
+    const options: SelectOption[] = isServerMode
+      ? [{
+        value: SERVER_OPTION,
+        label: t('aiPage.serverOption'),
+        hint: t(availability.serverLlm === false ? 'aiPage.serverOptionNoAi' : 'aiPage.serverOptionHint'),
+        group: t('aiPage.groupServer'),
+      }, ...ownOptions]
+      : ownOptions
     control = (
       <Select
         size="sm"
-        value={usable.some((profile) => profile.id === activeId) ? activeId : ''}
-        onChange={(value) => void handleChange(value)}
+        value={usesServerAi ? SERVER_OPTION : usable.some((profile) => profile.id === activeId) ? activeId : ''}
+        onChange={(value) => void handleChange(value).catch(() => { })}
         options={options}
         placeholder={t('aiPage.modelPick')}
         labelledBy="ai-model-label"
@@ -159,17 +197,25 @@ export function AiModelRow() {
   )
 }
 
-const MIN_DURATION_STEPS = [0, 1, 2, 3, 5, 8, 10, 15, 30]
+/** 只给四档，多了用户挑不过来（用户 2026-12-27）。生产数据：短于 3 / 5 / 10 秒占全部录音的 27% / 45% / 69% */
+const MIN_DURATION_STEPS = [0, 3, 5, 10]
 
-/** 「高级」里的「短语音不整理」：只有 AI 整理开着时才出现（整组都跟着开关隐藏）。 */
+/** 总开关下面的「短语音不整理」：只有 AI 整理开着时才出现。有默认值，藏在「高级」里用户不知道它在起作用。 */
 export function AiMinDurationRow() {
   const t = useT()
-  const [minDurationSec, setMinDurationSec] = useState(0)
+  const [minDurationSec, setMinDurationSec] = useState(DEFAULT_AI_MIN_DURATION_SEC)
+  const [contextAware, setContextAware] = useState(false)
+  const [loaded, setLoaded] = useState(false)
 
   useEffect(() => {
-    void getSetting('aiMinDurationSec', 0).then((saved) => {
-      setMinDurationSec(Math.max(0, Math.min(MAX_RECORDING_SEC, Number(saved) || 0)))
+    void Promise.all([getSetting('aiMinDurationSec', -1), getSetting('contextAwareWritingEnabled', false)]).then(([saved, context]) => {
+      const value = Number(saved)
+      // 没选过就显示默认档
+      setMinDurationSec(value >= 0 ? Math.min(MAX_RECORDING_SEC, value) : DEFAULT_AI_MIN_DURATION_SEC)
+      setContextAware(Boolean(context))
+      setLoaded(true)
     })
+    return onContextAwareChange(setContextAware)
   }, [])
 
   const saveMinDuration = async (next: number) => {
@@ -180,19 +226,23 @@ export function AiMinDurationRow() {
 
   // 下拉框，不是数字框：原来的数字框要自己输秒数，旁边还得再挂一个徽标解释「0 = 始终整理」（用户 2026-12-22 嫌乱）。
   // 以前自己填过的秒数不在档位里时单独列出来，不偷偷改掉。
-  const seconds = [...new Set([...MIN_DURATION_STEPS, minDurationSec])].sort((a, b) => a - b)
+  // 开着上下文感知时每段都整理：这一行显示「始终整理」并置灰，存着的秒数不动，关掉后还在
+  const shown = contextAware ? 0 : minDurationSec
+  const seconds = [...new Set([...MIN_DURATION_STEPS, shown])].sort((a, b) => a - b)
 
   return (
     <SettingsRow
       titleId="ai-min-duration-label"
       title={t('aiProofread.minDurationLabel')}
-      description={t('aiProofread.minDurationDesc')}
-      compactControl
+      description={t(contextAware ? 'aiProofread.minDurationContextAware' : 'aiProofread.minDurationDesc')}
+      wideControl
+      hideControl={!loaded}
       control={(
         <Select
           labelledBy="ai-min-duration-label"
           className="w-full"
-          value={String(minDurationSec)}
+          value={String(shown)}
+          disabled={contextAware}
           onChange={(value) => void saveMinDuration(Number(value))}
           options={seconds.map((value) => ({
             value: String(value),

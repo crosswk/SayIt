@@ -182,6 +182,8 @@ export default function ServerSection({ children }: { children?: ReactNode }) {
           地址框固定宽度，够放下常见的域名和「http://192.168.x.x:8000」；更长的地址在框里可以左右滚动。 */}
       <SettingsRow
         titleId="server-base-url-label"
+        // 这一行的 ⓘ 一直显示（用户 2026-12-30）：里面说的是公共服务器不保证一直可用，要让人看得到
+        pinInfo
         title={(
           <span className="inline-flex items-center gap-1.5">
             {t('server.title')}

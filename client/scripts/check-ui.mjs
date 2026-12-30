@@ -60,8 +60,8 @@ const RULES = [
     id: 'palette-color',
     hint: 'use theme tokens (text-warning-strong, bg-destructive/10, border-success ...), not Tailwind palette colors',
     re: new RegExp(`${B}(?:text|bg|border|ring|fill|stroke|decoration)-(?:${PALETTE})-\\d+`, 'g'),
-    // diff view needs fixed red/green backgrounds; the appearance page draws the always-black overlay
-    skip: /AsrDiffPreview|AppearancePage|CustomWaveEditor/,
+    // the appearance page draws the always-black overlay
+    skip: /AppearancePage|CustomWaveEditor/,
   },
   {
     id: 'radius-shadow',

@@ -263,7 +263,7 @@ export default function AIInstructionsPage() {
 
   // 结构（用户 2026-12 嫌原来五张卡片平铺太复杂）：
   // 最上面是开关和用哪个 AI；关着时下面全部隐藏 —— 那些设置这时都不生效，留着只会让人以为还要配。
-  // 润色模式是最常用的，排第二；按应用切换收成一行；不常动的三项收进默认折叠的「高级」。
+  // 润色模式是最常用的，排第二；按应用切换收成一行；不常动的几项收进默认折叠的「高级」。
   return (
     <div className="mx-auto max-w-4xl">
       <PageHeader title={t('nav.aiInstructions')} info={t('aiInstructions.subtitle')} />
@@ -274,6 +274,7 @@ export default function AIInstructionsPage() {
         <SettingsGroup>
           <AIProofreadToggle />
           {aiEnabled && <AiModelRow />}
+          {aiEnabled && <AiMinDurationRow />}
         </SettingsGroup>
 
         {aiEnabled && (
@@ -336,7 +337,7 @@ export default function AIInstructionsPage() {
             {/* 「应用规则」原来单独一组「按应用切换」，组里只有它一行，标题和这一行说的是同一件事。
                 挪进「高级」的第一行（用户 2026-12-20 同意）。 */}
             <SettingsCollapsibleGroup icon={SlidersHorizontal} title={t('aiPage.advanced')} summary={t('aiPage.advancedSummary')} bare>
-              {/* 三件不相干的事各装一个框：原来全在一个框里，应用规则一长就和下面的上下文感知连成一片（用户 2026-12-22） */}
+              {/* 不相干的事各装一个框：原来全在一个框里，应用规则一长就和下面的上下文感知连成一片（用户 2026-12-22） */}
               <SettingsPanel><AppPromptRulesSection
                 presets={presets}
                 rules={appPromptRules}
@@ -350,10 +351,7 @@ export default function AIInstructionsPage() {
                 onDeleteRule={handleDeleteAppRule}
               /></SettingsPanel>
               <SettingsPanel><ContextAwareSection /></SettingsPanel>
-              <SettingsPanel>
-                <HotwordPromptInjectToggle />
-                <AiMinDurationRow />
-              </SettingsPanel>
+              <SettingsPanel><HotwordPromptInjectToggle /></SettingsPanel>
             </SettingsCollapsibleGroup>
           </>
         )}

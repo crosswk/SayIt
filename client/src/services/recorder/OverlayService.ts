@@ -2,6 +2,7 @@ import { getLocale, t } from '@/i18n'
 import * as bridge from '../bridge'
 import { addRuntimeEvent } from '../debugLog'
 import { getSetting } from '../store'
+import { noteUserVisibleFailure } from '../recentFailures'
 import { clampSec } from '../timeModel'
 import {
   DEFAULT_CUSTOM_WAVE,
@@ -574,6 +575,7 @@ export class OverlayService {
       recovery: params.recovery,
       token,
     })
+    noteUserVisibleFailure()
     void bridge.presentOverlay({
       state: 'failure',
       ...this.failureCardPayload(),
@@ -853,6 +855,7 @@ export class OverlayService {
 
   /** 显示错误信息，几秒后自动隐藏 */
   showError(message: string) {
+    noteUserVisibleFailure()
     this.currentState = 'error'
     this.clearMicSourceHint()
     this.enterTransientState('off', 0)

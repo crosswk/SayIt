@@ -114,7 +114,8 @@ export async function polishWithClientAi(
   const { asrText, startOptions, policy, logSource } = options
   const isCurrent = options.isCurrent ?? (() => true)
 
-  if (!asrText.trim()) {
+  // 只有标点、没有任何文字或数字时没东西可整理。模型拿到空内容会自己编一段，弱模型编出来的常常是提示词（#122）
+  if (!/[\p{L}\p{N}]/u.test(asrText)) {
     return toResult(policy, { asrTextEmpty: true }, options)
   }
 

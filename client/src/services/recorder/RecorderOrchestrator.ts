@@ -3,7 +3,7 @@ import { matchRealEndpoint, startCapture, stopCapture, type ActiveMicrophoneInfo
 import { migrateSelectedMicToNative } from '../nativeCapture'
 import { isVirtualLabel, rememberWorkingMic, resolveMicPlan, type CaptureEndpoint, type MicPlan } from '../micRouting'
 import { getProvider, MID_SESSION_DISCONNECT_ERROR, type TranscriptionProvider, type TranscriptionCallbacks, type FinalResult } from '../transcription'
-import { resolveAiPolicy, serverShouldPolish, type AiConfigSnapshot } from '../transcription/aiPolicy'
+import { effectiveAiMinDurationSec, resolveAiPolicy, serverShouldPolish, type AiConfigSnapshot } from '../transcription/aiPolicy'
 import { aiProcessingAllowanceMs } from '../transcription/aiTimeout'
 import { getRuntimeServerAiSource } from '../transcription/serverAiSource'
 import { getServerAiAvailability, takeServerAiToast } from '../transcription/serverAiAvailability'
@@ -821,7 +821,7 @@ export class RecorderOrchestrator {
       getPromptPresets(),
       getActivePresetId(),
       getSetting('aiEnabled', false),
-      getSetting('aiMinDurationSec', 0),
+      getSetting('aiMinDurationSec', -1),
       getSetting('contextAwareWritingEnabled', false),
       getSetting(CONTEXT_SELECTION_EDIT_PROMPT_SETTING_KEY, CONTEXT_SELECTION_EDIT_PROMPT),
       getActiveAppPromptRules(),
@@ -842,7 +842,8 @@ export class RecorderOrchestrator {
       presets,
       activePresetId,
       aiEnabled: Boolean(aiEnabled),
-      aiMinDurationSec: Math.max(0, Math.min(MAX_RECORDING_SEC, Number(aiMinDurationSec) || 0)),
+      // 负数 = 用户没选过，开始录音时按模式定（effectiveAiMinDurationSec）
+      aiMinDurationSec: Math.min(MAX_RECORDING_SEC, Number(aiMinDurationSec) || 0),
       contextAwareWriting: Boolean(contextAwareWriting),
       contextSelectionEditPrompt: normalizeContextSelectionEditPrompt(contextSelectionEditPrompt),
       appPromptRules,
@@ -1581,7 +1582,8 @@ export class RecorderOrchestrator {
    */
   private showFallbackAndReset(text: string, reason: string, runId: number, process?: string) {
     if (!this.isRunCurrent(runId)) return
-    const isInsertCard = reason === 'insert_unconfirmed' && !!process
+    // 两种「可能已写入」卡片都算：带了进程名的才有「已写入，不再提示」（见 InsertionController）
+    const isInsertCard = (reason === 'insert_unconfirmed' || reason === 'paste_unconfirmed') && !!process
     const nudge = isInsertCard && shouldNudgeAllowDirectInsert(process)
     addRuntimeEvent('info', 'recorder', 'Showing fallback card', {
       runId,
@@ -1867,8 +1869,10 @@ export class RecorderOrchestrator {
     // 要等连上服务器、知道它有没有 AI 之后才定（translateUsesServerAi），见下面 Promise.all 之后。
     // 随便问的 AI 调用不走这条整理链路，识别这一段要的是原话，所以整理必须关掉。
     const runAiEnabled = intent === 'translate' ? true : intent === 'ask' ? false : this.settings.aiEnabled
-    // 选中文字后说的是指令，「翻译成英文」一秒多就说完了，不能按「太短，不用整理」跳过
-    const runAiMinDurationSec = intent === 'dictate' && !textContext?.selectedText ? this.settings.aiMinDurationSec : 0
+    // 开着上下文感知时门槛是 0，所以选中文字后那句很短的指令（「翻译成英文」一秒多就说完）不会被跳过
+    const runAiMinDurationSec = intent === 'dictate'
+      ? effectiveAiMinDurationSec(this.settings.aiMinDurationSec, this.run.currentPromptResolution.preset, this.settings.contextAwareWriting)
+      : 0
     this.run.currentAiConfig = {
       workMode: this.provider.mode,
       aiEnabled: runAiEnabled,
@@ -2299,7 +2303,7 @@ export class RecorderOrchestrator {
     addRuntimeEvent('info', 'recorder', 'Stop sent', {
       audioSec: audioDur,
       pttHoldMs: Math.round(pttHoldMs),
-      aiMinDurationSec: this.settings.aiMinDurationSec || undefined,
+      aiMinDurationSec: this.run.currentAiConfig?.aiMinDurationSec || undefined,
       skipAiForShortSpeech: skipAiForShortSpeech || undefined,
       stopAccepted,
     })

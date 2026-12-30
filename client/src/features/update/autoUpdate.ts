@@ -21,6 +21,7 @@
 
 import { listen } from '@tauri-apps/api/event'
 import { checkVersionUpdate, compareVersions, type VersionInfo } from './updateChecker'
+import { buildUpdateCheckQuery } from './updateCounter'
 import { getSetting, setSetting } from '@/services/store'
 import * as bridge from '@/services/bridge'
 import { addRuntimeEvent } from '@/services/debugLog'
@@ -208,7 +209,8 @@ async function runCheckAndDownload(): Promise<void> {
 
   const task = (async () => {
     setState({ phase: 'checking', error: null })
-    const info = await checkVersionUpdate(current)
+    // 在这里取数而不是在 checkVersionUpdate 里：并发的检查会合并成上面那一个 inFlight，只该记一次
+    const info = await checkVersionUpdate(current, await buildUpdateCheckQuery(current))
     setState({ versionInfo: info, checkedAt: Date.now() })
 
     // 无条件记一条：这是判断"更新到底跑没跑、看到了什么"的唯一依据。

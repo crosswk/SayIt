@@ -14,6 +14,7 @@ import {
   CONTEXT_SELECTION_EDIT_PROMPT,
   CONTEXT_SELECTION_EDIT_PROMPT_SETTING_KEY,
   normalizeContextSelectionEditPrompt,
+  notifyContextAwareChange,
 } from '@/services/contextAware'
 import { useT } from '@/i18n/useT'
 import ContextSelectionModelSetting from './ContextSelectionModelSetting'
@@ -59,6 +60,7 @@ export default function ContextAwareSection() {
     const next = !enabled
     setEnabled(next)
     await setSetting('contextAwareWritingEnabled', next)
+    notifyContextAwareChange(next)
     await refreshRecorderSettings()
   }
   const discard = useDiscardConfirm(promptOpen && promptDraft !== savedPrompt)

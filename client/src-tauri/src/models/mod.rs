@@ -2,6 +2,7 @@
 
 pub mod catalog;
 pub mod downloader;
+pub mod engine_host;
 pub mod gguf_asr;
 pub mod registry;
 pub mod local_asr;

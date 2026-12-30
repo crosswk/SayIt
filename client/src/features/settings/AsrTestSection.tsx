@@ -79,8 +79,10 @@ export default function AsrTestSection({ workMode }: { workMode: WorkMode }) {
       if (workMode === 'local') {
         const modelId = await getSetting('localAsr.modelId', 'sensevoice-small-gguf') as string
         const language = await getSetting('localAsr.language', 'auto') as string
+        const accelerator = await getSetting('localAsr.accelerator', 'auto') as string
+        const gpuDevice = await getSetting('localAsr.gpuDevice', '') as string
         const r = await invoke<{ text: string; elapsed_ms: number; model_id: string }>('run_asr_benchmark', {
-          modelId, language,
+          modelId, language, accelerator, gpuDevice,
         })
         setResult({ text: r.text, asrMs: r.elapsed_ms, mode: 'local', model: r.model_id, audioDurationSec })
       } else if (workMode === 'cloud_api') {

@@ -49,11 +49,12 @@ export function compareVersions(current: string, latest: string): number {
  * 字段。已经拿到版本号就用它，哪怕版本比当前的旧（那是测试指向旧通道的正常情况，
  * 不该悄悄换成官方的答案）。
  */
-export async function checkVersionUpdate(currentVersion: string): Promise<VersionInfo> {
-  const configured = await fetchManifest(currentVersion, getUpdateBaseUrl())
+export async function checkVersionUpdate(currentVersion: string, query = ''): Promise<VersionInfo> {
+  // query 是计数参数（updateCounter.ts）。回落到官方地址时带同一份：这还是同一次检查
+  const configured = await fetchManifest(currentVersion, getUpdateBaseUrl(), query)
   if (configured.latestVersion || isOfficialUpdateChannel()) return configured
 
-  const fallback = await fetchManifest(currentVersion, getOfficialUpdateBaseUrl())
+  const fallback = await fetchManifest(currentVersion, getOfficialUpdateBaseUrl(), query)
   // 两边都没拿到就报第一次的结果：错误信息应该指向用户实际配置的那个地址。
   return fallback.latestVersion ? fallback : configured
 }
@@ -87,7 +88,7 @@ async function updateChannel(): Promise<string> {
   return info?.arch === 'x86_64' ? 'darwin/x64' : 'darwin/arm64'
 }
 
-async function fetchManifest(currentVersion: string, baseUrl: string): Promise<VersionInfo> {
+async function fetchManifest(currentVersion: string, baseUrl: string, query = ''): Promise<VersionInfo> {
   const base: VersionInfo = {
     hasUpdate: false,
     currentVersion,
@@ -101,7 +102,7 @@ async function fetchManifest(currentVersion: string, baseUrl: string): Promise<V
 
   try {
     const channel = await updateChannel()
-    const resp = await fetch(`${baseUrl}/api/desktop-updates/${channel}/manifest`, {
+    const resp = await fetch(`${baseUrl}/api/desktop-updates/${channel}/manifest${query ? `?${query}` : ''}`, {
       cache: 'no-store',
       signal: AbortSignal.timeout(10000),
     })

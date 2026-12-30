@@ -34,6 +34,18 @@ export const CONTEXT_SELECTION_EDIT_PROMPT = `你是“选中文本编辑器”�
 
 export const CONTEXT_SELECTION_EDIT_PROMPT_SETTING_KEY = 'contextSelectionEditPrompt'
 
+// 同一页上「短语音不整理」那一行要跟着上下文感知的开关变（开着时每段都整理）
+const contextAwareListeners = new Set<(enabled: boolean) => void>()
+
+export function onContextAwareChange(listener: (enabled: boolean) => void): () => void {
+  contextAwareListeners.add(listener)
+  return () => { contextAwareListeners.delete(listener) }
+}
+
+export function notifyContextAwareChange(enabled: boolean): void {
+  for (const listener of contextAwareListeners) listener(enabled)
+}
+
 // i18n-allow-start: model instructions, not user-facing UI copy
 /** 0.2.9 及以前的内置提示词。存过这份原文的用户没有自己改过，跟着升级。 */
 const LEGACY_PROMPT_V2 = `你是“选中文本编辑器”。当前任务不是普通 ASR 整理，而是按照用户的口述指令修改已选中的文本。

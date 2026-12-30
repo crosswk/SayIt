@@ -62,7 +62,7 @@ export function dismissServerAiBanner() {
  *
  * 会改用户的设置，所以条件卡得很死：服务端明确报了 llm=false（不是没连上），而且本机那份
  * AI 配置是完整的。这种情况下继续用「SayIt 服务器」只会得到原文，改过去只有好处；
- * 改完在下一次录音后提示一次，用户想改回去在「AI 供应商」页一个开关的事。
+ * 改完在下一次录音后提示一次，用户想改回去在「AI 整理」页的下拉框里选。
  */
 export async function switchToCustomAi(model: string): Promise<boolean> {
   try {
@@ -76,6 +76,26 @@ export async function switchToCustomAi(model: string): Promise<boolean> {
   addRuntimeEvent('info', SERVER_AI_LOG_SOURCE, 'Server has no AI cleanup; switched to the custom AI provider', { model })
   update({ switchedTo: model || '' })
   return true
+}
+
+/**
+ * 用户刚在设置里存了 AI 服务时补判一次要不要改用它。
+ *
+ * ServerProvider 只在连上服务器时判（onReady），而连接一直开着：不在这里补，服务器模式下照首页横幅
+ * 填完 API Key，要重启才生效。原来「AI 服务」页上有开关可以手动打开，开关删掉后这条路必须自己通。
+ */
+export async function switchToOwnAiIfServerCannot(input: {
+  serverMode: boolean
+  source: 'managed' | 'custom'
+  aiEnabled: boolean
+  /** 当前启用的那份服务填齐了 */
+  ready: boolean
+  model: string
+}): Promise<boolean> {
+  if (!input.serverMode || input.source !== 'managed' || !input.aiEnabled || !input.ready) return false
+  // null（还没连上过）不算「服务器不能整理」
+  if (state.serverLlm !== false) return false
+  return switchToCustomAi(input.model)
 }
 
 export type ServerAiToast =

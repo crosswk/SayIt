@@ -6,12 +6,15 @@
 //      地址和密钥不动，两个模型实际都打向同一个端点，其中一个必然是错的；
 //   2. 候选模型按当前供应商过滤，想比较 DeepSeek 和千问哪个出字快，得来回拨下拉，
 //      而出字快慢是口述场景里选 LLM 唯一压倒性重要的指标。
-// 现在一张卡就是一份完整配置，点一下整份生效；网格是平的，所有候选同屏可比。
+// 现在一张卡就是一份完整配置；网格是平的，所有候选同屏可比。
 //
-// 形状不是新造的，是本仓库既有的两处房规：
-//   - 单选卡片网格 = `WorkModeSection`（工作模式）与外观页主题：
-//     `role="radiogroup"` + `grid gap-3 sm:grid-cols-3`，选中态 `border-primary bg-primary/5`
-//     再加一个对勾（不让"当前是哪个"只依赖颜色）。
+// 点卡片 = AI 整理改用它（用户 2026-12-30：卡片长得像能选的，就该是选中）。AI 整理页的下拉框写的是同两项
+// 设置（server.aiSource + 启用的那份），两处是同一个选择。编辑走卡上的铅笔按钮。语音翻译、随便问、选区编辑
+// 各自在自己的设置里另选。服务器模式下「SayIt 服务器」也是一张可点的卡，代替原来的「AI 来源」开关。
+//
+// 卡片网格和新建弹窗沿用本仓库既有的房规：
+//   - 单选卡片网格 = `WorkModeSection`（工作模式）与外观页主题：`role="radiogroup"` + `grid gap-3 sm:grid-cols-3`，
+//     选中态是主色边框加对勾（不让「当前是哪个」只靠颜色）。
 //   - 新建 / 编辑 / 删除走 `Modal`（和「更改模型目录」「确认删除模型」同一个壳）：
 //     它自带 Esc、焦点陷阱、关闭后还原焦点。上一版把编辑面板挂在页面下方，
 //     点「新建」屏幕上毫无变化，用户以为按钮坏了；弹窗从根上没有这个问题。
@@ -23,13 +26,12 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { open as shellOpen } from '@tauri-apps/plugin-shell'
-import { CheckCircle2, ExternalLink, Info, Pencil, Plus, RefreshCw, Server, Sparkles, Trash2, X } from 'lucide-react'
-import { SettingsGroup, SettingsRow } from './SettingsLayout'
+import { ExternalLink, Pencil, Plus, RefreshCw, Sparkles, Trash2, X } from 'lucide-react'
+import { SettingsGroup } from './SettingsLayout'
 import { Button } from '@/components/ui/button'
 import { Feedback, FormatHint, type FeedbackTone } from '@/components/ui/feedback'
 import { Modal } from '@/components/ui/modal'
 import { PasswordInput } from '@/components/ui/password-input'
-import { Switch } from '@/components/ui/switch'
 import { Tooltip } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import { getSetting, setSetting } from '@/services/store'
@@ -40,7 +42,7 @@ import {
 } from '@/services/transcription/serverAiSource'
 import { setEngineDraftDirty } from '@/stores/engineDraft'
 import { useAiEnabled } from '@/hooks/useAiEnabled'
-import { getServerAiAvailability, subscribeServerAiAvailability } from '@/services/transcription/serverAiAvailability'
+import { getServerAiAvailability, subscribeServerAiAvailability, switchToOwnAiIfServerCannot } from '@/services/transcription/serverAiAvailability'
 import { describeProviderError } from '@/lib/errorMessages'
 import {
   aiProvidersForDisplay,
@@ -64,10 +66,14 @@ import {
   type AiProfileCheck,
 } from './aiProviderCatalog'
 import { loadAiProfiles, saveAiProfiles } from './aiProfileStore'
+import { aiProfileUsages, serverAiUsages, type AiUsage } from './aiProfileUsage'
+import { loadVoiceActionSettings } from '@/services/voiceActions/settings'
+import { translateUsesServerAi } from '@/services/voiceActions/translateRoute'
+import { CONTEXT_SELECTION_AI_PROFILE_KEY } from '@/services/transcription/selectionAi'
 import { getLocale, t } from '@/i18n'
 import { useT } from '@/i18n/useT'
 import { inputClass as fieldClass } from '@/components/ui/input'
-import { choiceCardClass } from '@/components/ui/choice-card'
+import { choiceCardClass, SelectedCheck } from '@/components/ui/choice-card'
 import { iconButtonClass } from '@/components/ui/icon-button'
 import { Select } from '@/components/ui/select'
 import { useDiscardConfirm } from '@/hooks/useDiscardConfirm'
@@ -172,7 +178,7 @@ function renderStatusChip(status: CardStatus) {
     </span>
   )
   if (!status.hint) return <span className="shrink-0">{chip}</span>
-  // 指针事件要单独收回来：外面那层把点击让给了铺满整卡的单选按钮
+  // 指针事件要单独收回来：外面那层把点击让给了铺满整卡的编辑按钮
   return (
     <Tooltip variant="light" className="pointer-events-auto relative z-10 shrink-0" content={status.hint}>
       {chip}
@@ -259,14 +265,37 @@ function describeStatus(profile: AiProfile, checking: boolean): CardStatus {
 }
 
 
-// ⓘ 里只放"选哪家"这一件事。"点一张即启用"写在卡头副标题上，不重复说；
-// 卡上标签的含义由标签自己和它的 tooltip 承担。
-const pickAdvice = () => t('ai.pickAdvice')
+/** 卡片底下「用在哪」的文字，顺序跟 aiProfileUsages 给的一致 */
+const USAGE_LABEL_KEY = {
+  cleanup: 'ai.usage.cleanup',
+  selection: 'ai.usage.selection',
+  translate: 'ai.usage.translate',
+  ask: 'ai.usage.ask',
+} as const satisfies Record<AiUsage, string>
+
+/** 算「用在哪」要的几个设置，都是别的页面写的，进页面和窗口重新获得焦点时读一次 */
+interface UsageSettings {
+  selection: { enabled: boolean; profileId: string }
+  translate: { enabled: boolean; profileId: string }
+  ask: { enabled: boolean; profileId: string }
+}
+
+async function loadUsageSettings(): Promise<UsageSettings> {
+  const [voice, contextAware, selectionProfile] = await Promise.all([
+    loadVoiceActionSettings(),
+    getSetting('contextAwareWritingEnabled', false),
+    getSetting(CONTEXT_SELECTION_AI_PROFILE_KEY, ''),
+  ])
+  return {
+    selection: { enabled: contextAware === true, profileId: typeof selectionProfile === 'string' ? selectionProfile : '' },
+    translate: { enabled: voice.translate.enabled, profileId: voice.translate.profileId },
+    ask: { enabled: voice.ask.enabled, profileId: voice.ask.profileId },
+  }
+}
 
 const inputClass = fieldClass()
 const linkClass = 'inline-flex items-center gap-1 text-xs text-primary underline underline-offset-2 decoration-primary/40 transition-colors hover:decoration-primary'
 const cardIconButtonClass = iconButtonClass('xs', 'pointer-events-auto')
-const helpIconClass = 'h-3.5 w-3.5 shrink-0 cursor-help text-faint transition-colors hover:text-muted-foreground'
 
 export default function AIProviderSection() {
   useT()
@@ -292,24 +321,57 @@ export default function AIProviderSection() {
   const [pendingDeleteId, setPendingDeleteId] = useState('')
   const [notice, setNotice] = useState<Notice | null>(null)
   const [serverAiSource, setServerAiSource] = useState<ServerAiSource>('managed')
-  const [savingServerAiSource, setSavingServerAiSource] = useState(false)
-  const [serverAiSourceError, setServerAiSourceError] = useState(false)
-  /** 工作模式与来源都读回后才渲染那一段（见 useEffect 里的注释） */
+  /** 工作模式与来源都读回后才算「用在哪」（见 useEffect 里的注释） */
   const [serverAiSourceLoaded, setServerAiSourceLoaded] = useState(false)
   const [isServerMode, setIsServerMode] = useState(false)
+  const [usageSettings, setUsageSettings] = useState<UsageSettings | null>(null)
   const aiEnabled = useAiEnabled()
   /** 服务端在连接 ready 里报的 llm：只有它能说明「服务器那边能不能整理」（自建服务器通常能） */
   const serverAiAvailability = useSyncExternalStore(subscribeServerAiAvailability, getServerAiAvailability)
   /**
-   * 下面这组服务此刻会不会被调用。不会的时候照样能编辑、测速（服务器模式下先调好再切过去是正常用法），
-   * 但要让人一眼看出「选中的那张现在没在用」，否则打着勾的卡片会被当成正在整理文字的那个。
-   * 来源没读回之前按「生效」画，免得本地/云模式的用户看见标记闪一下。
+   * 每份服务此刻被哪些功能用着。设置没读回之前不画这一行（写成「未使用」再跳成「AI 整理」会闪一下）。
+   * 服务器模式下来源和服务端能力都会改变归属，规则见 aiProfileUsage.ts。
    */
-  const servicesInactiveReason: 'aiOff' | 'serverManaged' | null = !aiEnabled
-    ? 'aiOff'
-    : serverAiSourceLoaded && isServerMode && serverAiSource === 'managed'
-      ? 'serverManaged'
-      : null
+  const usageInput = serverAiSourceLoaded && usageSettings
+    ? {
+      profiles,
+      activeId,
+      aiEnabled,
+      cleanupUsesServer: isServerMode && serverAiSource === 'managed',
+      translateFollowsServer: translateUsesServerAi({
+        workMode: isServerMode ? 'server' : 'other',
+        serverAiSource,
+        ownProfile: false,
+        serverLlm: serverAiAvailability.serverLlm,
+      }),
+      ...usageSettings,
+    }
+    : null
+  const usages = usageInput ? aiProfileUsages(usageInput) : null
+  /** 交给 SayIt 服务器的用途：服务器模式下最前面那张「SayIt 服务器」卡上写的就是它 */
+  const serverUsages = usageInput ? serverAiUsages(usageInput) : []
+  const showServerCard = serverAiSourceLoaded && isServerMode
+  // 打勾的是「选中的那份」，AI 整理关着也打：不然点了卡片界面上毫无反应
+  const serverSelected = isServerMode && serverAiSource === 'managed'
+  const selectedId = serverAiSourceLoaded && !serverSelected ? activeId : ''
+  /**
+   * 卡片的先后：AI 整理在用的排第一，其次是被别的功能用着的，再往后按添加的顺序（用户 2026-12-30）。
+   * 只在进页面、数据到齐时排一次（界面规范「多选一的卡片」那条）：之后在下拉框里换了服务、或者刚测完一张，
+   * 卡片不当场挪位置，免得鼠标底下的卡换了一张。之后新建的排在最后。
+   */
+  const [cardOrder, setCardOrder] = useState<string[] | null>(null)
+  useEffect(() => {
+    if (cardOrder || !loaded || !usages) return
+    const rank = (id: string) => (id === selectedId ? 0 : usages[id]?.length ? 1 : 2)
+    setCardOrder(profiles.map((p, index) => ({ id: p.id, index })).sort((a, b) => rank(a.id) - rank(b.id) || a.index - b.index).map((x) => x.id))
+  }, [cardOrder, loaded, profiles, usages, selectedId])
+  const orderedProfiles = cardOrder
+    ? [...profiles].sort((a, b) => {
+      const ia = cardOrder.indexOf(a.id)
+      const ib = cardOrder.indexOf(b.id)
+      return (ia === -1 ? Infinity : ia) - (ib === -1 ? Infinity : ib)
+    })
+    : profiles
   /** 「测试全部」的进度；null = 没在批量测试 */
   const [batch, setBatch] = useState<{ done: number; total: number } | null>(null)
   /** 批量测试是并发的，所以「正在测哪个」是一组而不是一个 */
@@ -356,9 +418,22 @@ export default function AIProviderSection() {
       setIsServerMode(mode === 'server')
       setServerAiSourceLoaded(true)
     })
+    // 读不出来就当这些功能都没开：少画几个标签，比整页卡在加载上好
+    const loadUsage = () => {
+      void loadUsageSettings()
+        .catch((): UsageSettings => ({
+          selection: { enabled: false, profileId: '' },
+          translate: { enabled: false, profileId: '' },
+          ask: { enabled: false, profileId: '' },
+        }))
+        .then((value) => { if (!cancelled) setUsageSettings(value) })
+    }
+    loadUsage()
+    window.addEventListener('focus', loadUsage)
     // 切走路由时复位「有未保存改动」，别把脏状态留给下一次进入
     return () => {
       cancelled = true
+      window.removeEventListener('focus', loadUsage)
       setEngineDraftDirty(false)
     }
   }, [])
@@ -366,30 +441,35 @@ export default function AIProviderSection() {
   useEffect(() => { setEngineDraftDirty(draftDirty) }, [draftDirty])
   const discard = useDiscardConfirm(draftDirty)
 
-  async function handleServerAiSource(next: ServerAiSource) {
-    if (savingServerAiSource || next === serverAiSource) return
-    const previous = serverAiSource
-    setServerAiSource(next)
-    setRuntimeServerAiSource(next)
-    setSavingServerAiSource(true)
-    setServerAiSourceError(false)
-    try {
-      await setSetting(SERVER_AI_SOURCE_KEY, next)
-    } catch {
-      setServerAiSource(previous)
-      setRuntimeServerAiSource(previous)
-      setServerAiSourceError(true)
-    } finally {
-      setSavingServerAiSource(false)
-    }
-  }
-
   /** 唯一的写入点：列表 + 启用项一起落盘，并由 store 同步运行时那四个扁平键 */
   async function persist(nextProfiles: AiProfile[], nextActiveId: string) {
     const active = resolveActiveProfile(nextProfiles, nextActiveId)
     setProfiles(nextProfiles)
     setActiveId(active?.id ?? '')
     await saveAiProfiles({ profiles: nextProfiles, activeId: nextActiveId })
+  }
+
+  /** 来源先落盘再改界面：写不进去时勾停在原来那张上，和实际生效的一致 */
+  async function applySource(next: ServerAiSource) {
+    if (serverAiSource === next) return
+    await setSetting(SERVER_AI_SOURCE_KEY, next)
+    setServerAiSource(next)
+    setRuntimeServerAiSource(next)
+  }
+
+  /** 点卡片。id 传 null = 点的是「SayIt 服务器」 */
+  async function handleSelect(id: string | null) {
+    setNotice(null)
+    try {
+      if (id === null) {
+        await applySource('managed')
+        return
+      }
+      if (isServerMode) await applySource('custom')
+      if (id !== activeId) await persist(profiles, id)
+    } catch (err) {
+      setNotice({ tone: 'error', scope: 'list', message: t('ai.err.saveFailed'), detail: String(err) })
+    }
   }
 
   function openEditor(profile: AiProfile, isNew: boolean) {
@@ -424,12 +504,6 @@ export default function AIProviderSection() {
   function removeModel(name: string) {
     setDraftModels(draftModels.filter((m) => m !== name))
     setNotice(null)
-  }
-
-  function handleActivate(id: string) {
-    if (id === activeId) return
-    setNotice(null)
-    void persist(profiles, id)
   }
 
   async function handleDelete(id: string) {
@@ -596,6 +670,16 @@ export default function AIProviderSection() {
       setSaving(false)
       return
     }
+    // 服务器不做整理时，填好密钥就直接改用它（原因见 switchToOwnAiIfServerCannot）
+    const active = resolveActiveProfile(nextProfiles, nextActiveId)
+    const switched = await switchToOwnAiIfServerCannot({
+      serverMode: isServerMode,
+      source: serverAiSource,
+      aiEnabled,
+      ready: !!active && isProfileComplete(active),
+      model: active?.model ?? '',
+    })
+    if (switched) setServerAiSource('custom')
 
     setDraft(withChecks[0])
     setDraftIsNew(false)
@@ -796,47 +880,85 @@ export default function AIProviderSection() {
   }
 
   /**
-   * 一张卡就两行，约 70px：
-   *   第一行  ✓ 模型名 ……… 状态标签（可用 1.2s / 不可用 / 未测试）
-   *   第二行  供应商 · 主机名 ……… 测试 / 编辑 / 删除（划过才显形）
+   * 一张卡两行，约 70px：
+   *   第一行  模型名 ……… 状态标签（可用 1.2s / 不可用 / 未测试）
+   *   第二行  供应商 · 主机名 ……… 用在哪（AI 整理、随便问……），划过时换成 测试 / 编辑 / 删除
    *
-   * 两个颜色的分工是刻意的，也是上一版最误导的地方：
-   *   - 对勾是**主题色**，只表示"这份正在被使用"（和工作模式卡一致）；
-   *   - **绿色只属于状态标签**，只有真的测通过才会出现。
-   * 上一版把对勾涂成绿的，等于一选中就宣布"能用"——而它可能密钥都没填对。
+   * 绿色的延迟标签只有真的测通过才会出现。选中的那张是主色边框 + 标题前绿勾；点卡片就选它，
+   * 没填齐的那张点了是打开编辑（选了也用不了）。别的用途写在右下角。
+   * 用在哪原来单独占第三行、没用到的写「未使用」，用户 2026-12-30 嫌卡片变高、不如以前好看：
+   * 没用到的什么都不写，用到的放进右下角，和划过才出现的按钮共用一个位置。
    */
+  /**
+   * 服务器模式下排在最前面的「SayIt 服务器」卡。服务器自带的 AI 也是一个可选项（AI 整理页的下拉框里第一项），
+   * 选着它的时候，原来这一页一张卡都不亮，用户以为改动没生效（2026-12-30：「AI 卡片我看还没有修改啊」，
+   * 他就是服务器模式、选着服务器）。能点选，不能编辑、测试或删除。
+   */
+  function renderServerCard() {
+    const selected = serverSelected
+    const others = serverUsages.filter((usage) => usage !== 'cleanup')
+    return (
+      <div key="__server__" className={choiceCardClass(selected, 'relative p-3')}>
+        <button
+          type="button"
+          role="radio"
+          aria-checked={selected}
+          aria-label={t('aiPage.serverOption')}
+          onClick={() => void handleSelect(null)}
+          className="absolute inset-0 rounded-xl"
+        />
+        <div className="flex items-center gap-1.5">
+          {selected && (
+            <Tooltip className="pointer-events-auto relative z-10 shrink-0" content={t('ai.usage.cleanupInUse')}>
+              <SelectedCheck label={t('ai.usage.cleanupInUse')} />
+            </Tooltip>
+          )}
+          <span className="min-w-0 flex-1 truncate text-xs font-medium">{t('aiPage.serverOption')}</span>
+        </div>
+        <div className="mt-1 flex min-h-6 items-center gap-1.5">
+          <span className={cn('min-w-0 flex-1 truncate text-2xs', serverAiAvailability.serverLlm === false ? 'text-warning-strong' : 'text-muted-foreground')}>
+            {t(serverAiAvailability.serverLlm === false ? 'aiPage.serverOptionNoAi' : 'aiPage.serverOptionHint')}
+          </span>
+          {others.map((usage) => (
+            <span key={usage} className="whitespace-nowrap rounded bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">
+              {t(USAGE_LABEL_KEY[usage])}
+            </span>
+          ))}
+        </div>
+      </div>
+    )
+  }
+
   function renderCard(profile: AiProfile) {
-    const isActive = profile.id === activeId
     const checking = isChecking(profile.id)
     const status = describeStatus(profile, checking)
+    // 选中态和工作模式卡片同一种（主色边框 + 标题前的绿勾），右下角不再重复写「AI 整理」，只列别的用途
+    const selected = profile.id === selectedId
+    const selectable = isProfileComplete(profile)
+    const used = (usages?.[profile.id] ?? []).filter((usage) => usage !== 'cleanup')
 
     return (
       <div
         key={profile.id}
-        className={choiceCardClass(isActive, 'group relative p-3')}
+        className={choiceCardClass(selected, 'group relative p-3')}
       >
-        {/* 铺满整卡的单选按钮：卡上还有自己的图标按钮，所以不能把整张卡做成 <button>
+        {/* 铺满整卡的选择按钮：卡上还有自己的图标按钮，所以不能把整张卡做成 <button>
             （按钮套按钮，读屏和键盘都会错）。文字是静态的，点哪儿都落到这个按钮上。 */}
         <button
           type="button"
-          role="radio"
-          aria-checked={isActive}
-          aria-label={t('common.cardStatusAria', {
-            title: profileTitle(profile),
-            subtitle: profileSubtitle(profile),
-            status: status.spoken,
-          })}
-          onClick={() => handleActivate(profile.id)}
+          role={selectable ? 'radio' : undefined}
+          aria-checked={selectable ? selected : undefined}
+          aria-label={selectable
+            ? t('common.cardStatusAria', { title: profileTitle(profile), subtitle: profileSubtitle(profile), status: status.spoken })
+            : t('ai.editAria', { title: profileTitle(profile) })}
+          onClick={() => { if (selectable) void handleSelect(profile.id); else openEditor({ ...profile }, false) }}
           className="absolute inset-0 rounded-xl"
         />
 
         <div className="flex items-center gap-1.5">
-          {/* 「使用中」用实心绿勾，和诊断页表示"正常"的 CheckCircle2 是同一个图标。
-              它和右边的状态标签分工不同：勾说的是"这份在被用"，标签说的是"上次测得如何"，
-              所以勾旁边挂一个 tooltip 明说，避免又被读成"能用" */}
-          {isActive && (
-            <Tooltip className="pointer-events-auto relative z-10 shrink-0" content={t('common.inUse')}>
-              <CheckCircle2 className="h-4 w-4 shrink-0 cursor-help text-success-strong" aria-label={t('common.inUse')} />
+          {selected && (
+            <Tooltip className="pointer-events-auto relative z-10 shrink-0" content={t('ai.usage.cleanupInUse')}>
+              <SelectedCheck label={t('ai.usage.cleanupInUse')} />
             </Tooltip>
           )}
           {/* 字号压到 12px：模型名动辄 20 多个字符（doubao-seed-2-0-lite-260215），
@@ -856,114 +978,78 @@ export default function AIProviderSection() {
           >
             {profileSubtitle(profile)}
           </span>
-          <div className="pointer-events-none relative z-10 flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
-            {/* 图标 tooltip 一律是"这个按钮叫什么"，两三个字（对齐诊断页的「刷新状态」等）。
-                「会真实调用一次、按供应商计费」这种前提不属于 tooltip：它太长，
-                而且用户按下按钮的那一刻已经知道自己在测一个云服务了 */}
-            <Tooltip className="pointer-events-auto" content={t('common.test')}>
-              <button
-                type="button"
-                onClick={() => void handleCheck(profile)}
-                disabled={busy}
-                aria-label={t('ai.testAria', { title: profileTitle(profile) })}
-                className={cardIconButtonClass}
-              >
-                <RefreshCw className={cn('h-3.5 w-3.5', checking && 'animate-spin')} aria-hidden />
-              </button>
-            </Tooltip>
-            <Tooltip className="pointer-events-auto" content={t('common.edit')}>
-              <button
-                type="button"
-                onClick={() => openEditor({ ...profile }, false)}
-                aria-label={t('ai.editAria', { title: profileTitle(profile) })}
-                className={cardIconButtonClass}
-              >
-                <Pencil className="h-3.5 w-3.5" aria-hidden />
-              </button>
-            </Tooltip>
-            <Tooltip className="pointer-events-auto" content={t('common.delete')}>
-              <button
-                type="button"
-                onClick={() => setPendingDeleteId(profile.id)}
-                aria-label={t('ai.deleteAria', { title: profileTitle(profile) })}
-                className={cardIconButtonClass}
-              >
-                <Trash2 className="h-3.5 w-3.5" aria-hidden />
-              </button>
-            </Tooltip>
+          {/* 标签和按钮叠在同一格（grid 的同一行同一列），宽度取两者里宽的那个，划过时只是互换显隐，
+              卡里的东西不会挪动。设置读回之前不画标签，免得先空着再冒出来 */}
+          <div className="grid shrink-0 items-center justify-items-end">
+            {usages && used.length > 0 && (
+              <div className="col-start-1 row-start-1 flex items-center gap-1 transition-opacity group-focus-within:opacity-0 group-hover:opacity-0">
+                {/* 最多摆两个，再多的写成「+N」，不然供应商名会被挤没。剩下的读屏照样念得到 */}
+                {used.slice(0, 2).map((usage) => (
+                  <span key={usage} className="whitespace-nowrap rounded bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">
+                    {t(USAGE_LABEL_KEY[usage])}
+                  </span>
+                ))}
+                {used.length > 2 && (
+                  <span className="rounded bg-muted px-1.5 py-0.5 text-2xs tabular-nums text-muted-foreground" aria-hidden>
+                    +{used.length - 2}
+                  </span>
+                )}
+                {used.length > 2 && (
+                  <span className="sr-only">{used.slice(2).map((usage) => t(USAGE_LABEL_KEY[usage])).join(t('asr.listSeparator'))}</span>
+                )}
+              </div>
+            )}
+            <div className="pointer-events-none relative z-10 col-start-1 row-start-1 flex items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+              {/* 图标 tooltip 一律是"这个按钮叫什么"，两三个字（对齐诊断页的「刷新状态」等）。
+                  「会真实调用一次、按供应商计费」这种前提不属于 tooltip：它太长，
+                  而且用户按下按钮的那一刻已经知道自己在测一个云服务了 */}
+              <Tooltip className="pointer-events-auto" content={t('common.test')}>
+                <button
+                  type="button"
+                  onClick={() => void handleCheck(profile)}
+                  disabled={busy}
+                  aria-label={t('ai.testAria', { title: profileTitle(profile) })}
+                  className={cardIconButtonClass}
+                >
+                  <RefreshCw className={cn('h-3.5 w-3.5', checking && 'animate-spin')} aria-hidden />
+                </button>
+              </Tooltip>
+              <Tooltip className="pointer-events-auto" content={t('common.edit')}>
+                <button
+                  type="button"
+                  onClick={() => openEditor({ ...profile }, false)}
+                  aria-label={t('ai.editAria', { title: profileTitle(profile) })}
+                  className={cardIconButtonClass}
+                >
+                  <Pencil className="h-3.5 w-3.5" aria-hidden />
+                </button>
+              </Tooltip>
+              <Tooltip className="pointer-events-auto" content={t('common.delete')}>
+                <button
+                  type="button"
+                  onClick={() => setPendingDeleteId(profile.id)}
+                  aria-label={t('ai.deleteAria', { title: profileTitle(profile) })}
+                  className={cardIconButtonClass}
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                </button>
+              </Tooltip>
+            </div>
           </div>
         </div>
       </div>
     )
   }
 
-  // 原来一张大卡片里装着「AI 来源」开关和一组服务卡（卡片套卡片，用户 2026-12 指出）。
-  // 现在拆成两组：服务器模式下的来源开关是一个面板里的一行；服务卡直接排在「AI 服务」标题下面。
   return (
     <div className="space-y-10">
-      {/* 只在服务器模式出现：本地/云 API 模式下 AI 整理本来就走下面选中的服务，没有第二个
-          选项可选，摆一个恒定生效的开关只会让人以为它还管着别的事。
-          说明文字跟着开关状态走，直接说“当前由谁整理”，比让用户从「关」反推更省事。 */}
-      {serverAiSourceLoaded && isServerMode && (
-        <SettingsGroup icon={Server} title={t('ai.serverSource.groupTitle')}>
-          <SettingsRow
-            titleId="server-ai-source-heading"
-            title={(
-              <span className="inline-flex items-center gap-1.5">
-                {t('ai.serverSource.title')}
-                <Tooltip variant="light" content={t('ai.serverSource.help')}>
-                  <Info
-                    aria-label={t('settings.helpAria', { label: t('ai.serverSource.title') })}
-                    className={helpIconClass}
-                  />
-                </Tooltip>
-              </span>
-            )}
-            description={t(serverAiSource === 'custom' ? 'ai.serverSource.descCustom' : 'ai.serverSource.descManaged')}
-            control={(
-              <Switch
-                checked={serverAiSource === 'custom'}
-                onChange={() => void handleServerAiSource(serverAiSource === 'custom' ? 'managed' : 'custom')}
-                labelledBy="server-ai-source-heading"
-                disabled={savingServerAiSource}
-              />
-            )}
-          >
-            {/* 只在服务端明确报了 llm=false 时才提示。原来只要来源是「服务器」就提示，
-                连自建服务器（自带 LLM、ready 里报 llm=true）的用户也天天看到「已停止」（用户 2026-12 报）。 */}
-            {(serverAiSourceError || (serverAiSource === 'managed' && serverAiAvailability.serverLlm === false)) ? (
-              <div className="space-y-2">
-                {serverAiSourceError && <Feedback tone="error" message={t('ai.err.saveFailed')} />}
-                {serverAiSource === 'managed' && serverAiAvailability.serverLlm === false && (
-                  <Feedback tone="warning" message={t('ai.serverSource.retiredWarning')} />
-                )}
-              </div>
-            ) : null}
-          </SettingsRow>
-        </SettingsGroup>
-      )}
-
       <SettingsGroup
         icon={Sparkles}
         title={t('ai.title')}
         bare
-        description={
-          servicesInactiveReason === 'aiOff'
-            ? t('ai.inactiveAiOff')
-            : servicesInactiveReason === 'serverManaged'
-              ? t('ai.inactiveServerManaged')
-              : t('ai.desc')
-        }
+        description={t('ai.desc')}
         action={(
           <div className="flex items-center gap-2">
-            {servicesInactiveReason && (
-              <span className="rounded-full bg-muted px-2 py-0.5 text-2xs font-medium text-muted-foreground">
-                {t('ai.inactiveBadge')}
-              </span>
-            )}
-            <Tooltip variant="light" content={pickAdvice()}>
-              <Info aria-label={t('ai.helpAria')} className={helpIconClass} />
-            </Tooltip>
             {/* 并发跑，所以没有「停止」：invoke 发出去的请求没法撤回，
                 摆一颗停不掉任何东西的按钮比没有更糟。整批只等最慢那个，很快。 */}
             <Button
@@ -989,26 +1075,24 @@ export default function AIProviderSection() {
           </div>
         )}
       >
-        {/* 自定义服务始终可编辑和测试；服务器模式是否实际使用由上方来源选择决定。 */}
+        {/* 服务始终可编辑和测试；有没有被用、被谁用，看选中态和每张卡右下角 */}
         <fieldset className="min-w-0">
           {!loaded ? (
             <p className="py-2 text-sm text-muted-foreground">{t('ai.loading')}</p>
-          ) : profiles.length === 0 ? (
-            <p className="rounded-xl border border-border bg-card px-4 py-5 text-center text-sm text-muted-foreground">
-              {t('ai.empty')}
-            </p>
           ) : (
-            <div
-              role="radiogroup"
-              aria-label={t('ai.title')}
-              // 未生效时整组调淡；鼠标移上去或键盘聚焦时恢复，表示仍然可以编辑和测试
-              className={cn(
-                'grid gap-2.5 sm:grid-cols-3',
-                servicesInactiveReason && 'opacity-60 transition-opacity focus-within:opacity-100 hover:opacity-100',
+            <>
+              {(profiles.length > 0 || showServerCard) && (
+                <div role="radiogroup" aria-label={t('ai.title')} className="grid gap-2.5 sm:grid-cols-3">
+                  {showServerCard && renderServerCard()}
+                  {orderedProfiles.map(renderCard)}
+                </div>
               )}
-            >
-              {profiles.map(renderCard)}
-            </div>
+              {profiles.length === 0 && (
+                <p className={cn('rounded-xl border border-border bg-card px-4 py-5 text-center text-sm text-muted-foreground', showServerCard && 'mt-2.5')}>
+                  {t('ai.empty')}
+                </p>
+              )}
+            </>
           )}
 
           {/* 卡上动作（测速）的结果没有弹窗可归，落在网格下方 */}

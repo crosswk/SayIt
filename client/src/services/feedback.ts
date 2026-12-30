@@ -50,6 +50,8 @@ export interface FeedbackPayload {
     system_locale: string
     cpu_cores: number
     memory_mb: number
+    /** 同时上传的诊断包编号：后台从这条反馈直接找到对应的日志。只进库，不上公开反馈页 */
+    diagnostics_ticket?: string
   }
 }
 
@@ -110,7 +112,10 @@ async function collectContext(
 }
 
 /** 发送反馈到后端 */
-export async function submitFeedback(feedbackText: string, options?: { includeTranscript?: boolean }): Promise<FeedbackResult> {
+export async function submitFeedback(
+  feedbackText: string,
+  options?: { includeTranscript?: boolean; diagnosticsTicket?: string },
+): Promise<FeedbackResult> {
   const includeTranscript = options?.includeTranscript ?? true
 
   // 校验
@@ -126,6 +131,7 @@ export async function submitFeedback(feedbackText: string, options?: { includeTr
   const clientInfo = await getClientRuntimeInfo()
   const lastRecord = includeTranscript ? await getLastTranscript() : null
   const context = await collectContext(clientInfo)
+  if (options?.diagnosticsTicket) context.diagnostics_ticket = options.diagnosticsTicket
 
   const payload: FeedbackPayload = {
     machine_id: clientInfo.deviceId,
