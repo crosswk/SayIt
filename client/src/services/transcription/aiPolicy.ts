@@ -13,7 +13,7 @@
 
 import { addRuntimeEvent, AI_EVENT_OUTCOME, AI_LOG_SOURCE } from '../debugLog'
 import type { PromptPreset } from '../store'
-import type { AiExecutionSource, AiExecutionStatus, WorkMode } from './types'
+import type { AiExecutionSource, AiExecutionStatus, StartOptions, WorkMode } from './types'
 
 /** 「短语音不整理」用户没选过时的秒数。 */
 export const DEFAULT_AI_MIN_DURATION_SEC = 3
@@ -59,6 +59,7 @@ export type AiReason
   | 'config_incomplete' // 选了自配 AI 但档案不完整
   | 'call_failed' // 调用发出去了，失败
   | 'call_timeout' // 调用超时
+  | 'prompt_echo' // 模型返回了整段口述整理提示词
   | 'empty_output' // 调用成功但返回空文本
   | 'no_evidence' // 旧响应缺少执行证据，无法确认跑没跑
   | 'server_ai_unavailable' // 服务端 ready 时就报了不提供 AI 整理（llm=false）
@@ -164,6 +165,8 @@ export interface AiEvidence {
   clientFailure?: 'timeout' | 'error'
   /** 自配 AI 调用成功但返回空文本。 */
   clientOutputEmpty?: boolean
+  /** 模型回显了这次发出的整段口述整理提示词。 */
+  promptEcho?: boolean
   llmMs?: number
   provider?: string
   model?: string
@@ -178,6 +181,32 @@ export interface AiOutcome {
   llmMs: number
   provider?: string
   model?: string
+}
+
+/**
+ * 判断结果是否完整回显本次发出的整理提示词。只比整段，保留普通口述里的共同词句。
+ */
+export function isDictationPromptEcho(
+  asrText: string,
+  output: string | null | undefined,
+  options?: Pick<StartOptions, 'systemPrompt' | 'textContext' | 'translateTarget'>,
+  preparedText = asrText,
+): boolean {
+  if (typeof output !== 'string') return false
+  if (!options?.systemPrompt || options.translateTarget || options.textContext?.selectedText) return false
+  const normalize = (text: string) => text.trim().replace(/\s+/gu, ' ')
+  const prompt = normalize(options.systemPrompt)
+  if (!prompt || normalize(output) !== prompt) return false
+
+  // 用户口述提示词原文时，识别结果可能没有标点和列表格式。
+  const spoken = (text: string) => text.normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]/gu, '')
+  const spokenPrompt = spoken(prompt)
+  return Boolean(spokenPrompt) && ![
+    asrText,
+    preparedText,
+    options.textContext?.textBefore,
+    options.textContext?.textAfter,
+  ].some((text) => text && spoken(text).includes(spokenPrompt))
 }
 
 const NOT_ATTEMPTED = { attempted: false, llmMs: 0 } as const
@@ -197,6 +226,19 @@ export function resolveAiOutcome(policy: AiPolicy, evidence: AiEvidence = {}): A
 
   if (!policy.allowCall) {
     return { ...NOT_ATTEMPTED, source: 'none', status: 'skipped', reason: policy.reason }
+  }
+
+  if (evidence.promptEcho) {
+    const managed = policy.route === 'managed'
+    return {
+      source: managed ? 'server' : 'custom',
+      status: 'failed',
+      reason: 'prompt_echo',
+      attempted: true,
+      llmMs: evidence.llmMs ?? 0,
+      provider: managed ? 'server' : evidence.provider,
+      model: evidence.model,
+    }
   }
 
   if (policy.route === 'managed') {

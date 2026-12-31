@@ -3,10 +3,12 @@ import { addRuntimeEvent, AI_EVENT_REQUEST, AI_LOG_SOURCE } from '../debugLog'
 import { getSetting } from '../store'
 import type { ClientAiConfig } from './selectionAi'
 import {
+  isDictationPromptEcho,
   resolveAndLogAiOutcome,
   type AiEvidence,
   type AiOutcomeContext,
   type AiPolicy,
+  type AiReason,
 } from './aiPolicy'
 import type { AiExecutionSource, AiExecutionStatus, StartOptions } from './types'
 import { CLIENT_AI_TIMEOUT_MS, computeAiPolishTimeoutMs } from './aiTimeout'
@@ -27,7 +29,7 @@ export interface ClientAiPolishResult {
   aiProvider?: string
   aiModel?: string
   /** 跳过 / 失败的稳定原因码，供日志与历史共用。成功时为 undefined。 */
-  aiReason?: string
+  aiReason?: AiReason
   /** 是否真的向 AI 发出过调用。用来交叉验证「跳过确实没调用」。 */
   aiAttempted: boolean
 }
@@ -230,6 +232,7 @@ export async function polishWithClientAi(
       provider: config.provider,
       model: config.model,
       ...(result.text ? {} : { clientOutputEmpty: true }),
+      promptEcho: isDictationPromptEcho(asrText, result.text, startOptions, aiInput),
     }
     return toResult(policy, evidence, options, result.text)
   } catch (error) {

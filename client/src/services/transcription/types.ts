@@ -3,7 +3,7 @@
 
 import type { ActiveAppContext, TextContext } from '../../types/appContext'
 import type { ClientRuntimeInfo } from '../../types/appApi'
-import type { AiConfigSnapshot, AiPolicy } from './aiPolicy'
+import type { AiConfigSnapshot, AiPolicy, AiReason } from './aiPolicy'
 import type { ClientAiConfig } from './selectionAi'
 
 export type WorkMode = 'server' | 'cloud_api' | 'local'
@@ -54,7 +54,7 @@ export interface FinalResult {
    * TS 的多余属性检查，不声明只会让它成为一个看不见的隐式字段）。
    * 第 1a 批只保证日志有它，写进历史记录是第 2 批的事。
    */
-  aiReason?: string
+  aiReason?: AiReason
   /**
    * 服务端 AI 的执行证据，从 llm_debug 里**只取结论性字段**。
    *

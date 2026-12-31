@@ -15,6 +15,7 @@ import {
   DEFAULT_AI_MIN_DURATION_SEC,
   effectiveAiMinDurationSec,
   extractServerAiEvidence,
+  isDictationPromptEcho,
   policyFromSnapshot,
   resolveAiOutcome,
   resolveAiPolicy,
@@ -33,6 +34,41 @@ const SERVER_MANAGED: AiConfigSnapshot = {
 function policy(over: Partial<Parameters<typeof resolveAiPolicy>[0]> = {}) {
   return resolveAiPolicy({ ...SERVER_MANAGED, audioDurationSec: 10, ...over })
 }
+
+describe('口述整理提示词回显', () => {
+  const systemPrompt = presetTemplateById('lib_ai_request')!.text['zh-CN']!.systemPrompt
+  const text = '核对第三把钥匙，登记编号 217。'
+
+  it('整段回显记为整理失败，保留已经调用的证据', () => {
+    const output = systemPrompt.replace(/\n/g, '\r\n')
+    expect(output).not.toBe(systemPrompt)
+    const promptEcho = isDictationPromptEcho(text, output, { systemPrompt })
+    expect(promptEcho).toBe(true)
+    expect(resolveAiOutcome(policy(), { promptEcho, llmMs: 15 })).toMatchObject({
+      source: 'server', status: 'failed', reason: 'prompt_echo', attempted: true, llmMs: 15,
+    })
+    expect(resolveAiOutcome(policy({ workMode: 'local' }), { promptEcho, provider: 'openai' })).toMatchObject({
+      source: 'custom', status: 'failed', reason: 'prompt_echo', attempted: true, provider: 'openai',
+    })
+  })
+
+  it('没有输出时沿用现有的回退流程', () => {
+    expect(isDictationPromptEcho(text, undefined, { systemPrompt })).toBe(false)
+    expect(isDictationPromptEcho(text, null, { systemPrompt })).toBe(false)
+    expect(isDictationPromptEcho(text, '', { systemPrompt })).toBe(false)
+  })
+
+  it('保留正常整理、部分提示词引用和用户实际说出的整段提示词', () => {
+    expect(isDictationPromptEcho(text, '核对第三把钥匙并登记编号 217。', { systemPrompt })).toBe(false)
+    const firstLine = systemPrompt.split('\n')[0]
+    expect(firstLine.length).toBeLessThan(systemPrompt.length)
+    expect(isDictationPromptEcho(text, firstLine, { systemPrompt })).toBe(false)
+    const quotation = systemPrompt.replace(/[\p{P}\s]+/gu, ' ')
+    expect(quotation).not.toMatch(/\p{P}/u)
+    expect(quotation).not.toBe(systemPrompt)
+    expect(isDictationPromptEcho(quotation, systemPrompt, { systemPrompt })).toBe(false)
+  })
+})
 
 describe('resolveAiPolicy：路由与是否允许调用', () => {
   it('服务器 + 内置 AI → managed，允许调用', () => {
