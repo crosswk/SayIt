@@ -5,11 +5,13 @@ import { getWorkMode } from '@/services/transcription'
 import { polishWithClientAi } from '@/services/transcription/clientAiPolish'
 import {
   extractServerAiEvidence,
+  isDictationPromptEcho,
   policyFromSnapshot,
   resolveAndLogAiOutcome,
   serverShouldPolish,
   type AiConfigSnapshot,
   type AiOutcomeContext,
+  type AiReason,
 } from '@/services/transcription/aiPolicy'
 import { SERVER_AI_SOURCE_KEY } from '@/services/transcription/serverAiSource'
 import type { AiExecutionSource, AiExecutionStatus, WorkMode } from '@/services/transcription'
@@ -65,7 +67,7 @@ interface ReprocessResult {
   asrModel?: string
   aiSource?: AiExecutionSource
   aiStatus?: AiExecutionStatus
-  aiReason?: string
+  aiReason?: AiReason
   aiProvider?: string
   aiModel?: string
   serverAi?: { error?: string; provider?: string }
@@ -222,7 +224,10 @@ async function reprocessViaServer(
   if (!useCustomAi) {
     // 内置 AI 路线（含空识别、总开关关闭、低于门槛）：结论一律由共用判据给出，
     // 不再拿 llmMs > 0 反推成功失败。
+    const promptEcho = useManagedAi
+      && isDictationPromptEcho(serverResult.asrText, serverResult.llmText, { systemPrompt })
     const outcome = resolveAndLogAiOutcome(ai.context, policy, {
+      promptEcho,
       asrTextEmpty: !serverResult.asrText.trim(),
       serverError: serverResult.serverAi?.error,
       serverProvider: serverResult.serverAi?.provider,
@@ -230,6 +235,7 @@ async function reprocessViaServer(
     })
     return {
       ...serverResult,
+      llmText: promptEcho ? serverResult.asrText : serverResult.llmText,
       aiSource: outcome.source,
       aiStatus: outcome.status,
       aiReason: outcome.reason,

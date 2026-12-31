@@ -5,8 +5,10 @@ import { addRuntimeEvent } from '../debugLog'
 import * as ws from '../websocket'
 import { polishWithClientAi } from './clientAiPolish'
 import {
+  isDictationPromptEcho,
   resolveAiPolicy,
   resolveAndLogAiOutcome,
+  serverShouldPolish,
   type AiOutcomeContext,
   type AiPolicy,
 } from './aiPolicy'
@@ -133,7 +135,10 @@ export class ServerProvider implements TranscriptionProvider {
         // 返回原文 + 0ms，于是"调用失败"被误记成"不可用"，两者在界面和日志里长得一样。
         // 现在用服务端回传的证据判断（error / provider），耗时只作辅助。
         const policy = this.resolvePolicy(result.durationSec)
+        const promptEcho = serverShouldPolish(policy)
+          && isDictationPromptEcho(result.asrText, result.llmText, this.activeStartOpts)
         const outcome = resolveAndLogAiOutcome(this.outcomeContext(), policy, {
+          promptEcho,
           asrTextEmpty: !result.asrText.trim(),
           serverError: result.serverAi?.error,
           serverProvider: result.serverAi?.provider,
@@ -142,17 +147,17 @@ export class ServerProvider implements TranscriptionProvider {
         })
         callbacks.onFinal?.({
           asrText: result.asrText,
-          // 仍原样转发服务端的 llm_text：跳过/失败时服务端本来就回原文，而选区编辑的
-          // 安全回退由录音器按 contextApplied 处理。这里改写它会动到那条路径。
-          llmText: result.llmText,
+          // 常规跳过/失败继续沿用服务端的返回。整段提示词回显时直接回到原始识别。
+          llmText: promptEcho ? result.asrText : result.llmText,
           asrMs: result.asrMs,
           llmMs: result.llmMs,
           durationSec: result.durationSec,
           asrEngine: result.asrEngine,
           asrModel: result.asrModel,
-          contextApplied: result.contextApplied,
+          contextApplied: result.contextApplied && !promptEcho,
           aiSource: outcome.source,
           aiStatus: outcome.status,
+          aiReason: outcome.reason,
           aiProvider: outcome.provider,
         })
       },
