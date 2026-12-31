@@ -55,7 +55,11 @@ impl Spawner for ProcessSpawner {
         {
             use std::os::windows::process::CommandExt;
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            command.creation_flags(CREATE_NO_WINDOW);
+            // Mirillis Action's Vulkan capture layer can crash model loading in this headless worker.
+            // Use its manifest's opt-out so other Vulkan layers remain available.
+            command
+                .env("DISABLE_MIRILLIS_LAYER", "1")
+                .creation_flags(CREATE_NO_WINDOW);
         }
         let mut child = command
             .spawn()
