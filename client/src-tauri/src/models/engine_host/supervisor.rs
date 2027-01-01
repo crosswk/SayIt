@@ -7,7 +7,7 @@
 //! - 普通错误（模型没下载、语种不支持……）原样返回，不换档。
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -260,6 +260,10 @@ pub struct Supervisor {
 pub struct Devices {
     list: Mutex<Option<Vec<GgufDevice>>>,
     probing: Mutex<()>,
+    /// 用户把计算后端设成了 CPU。设位期间设备探测不得起 GPU 档进程：
+    /// 那种进程一应答 Hello 就 dlopen ggml-vulkan、建真实 Vulkan 上下文，
+    /// 选 CPU 的用户付这笔钱收益为零（见 `probe_devices`）。
+    cpu_only: AtomicBool,
 }
 
 static NEXT_RUN: AtomicU64 = AtomicU64::new(1);
@@ -360,6 +364,10 @@ impl Supervisor {
     /// 装好 `spec` 指定的模型。已经装着同一个就什么都不做。
     pub fn ensure(&mut self, spec: &Spec) -> Result<(), String> {
         self.discard_dead_engine();
+        // 用户选了 CPU，之后的设备探测也必须避开显卡
+        self.devices
+            .cpu_only
+            .store(spec.accelerator == "cpu", Ordering::Relaxed);
         let wanted = self.start_level(spec);
         if self
             .engine
@@ -615,7 +623,16 @@ fn probe_devices(spawner: &dyn Spawner, devices: &Devices) -> Vec<GgufDevice> {
     if let Some(list) = devices.list.lock().ok().and_then(|l| l.clone()) {
         return list;
     }
-    for level in [Level::Gpu, Level::Cpu] {
+    // 后端设成 CPU 时起 GPU 探测进程，等于把 70 MB 的 ggml-vulkan 和一次
+    // vk::createInstance 塞进一个永远不会用显卡的场景：白占共享显存，还要和
+    // 正占着 GPU 的前台程序（全屏游戏之类）抢驱动。CPU 档列出的设备只有 CPU，
+    // 而选了 CPU 时设置页本来就不给挑显卡，这份清单够用。
+    let levels: &[Level] = if devices.cpu_only.load(Ordering::Relaxed) {
+        &[Level::Cpu]
+    } else {
+        &[Level::Gpu, Level::Cpu]
+    };
+    for &level in levels {
         let listed = spawner.spawn(level, false).and_then(|mut link| {
             match link.call(&Request::Hello, &[], HELLO_TIMEOUT, None)? {
                 Response::Hello { devices } => Ok(devices),
@@ -624,8 +641,12 @@ fn probe_devices(spawner: &dyn Spawner, devices: &Devices) -> Vec<GgufDevice> {
         });
         match listed {
             Ok(list) => {
-                if let Ok(mut cached) = devices.list.lock() {
-                    *cached = Some(list.clone());
+                // CPU 档进程看不见显卡，这份清单不完整，不能当缓存——
+                // 否则换回 GPU 后端后，设置页还会一直只显示 CPU。
+                if !devices.cpu_only.load(Ordering::Relaxed) {
+                    if let Ok(mut cached) = devices.list.lock() {
+                        *cached = Some(list.clone());
+                    }
                 }
                 return list;
             }
@@ -1009,6 +1030,22 @@ mod tests {
         assert_eq!(run(&mut s, "auto").as_deref(), Ok("二"));
         assert_eq!(*fallback.spawned.lock().unwrap(), [Level::Cpu]);
         std::fs::remove_file(path).ok();
+    }
+
+    /// 用户把后端设成 CPU：枚举设备不许起 GPU 档进程（哪怕短命），
+    /// CPU 档那份看不全显卡的清单也不许缓存成全局设备列表。
+    #[test]
+    fn cpu_preference_skips_the_gpu_probe() {
+        let devices = Arc::new(Devices::default());
+        devices.cpu_only.store(true, Ordering::Relaxed);
+        let fake = Arc::new(Fake {
+            scripts: Mutex::new(vec![ok(Level::Cpu, Vec::new())].into()),
+            ..Default::default()
+        });
+        let listed = probe_devices(fake.as_ref(), &devices);
+        assert!(listed.is_empty());
+        assert_eq!(*fake.spawned.lock().unwrap(), [Level::Cpu]);
+        assert!(devices.list.lock().unwrap().is_none());
     }
 
     #[test]
