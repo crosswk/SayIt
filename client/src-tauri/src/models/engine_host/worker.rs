@@ -115,7 +115,14 @@ pub(crate) fn handle(request: Request, pcm: &[f32], cancel: Option<&CancelToken>
     match request {
         Request::Hello => {
             inject_fault("hello");
-            Response::Hello { devices: gguf_asr::engine_devices() }
+            let mut devices = gguf_asr::engine_devices();
+            // Level::Cpu 的承诺是「不让任何显卡驱动进这个进程」。VK_LOADER_DRIVERS_DISABLE
+            // 在多数机器上能挡住 Vulkan loader 的枚举，但实测有例外：CPU 档进程照样报出
+            // vulkan 设备（见 issue 反馈日志）。按档位再兜一道，清单里就不该出现显卡。
+            if std::env::var(LEVEL_ENV).ok().as_deref() == Some("cpu") {
+                devices.retain(|d| !d.is_gpu);
+            }
+            Response::Hello { devices }
         }
         Request::Load { model_id, models_dir, accelerator, gpu_device } => {
             if models_dir != crate::models::downloader::models_dir() {
