@@ -34,7 +34,7 @@ Typing is often the slowest part of working with AI. SayIt turns speech into tex
 - **Tap or hold, one key** — tap once to start and again to stop, or hold the same key while you talk and let go to stop.
 - **Flexible speech recognition** — use a cloud ASR provider, run a local GGUF model on your own GPU, connect to the public trial server, or host your own backend. Cloud providers that accept it can be pinned to one recognition language, and Chinese output can be kept in Simplified or Traditional characters.
 - **English and Chinese interface** — the UI follows your system language and can be switched at any time.
-- **Hotwords and per-app rules** — improve names and technical terms, then change cleanup behavior automatically for different apps. More than twenty common apps come set up: chat apps read like a chat, Outlook like an email, AI tools get a clear list of requirements.
+- **Hotwords and per-app rules** — improve names and technical terms, then change cleanup behavior automatically for different apps. More than twenty common apps come set up: chat apps read like a chat, Outlook like an email, AI tools get a clear list of requirements. Local Qwen3-ASR and Fun-ASR Nano can use up to 50 hotwords during recognition. With SenseVoice, SayIt restores spellings afterward (for example, `Say It` → `SayIt`).
 - **Template market** — add a cleanup preset someone else wrote with one click, and share your own once it passes review.
 - **Voice translate** — give it a shortcut, speak, and the translation is typed at your cursor. More than fifty target languages.
 - **Ask anything** — ask a question by voice and read the answer in a card at the bottom of the screen, without touching your document. Models such as DeepSeek can search the web.
